@@ -1,0 +1,23 @@
+# ============================================================================
+#  Develop2026/.htaccess - por web solo se abren paginas.
+#  (Revision de seguridad del 5 dic.) Niega el acceso web a lo que no son
+#  paginas: documentacion (*.md), logs (php_errorlog, *.log), volcados SQL
+#  (*.sql*), scripts y cache de Python (*.py, *.pyc de __pycache__/),
+#  archivos de composer, archivos de trabajo (.claudeignore, .DS_Store) y las
+#  salidas temporales del procesamiento (tmp_*.txt y tmp_*.json: solo las lee
+#  PHP desde el disco, el navegador no las pide).
+#  No afecta a PHP: include/require leen del disco y no pasan por aqui.
+#  Las carpetas de librerias (vendor/, tcpdf/, PHPMailer-master/) tienen su
+#  propio .htaccess que niega todo.
+#  Compatible con Apache 2.2 y 2.4. Si en el servidor ya existia un
+#  .htaccess en esta carpeta, agregar este bloque al final del existente.
+# ============================================================================
+<FilesMatch "(?i)^(.*\.md|.*\.log|php_errorlog|.*\.sql(\..*)?|.*\.py|.*\.pyc|composer\.(json|lock|phar)|\.claudeignore|\.DS_Store|tmp_.*\.(txt|json))$">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order allow,deny
+        Deny from all
+    </IfModule>
+</FilesMatch>

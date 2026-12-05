@@ -78,6 +78,8 @@ $url = "";
     <link rel="stylesheet" href="<?php echo $url;?>css/dienersoft_comun.css">
     <script src="<?php echo $url;?>flatpickr/flatpickr.js"></script>
     <script src="<?php echo $url;?>flatpickr/es.js"></script>
+    <!-- Aviso unico de "Sesion expirada" ante un 401 (despues de jQuery y jQuery UI). -->
+    <script src="<?php echo $url;?>js_sesion_dsft.js?v=20261205"></script>
 
     <!-- ===== Barra de navegacion fija arriba (fixed) en todo el sistema ===== -->
     <style>

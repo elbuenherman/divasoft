@@ -1,10 +1,13 @@
 <?php
+// Sesion obligatoria: sin sesion responde 401 "Sesion expirada" (no redirige:
+// se abre en iframes y pestanas nuevas). Ver sesion_requerida_dsft.php.
+require(__DIR__."/../sesion_requerida_dsft.php");
 
 // Callback OAuth para autorizacion de Gmail (solo lectura).
 // Recibe el "code" de Google y lo intercambia por un access/refresh token.
 
 require_once __DIR__ . '/../vendor/autoload.php';
-
+ 
 // Configuracion del cliente OAuth de Google.
 $client = new Google\Client();
 $client->setAuthConfig('/home/u154-6g3keph3vtcn/credenciales_correos/client_secret.json');

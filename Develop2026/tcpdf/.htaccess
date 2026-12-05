@@ -1,0 +1,9 @@
+# Libreria: solo se incluye desde PHP (require/include leen del disco).
+# Por web no se abre nada de esta carpeta. Apache 2.2 y 2.4.
+<IfModule mod_authz_core.c>
+    Require all denied
+</IfModule>
+<IfModule !mod_authz_core.c>
+    Order allow,deny
+    Deny from all
+</IfModule> 

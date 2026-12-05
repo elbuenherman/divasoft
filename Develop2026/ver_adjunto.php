@@ -1,5 +1,8 @@
 <?php
-
+// Sesion obligatoria: sin sesion responde 401 "Sesion expirada" (no redirige:
+// se abre en iframes y pestanas nuevas). Ver sesion_requerida_dsft.php.
+require(__DIR__."/sesion_requerida_dsft.php");
+ 
 // ============================================================================
 //  ver_adjunto.php
 //  Sirve un adjunto guardado en archivo_correo (inline) para verlo/descargarlo.

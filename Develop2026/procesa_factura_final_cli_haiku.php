@@ -20,6 +20,54 @@ if(php_sapi_name() != "cli")
     exit;
     }
 
+// ----------------------------------------------------------------------------
+// DESVIO A HAIKU 5.5 (config_ia.php): 1 = Haiku 4.5 (este archivo, como
+// siempre); 2 = Haiku 5.5 (procesa_factura_final_cli_haiku55.php).
+// - config_ia.php se lee como TEXTO (sin include): un error de escritura en
+//   ese archivo nunca detiene el procesamiento. Si falta, esta danado o el
+//   valor no es 2, se sigue con este archivo exactamente como hoy.
+// - El 5.5 corre como PROCESO APARTE (passthru), sin include ni require: los
+//   dos archivos declaran funciones con los mismos nombres ("Cannot
+//   redeclare"). Su salida (marcadores incluidos) y su codigo de salida les
+//   llegan igual al cron, al boton de procesar y a la subida manual.
+// - --prueba solo existe en el 5.5: con ese argumento siempre se desvia, y si
+//   no se puede, se sale sin procesar (un --prueba nunca graba con el 4.5).
+// ----------------------------------------------------------------------------
+$version_ia_desvio = 1;
+$texto_config_ia   = @file_get_contents(__DIR__."/config_ia.php");
+if(is_string($texto_config_ia))
+    {
+    // Sin comentarios de bloque; vale la ultima asignacion, como en PHP.
+    $texto_config_ia = (string)preg_replace('#/\*.*?\*/#s', '', $texto_config_ia);
+    if(preg_match_all('/^[ \t]*(?:<\?php\s+)?\$version_ia[ \t]*=[ \t]*["\']?(\d+)["\']?[ \t]*;/m', $texto_config_ia, $valores_config_ia) && count($valores_config_ia[1]) > 0)
+        $version_ia_desvio = (int)$valores_config_ia[1][count($valores_config_ia[1]) - 1];
+    }
+$pide_prueba_ia = in_array("--prueba", $argv, true);
+if($version_ia_desvio == 2 || $pide_prueba_ia)
+    {
+    $ruta_haiku55        = __DIR__."/procesa_factura_final_cli_haiku55.php";
+    $funciones_apagadas  = array_map("trim", explode(",", (string)ini_get("disable_functions")));
+    $passthru_disponible = function_exists("passthru") && !in_array("passthru", $funciones_apagadas, true);
+    if(is_file($ruta_haiku55) && $passthru_disponible)
+        {
+        $php_ia     = (defined("PHP_BINARY") && PHP_BINARY != "") ? PHP_BINARY : "php";
+        $comando_ia = escapeshellarg($php_ia)." ".escapeshellarg($ruta_haiku55);
+        $total_argumentos_ia = count($argv);
+        for($i=1; $i<$total_argumentos_ia; $i++)
+            $comando_ia .= " ".escapeshellarg($argv[$i]);
+        $codigo_salida_ia = 1;
+        passthru($comando_ia, $codigo_salida_ia);
+        exit($codigo_salida_ia);
+        }
+    $motivo_ia = is_file($ruta_haiku55) ? "passthru no esta disponible" : "no existe procesa_factura_final_cli_haiku55.php";
+    if($pide_prueba_ia)
+        {
+        echo "ERROR: --prueba solo existe en procesa_factura_final_cli_haiku55.php y no se puede ejecutar (".$motivo_ia."). No se proceso nada.\n";
+        exit(1);
+        }
+    echo "AVISO: config_ia.php pide Haiku 5.5 pero ".$motivo_ia."; se usa Haiku 4.5.\n";
+    }
+
 ini_set("display_errors", "1");
 error_reporting(E_ALL);
 set_time_limit(0);
@@ -1940,7 +1988,7 @@ function inserta_detalle_factura_finca($codigo_factura, $arreglo_definitivo)
     $total_cajas = count($cajas);
     $indice_linea = 0;
     $lineas_ok    = 0;
-
+ 
     for($i=0; $i<$total_cajas; $i++)
         {
         $numero_caja = isset($cajas[$i]["NUMERO_CAJA"]) ? $cajas[$i]["NUMERO_CAJA"] : null;

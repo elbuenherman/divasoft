@@ -1,10 +1,19 @@
 <?php
-// Fichero y nuevo tamaño
-$archivo = $_GET["archivo"];
+// Sesion obligatoria (#065): lo usa la utilidad de imagenes como <img>, asi
+// que el navegador manda la cookie de sesion. Ver sesion_requerida_dsft.php.
+require(__DIR__."/sesion_requerida_dsft.php");
+
+// Fichero y nuevo tamaño. Solo imagenes de files/ y solo el nombre base: el
+// parametro llega como "files/<nombre>" y nunca puede apuntar a otra ruta.
+$archivo = basename((string)(isset($_GET["archivo"]) ? $_GET["archivo"] : ""));
 include("variables_globales.php");
 
-
-$nombre_fichero = "".$archivo;
+$nombre_fichero = __DIR__."/files/".$archivo;
+if($archivo == "" || !is_file($nombre_fichero))
+    {
+    http_response_code(404);
+    exit;
+    }
 $archivo_minusculas = strtolower($archivo);
 $tipo = 0;
 if (strpos ($archivo_minusculas ,".png")) $tipo=1;

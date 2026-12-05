@@ -1,4 +1,12 @@
 <?php
+// Solo por CLI: script de PRUEBA, no lo usa produccion (el procesamiento real
+// va por los *_cli*.php). Llama a APIs de pago / expone datos: desde la web, 403.
+if(php_sapi_name() != "cli")
+    {
+    header("HTTP/1.1 403 Forbidden");
+    echo "Este script solo se ejecuta por linea de comandos (CLI).";
+    exit;
+    }
 
 ini_set("display_errors", "1");
 ini_set("display_startup_errors", "1");
@@ -52,7 +60,7 @@ function llamar_api_claude($api_key, $pdf_base64, $prompt, $temperature, $usar_c
     $text_block = array(
         "type" => "text",
         "text" => $prompt
-        );
+        ); 
     if($usar_cache)
         $text_block["cache_control"] = array("type" => "ephemeral");
 

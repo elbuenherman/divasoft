@@ -26,6 +26,8 @@ $url = "";
     
     <!-- Local JavaScript Ajax-->
     <script language="javascript" src="<?php echo $url;?>ajax/ajax.js"></script>
+    <!-- Aviso unico de "Sesion expirada" ante un 401 (sin jQuery UI aqui: usa su aviso propio). -->
+    <script src="<?php echo $url;?>js_sesion_dsft.js?v=20261205"></script>
     
 <?php
 ?>

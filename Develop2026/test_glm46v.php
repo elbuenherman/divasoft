@@ -1,4 +1,12 @@
 <?php 
+// Solo por CLI: script de PRUEBA, no lo usa produccion (el procesamiento real
+// va por los *_cli*.php). Llama a APIs de pago / expone datos: desde la web, 403.
+if(php_sapi_name() != "cli")
+    {
+    header("HTTP/1.1 403 Forbidden");
+    echo "Este script solo se ejecuta por linea de comandos (CLI).";
+    exit;
+    }
 
 // ============================================================================
 //  test_glm46v.php
@@ -101,7 +109,7 @@ if(mysqli_stmt_num_rows($stmt) == 0)
 mysqli_stmt_bind_result($stmt, $nombrearchivo, $mimetype, $archivo);
 mysqli_stmt_fetch($stmt);
 mysqli_stmt_close($stmt);
-
+ 
 $ext_arch = strtolower(pathinfo((string)$nombrearchivo, PATHINFO_EXTENSION));
 $es_pdf   = (stripos((string)$mimetype, 'pdf') !== false || $ext_arch == 'pdf');
 if(!$es_pdf)

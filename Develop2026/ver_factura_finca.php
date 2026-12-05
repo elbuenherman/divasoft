@@ -1,5 +1,8 @@
 <?php
-   
+// Sesion obligatoria: sin sesion responde 401 "Sesion expirada" (no redirige:
+// se abre en iframes y pestanas nuevas). Ver sesion_requerida_dsft.php.
+require(__DIR__."/sesion_requerida_dsft.php");
+    
 // ============================================================================
 //  ver_factura_finca.php
 //  Vista web de una factura ya procesada (cabecera + detalle), con formato

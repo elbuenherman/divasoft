@@ -12,33 +12,9 @@ $usuario_web = $_SESSION['s_codigo'];
 $fecha_hoy      = date("Y-m-d");
 $fecha_hora_hoy = date("Y-m-d H:i:s");
 
-// Cargar consolidados activos para el Select2 visual de la barra.
-// Mostramos "FECHACONSOLIDADO - GUIAS_CONCAT" en cada option.
-$link = mysqli_connect($ip_bd, $usuario_bd, $password_bd, $instancia_bd);
-mysqli_query($link, "SET CHARACTER SET utf8");
-// LEFT JOIN a marcacion: hay consolidados sin marcacion y con INNER se caerian
-// del selector.
-$sql_consolidados = "SELECT c.CODIGO, c.FECHACONSOLIDADO,
-    m.NOMBREMARCACION AS MARCACION,
-    (SELECT GROUP_CONCAT(g.NUMEROGUIA SEPARATOR ', ')
-        FROM guia_consolidado gc
-        INNER JOIN guia g ON gc.CODIGOGUIA = g.CODIGO
-        WHERE gc.CODIGOCONSOLIDADO = c.CODIGO) AS GUIAS
-    FROM consolidado c
-    LEFT JOIN marcacion m ON c.CODIGOMARCACION = m.CODIGO
-    WHERE c.ESTADO >= 0
-    ORDER BY c.FECHACONSOLIDADO DESC";
-$resultado_consolidados = mysqli_query($link, $sql_consolidados);
-$numero_consolidados    = $resultado_consolidados ? mysqli_num_rows($resultado_consolidados) : 0;
-$arreglo_consolidados   = array();
-for($i=0; $i<$numero_consolidados; $i++)
-    {
-    $fila = mysqli_fetch_array($resultado_consolidados);
-    $arreglo_consolidados[$i]['CODIGO']     = $fila['CODIGO'];
-    $arreglo_consolidados[$i]['FECHACONSOLIDADO'] = $fila['FECHACONSOLIDADO'];
-    $arreglo_consolidados[$i]['GUIAS']      = $fila['GUIAS'];
-    $arreglo_consolidados[$i]['MARCACION']  = $fila['MARCACION'];
-    }
+// Las opciones del selector de consolidado ya NO se arman aca: las trae por
+// AJAX opciones_consolidado_filtro_dsft, atadas al rango del calendario. Es la
+// unica fuente, y por eso esta pagina ya no abre conexion a la base al cargar.
 ?>
 <!DOCTYPE html>
 <html> 
@@ -291,6 +267,12 @@ div[id^="ui-tooltip"] {
 // El selector de guias del JS comun necesita el usuario de sesion.
 var global_codigo_usuario = <?php echo (int)$_SESSION['s_codigo']; ?>;
 var global_codigo_correo_seleccionado = 0;
+// Rango por defecto del calendario [desde, hasta], tal como lo da el servidor.
+var global_rango_defecto     = null;
+var flatpickr_rango_correos  = null;
+// Para no recargar dos veces el selector cuando focus y visibilitychange
+// llegan juntos al volver a la pestana.
+var global_ultima_recarga_opciones = 0;
 var global_ordenamiento = "FECHAHORA";
 var global_direccion = "DESC";
 var global_intervalo_progreso = null;
@@ -413,17 +395,46 @@ function grabar_correo()
 // ===== Extraer correos desde Gmail por rango de fechas =====
 // Lee el rango del Flatpickr de la barra (id_rango_filtro), no del input
 // oculto del ex-panel derecho.
+// EXTRAER consume cuota de Gmail. Como el calendario ya nunca esta vacio, un
+// clic distraido podria disparar una extraccion grande: se confirma antes con
+// el rango a la vista.
 function extraer_correos()
     {
-    var rango = $("#id_rango_filtro").val();
-    var fechas = rango ? rango.match(/\d{4}-\d{2}-\d{2}/g) : null;
-    if(fechas == null || fechas.length < 2)
+    var rango  = rango_calendario();
+    if(rango == null)
         {
         messageBox("Seleccione un rango de fechas");
         return;
         }
-    var fecha_desde = fechas[0];
-    var fecha_hasta = fechas[1];
+    $("#id_dialog_confirma_factura").html(
+        "<p>&iquest;Extraer de Gmail los correos del <strong>" + rango[0]
+        + "</strong> al <strong>" + rango[1] + "</strong>?</p>");
+    $("#id_dialog_confirma_factura").dialog(
+        {
+        modal: true,
+        width: 420,
+        dialogClass: 'myTitleClass',
+        buttons:
+            [
+                {
+                text: "SI",
+                class: 'cancelButton',
+                click: function()
+                    {
+                    $(this).dialog("close");
+                    ejecutar_extraccion_correos(rango[0], rango[1]);
+                    }
+                },
+                {
+                text: "NO",
+                click: function() { $(this).dialog("close"); }
+                }
+            ]
+        }); 
+    } 
+
+function ejecutar_extraccion_correos(fecha_desde, fecha_hasta)
+    {
     $("#id_espera").show();
 
     // Mostrar progreso e iniciar polling al endpoint progreso_extraccion.
@@ -438,8 +449,14 @@ function extraer_correos()
                 { 
                 var p = JSON.parse(data);
                 if(p.estado == "en_curso")
-                    {     
-                    var html = "Procesando dia: " + (p.dia_actual || "...") + "<br>";
+                    {
+                    // Mientras se espera la cuota de Gmail el progreso trae un
+                    // mensaje ("Esperando cuota de Gmail..."): mostrarlo para que
+                    // no parezca colgado.
+                    var html = "";
+                    if(p.mensaje)
+                        html += p.mensaje + "<br>";
+                    html += "Procesando dia: " + (p.dia_actual || "...") + "<br>";
                     html += "Correos: " + p.procesados + " procesados<br>";
                     html += "Guardados: " + p.guardados + " | Saltados: " + p.saltados;
                     if(p.total_dias)
@@ -477,6 +494,81 @@ function extraer_correos()
         });
     } 
  
+// ===== RANGO DEL CALENDARIO Y SELECTOR DE CONSOLIDADO =====
+
+// Devuelve [desde, hasta] del calendario, o null si no hay un rango completo.
+function rango_calendario()
+    {
+    var texto  = $("#id_rango_filtro").val();
+    var fechas = texto ? texto.match(/\d{4}-\d{2}-\d{2}/g) : null;
+    if(fechas == null || fechas.length < 1)
+        return null;
+    if(fechas.length == 1)
+        return [fechas[0], fechas[0]];
+    return [fechas[0], fechas[1]];
+    }
+
+// Vuelve a poner en el calendario el rango por defecto que dio el servidor.
+function restaurar_rango_por_defecto()
+    {
+    if(global_rango_defecto == null || flatpickr_rango_correos == null)
+        return;
+    flatpickr_rango_correos.setDate(global_rango_defecto, false);
+    }
+
+// Lo que dispara el calendario y el boton ACTUALIZAR: los dos a la vez, para que
+// listado y selector siempre muestren el mismo rango.
+function actualizar_listado_y_opciones()
+    {
+    actualiza_listado();
+    cargar_opciones_consolidado();
+    }
+
+// Reemplaza las opciones del selector con las del rango del calendario. Si el
+// consolidado elegido sigue en la lista, queda elegido; si no, vuelve a
+// "-- Consolidado --".
+function cargar_opciones_consolidado()
+    {
+    var rango  = rango_calendario();
+    var desde  = (rango != null) ? rango[0] : "";
+    var hasta  = (rango != null) ? rango[1] : "";
+    var elegido = $("#id_consolidado_filtro").val();
+
+    global_ultima_recarga_opciones = new Date().getTime();
+    var url = "funciones_ajax.php?funcion=opciones_consolidado_filtro_dsft"
+        + "&parametro1=" + desde
+        + "&parametro2=" + hasta;
+    $.get(url, function(data)
+        {
+        var select = $("#id_consolidado_filtro");
+        select.html(data);
+        if(elegido && elegido != "0" && select.find("option[value='" + elegido + "']").length > 0)
+            select.val(elegido);
+        else
+            select.val("0");
+        // change.select2 refresca solo el widget: conserva ancho, buscador y
+        // placeholder, y no dispara otros handlers de change.
+        select.trigger("change.select2");
+        });
+    }
+
+// Al volver a la pestana. focus y visibilitychange suelen llegar juntos: se
+// ignora el segundo si la recarga anterior fue hace menos de 1,5 segundos.
+function recargar_opciones_al_volver()
+    {
+    var ahora = new Date().getTime();
+    if(ahora - global_ultima_recarga_opciones < 1500)
+        return;
+    cargar_opciones_consolidado();
+    }
+
+// Boton NUEVO: abre la consola de consolidados en otra pestana. Esa consola ya
+// arranca en modo nuevo (formulario vacio) cuando no recibe ?codigo=N.
+function nuevo_consolidado_otra_pestana()
+    {
+    window.open("consola_consolidado.php", "_blank");
+    }
+
 // ===== Asignar una factura ya procesada al consolidado seleccionado en la barra =====
 // La flecha tiene dos comportamientos. Sin consolidado asignado: asigna al que
 // este elegido en la barra, rapido. Ya asignada: abre el MISMO selector de la
@@ -731,15 +823,13 @@ function actualiza_listado(callback_post)
     $("#id_espera").show();
     var fecha_desde = "";
     var fecha_hasta = "";
-    var rango = $("#id_rango_filtro").val();
-    if(rango)
+    // Mismo lector que el selector y EXTRAER: un solo dia cuenta como rango de
+    // ese dia (Flatpickr muestra [d, d] como una sola fecha en el input).
+    var rango = rango_calendario();
+    if(rango != null)
         {
-        var fechas = rango.match(/\d{4}-\d{2}-\d{2}/g);
-        if(fechas && fechas.length >= 2)
-            {
-            fecha_desde = fechas[0];
-            fecha_hasta = fechas[1];
-            }
+        fecha_desde = rango[0];
+        fecha_hasta = rango[1];
         }
     var url = "funciones_ajax.php?funcion=lista_correos_facturas"
         +"&parametro1="+global_ordenamiento
@@ -846,7 +936,9 @@ $(document).ready(function()
         });
 
     // Rango de fechas ARRIBA (filtro del listado) - Flatpickr en modo range
-    flatpickr("#id_rango_filtro",
+    // El calendario NUNCA queda vacio y siempre coincide con el listado: si se
+    // borra, vuelve al rango por defecto; si se elige un solo dia, ese dia.
+    flatpickr_rango_correos = flatpickr("#id_rango_filtro",
         {
         mode: "range",
         dateFormat: "Y-m-d",
@@ -854,15 +946,19 @@ $(document).ready(function()
         onChange: function(selectedDates, dateStr, instance)
             {
             if(selectedDates.length == 2)
-                {
-                actualiza_listado();
-                }
+                actualizar_listado_y_opciones();
             },
         onClose: function(selectedDates, dateStr, instance)
             {
             if(selectedDates.length == 0)
                 {
-                actualiza_listado();
+                restaurar_rango_por_defecto();
+                actualizar_listado_y_opciones();
+                }
+            else if(selectedDates.length == 1)
+                {
+                instance.setDate([selectedDates[0], selectedDates[0]], false);
+                actualizar_listado_y_opciones();
                 }
             }
         });
@@ -871,13 +967,42 @@ $(document).ready(function()
     // (solo visual: no dispara filtrado por ahora).
     $('#id_consolidado_filtro').select2(
         {
-        width: '520px',
+        width: '440px',
         minimumResultsForSearch: 3,
         placeholder: '-- Consolidado --'
         });
 
     boton_nuevo();
-    actualiza_listado();
+
+    // Al volver a esta pestana (por ejemplo despues de crear un consolidado
+    // con NUEVO), recargar SOLO las opciones del selector, no el listado.
+    document.addEventListener("visibilitychange", function()
+        {
+        if(document.visibilityState == "visible")
+            recargar_opciones_al_volver();
+        });
+    window.addEventListener("focus", function()
+        {
+        recargar_opciones_al_volver();
+        });
+
+    // El rango por defecto lo decide el servidor (misma fuente que el listado).
+    // Recien con el calendario cargado se piden el listado y el selector, asi
+    // los tres arrancan mostrando lo mismo.
+    var obj_ajax = $.get("funciones_ajax.php?funcion=texto_rango_correos_por_defecto_dsft", function(data)
+        {
+        var partes = (data || "").trim().split("|");
+        if(partes.length == 2 && /^\d{4}-\d{2}-\d{2}$/.test(partes[0]) && /^\d{4}-\d{2}-\d{2}$/.test(partes[1]))
+            global_rango_defecto = [partes[0], partes[1]];
+        restaurar_rango_por_defecto();
+        actualizar_listado_y_opciones();
+        });
+    // Si el rango no llega, el listado igual se carga como antes: el servidor
+    // usa su rango por defecto y, si hay un error real, lo avisa actualiza_listado().
+    obj_ajax.fail(function()
+        {
+        actualizar_listado_y_opciones();
+        });
     });
 </script>
 </head>
@@ -899,31 +1024,17 @@ $(document).ready(function()
                     <input type="text" id="id_rango_filtro" autocomplete="off"
                         style="width:170px; font-size:13px; padding:5px 6px; border:1px solid #c0c0c0; border-radius:2px; height:30px; box-sizing:border-box;"
                         placeholder="Rango de fechas" readonly />
-                    <button type="button" onclick="actualiza_listado();"
+                    <button type="button" onclick="actualizar_listado_y_opciones();"
                         style="background-color:#ffffff; color:#000; border:1px solid #c0c0c0; padding:4px 12px; cursor:pointer; font-size:12px; font-weight:bold; height:30px;">ACTUALIZAR</button>
                     <button type="button" class="button bg-darkRed bg-hover-red fg-white" onclick="extraer_correos();"
                         style="padding:4px 12px; font-size:12px; font-weight:bold; height:30px;">EXTRAER</button>
-                    <select id="id_consolidado_filtro" style="width:520px;">
+                    <!-- Opciones por AJAX (cargar_opciones_consolidado), atadas al rango. -->
+                    <select id="id_consolidado_filtro" style="width:440px;">
                         <option value="0">-- Consolidado --</option>
-                        <?php
-                        for($i=0; $i<$numero_consolidados; $i++)
-                            {
-                            $cc = (int)$arreglo_consolidados[$i]['CODIGO'];
-                            $cf = htmlspecialchars((string)$arreglo_consolidados[$i]['FECHACONSOLIDADO'], ENT_QUOTES, 'UTF-8');
-                            $gc = htmlspecialchars((string)(isset($arreglo_consolidados[$i]['GUIAS']) ? $arreglo_consolidados[$i]['GUIAS'] : ''), ENT_QUOTES, 'UTF-8');
-                            $mc = htmlspecialchars((string)(isset($arreglo_consolidados[$i]['MARCACION']) ? $arreglo_consolidados[$i]['MARCACION'] : ''), ENT_QUOTES, 'UTF-8');
-                            // "COD - FECHA - MARCACION - GUIAS". Los tramos vacios se
-                            // omiten para no dejar " - - ". Al estar en el texto de la
-                            // option, el buscador del Select2 encuentra por marcacion.
-                            $texto_opt = $cc." - ".$cf;
-                            if(trim($mc) !== '')
-                                $texto_opt .= ' - '.$mc;
-                            if($gc !== '')
-                                $texto_opt .= ' - '.$gc;
-                            echo '<option value="'.$cc.'">'.$texto_opt.'</option>';
-                            }
-                        ?>
                     </select>
+                    <button type="button" class="button bg-gray bg-hover-darkGray fg-white" onclick="nuevo_consolidado_otra_pestana();"
+                        title="Crear un consolidado nuevo (se abre en otra pestaña)"
+                        style="padding:4px 12px; font-size:12px; font-weight:bold; height:30px; white-space:nowrap;">NUEVO</button>
                     <i class="icon-search" style="color:#88010e; font-size:14px; margin-left:6px;"></i>
                     <input type="text" id="id_busqueda_listado" autocomplete="off" class="input_pequeno"
                         style="width:200px; flex: 0 0 200px;" placeholder="Buscar..." onkeyup="filtrar_listado_local();" />

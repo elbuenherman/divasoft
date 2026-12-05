@@ -1,7 +1,12 @@
-<?php           
+<?php
+// Sesion obligatoria ANTES de cualquier dispatch (incluido el POST de
+// subir_archivo_factura_dsft): sin sesion responde 401 y no ejecuta nada.
+// No hay funciones que se llamen legitimamente sin sesion (todas las llamadas
+// salen de consolas con sesion iniciada).
+require(__DIR__."/sesion_requerida_dsft.php");
 include("variables_globales.php");
-include("funciones.php");
-include("funciones_v2.php");          
+include("funciones.php"); 
+include("funciones_v2.php");
 // ini_set('display_errors', 1); 
 // error_reporting(E_ALL); 
 // Dispatch POST con archivo: detectado antes del flujo normal porque
@@ -372,6 +377,11 @@ if($funcion == 'progreso_factura')
             echo '{"estado":"inactivo"}';
         }
     }
+// Consola de correos: rango por defecto del calendario y opciones del selector.
+if($funcion == 'texto_rango_correos_por_defecto_dsft')
+    echo texto_rango_correos_por_defecto_dsft();
+if($funcion == 'opciones_consolidado_filtro_dsft')
+    echo opciones_consolidado_filtro_dsft($parametro1, $parametro2);
 if($funcion == 'lista_correos_facturas')
     echo lista_correos_facturas($parametro1, $parametro2, $parametro3, $parametro4);
 

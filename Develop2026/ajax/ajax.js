@@ -28,6 +28,10 @@ function loadXMLDoc(filename)
 	else xhttp=new ActiveXObject("Microsoft.XMLHTTP");
 	xhttp.open("GET",filename,false);
 	xhttp.send();
+	// Sesion vencida (#065): funciones_ajax.php responde 401. Avisar una sola
+	// vez y llevar al login (js_sesion_dsft.js).
+	if(xhttp.status == 401 && typeof sesion_expirada_dsft == "function")
+		sesion_expirada_dsft();
 	return xhttp.responseXML;
 	}
 function pone_opcion_en_select_x_codigo(codigo,objeto)

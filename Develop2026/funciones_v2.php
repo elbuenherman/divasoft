@@ -135,14 +135,16 @@ function extraer_cuerpo_mime_correo($payload, $mime_buscado)
     }
 
 
-// Recolecta recursivamente nombres de adjuntos PDF/XLSX/XLS.
+// Recolecta recursivamente nombres de adjuntos PDF/XLSX/XLS/ZIP. El ZIP cuenta
+// como adjunto valido para no descartar el correo; sus PDF/Excel se sacan al
+// bajar el correo (extrae_contenido_zip_correo_dsft).
 function buscar_adjuntos_correo($parts)
     {
     $encontrados = array();
     if(!is_array($parts))
         return $encontrados;
 
-    $extensiones_validas = array(1 => 'pdf', 'xlsx', 'xls');
+    $extensiones_validas = array(1 => 'pdf', 'xlsx', 'xls', 'zip');
     $total_parts = count($parts);
     for($i=1; $i<=$total_parts; $i++)
         {
@@ -162,7 +164,7 @@ function buscar_adjuntos_correo($parts)
     }
 
 
-// Recolecta recursivamente las parts (objetos) que son adjuntos PDF/XLSX/XLS.
+// Recolecta recursivamente las parts (objetos) que son adjuntos PDF/XLSX/XLS/ZIP.
 function recolecta_parts_adjuntos_correo($payload, &$acumulado)
     {
     if(!$payload)
@@ -172,7 +174,7 @@ function recolecta_parts_adjuntos_correo($payload, &$acumulado)
     if(!empty($filename))
         {
         $ext = strtolower(pathinfo($filename, PATHINFO_EXTENSION));
-        if(in_array($ext, array('pdf', 'xlsx', 'xls'), true))
+        if(in_array($ext, array('pdf', 'xlsx', 'xls', 'zip'), true))
             $acumulado[] = $payload;
         }
 
@@ -186,20 +188,88 @@ function recolecta_parts_adjuntos_correo($payload, &$acumulado)
     }
 
 
-// Descarga y guarda en archivo_correo los adjuntos PDF/XLSX/XLS de un mensaje.
-// Idempotente: salta los que ya existan (mismo IDCORREO + NOMBREARCHIVO).
-// Retorna el numero de adjuntos guardados.
-// Si $fh_log no es null, escribe en el log el nombre y tamano de cada
-// adjunto que efectivamente se descarga.
-function guarda_adjuntos_correo($service, $id_mensaje, $payload, $fh_log = null)
+// ----------------------------------------------------------------------------
+// ADJUNTOS DE UN CORREO: PRIMERO SE BAJA TODO, DESPUES SE GUARDA
+//
+// Un correo se guarda con TODOS sus adjuntos o no se guarda, para que la
+// proxima corrida lo vuelva a intentar:
+//   1) descarga_adjuntos_correo_dsft baja a memoria los adjuntos validos (el
+//      ZIP ya abierto y sus PDF sin proteccion, como en el #059);
+//   2) guarda_correo_con_adjuntos_dsft inserta el correo y sus adjuntos en
+//      una sola transaccion (rollback ante cualquier error de base).
+// Un error PASAJERO al bajar (cuota agotada tras los reintentos, 429, 5xx,
+// red, tiempo maximo de la corrida) deja el correo sin guardar. Un error
+// PERMANENTE de un adjunto (400/404 de Gmail, archivo vacio, ZIP danado) no:
+// el correo se guarda con los demas y el log dice cual falto.
+// ----------------------------------------------------------------------------
+
+// Misma regla de duplicado de siempre: ya hay un adjunto con este IDCORREO +
+// NOMBREARCHIVO en archivo_correo.
+function adjunto_ya_guardado_dsft($id_mensaje, $nombre_archivo)
     {
     global $link;
+    // Errores como valor de retorno solo para esta consulta (estilo v3); se
+    // restaura el modo anterior.
+    $driver_mysqli = new mysqli_driver();
+    $modo_reporte  = $driver_mysqli->report_mode;
+    mysqli_report(MYSQLI_REPORT_OFF);
+    $sql_existe = "SELECT CODIGO FROM archivo_correo WHERE IDCORREO = '".mysqli_real_escape_string($link, $id_mensaje)."' AND NOMBREARCHIVO = '".mysqli_real_escape_string($link, $nombre_archivo)."'";
+    $resultado_existe = mysqli_query($link, $sql_existe);
+    mysqli_report($modo_reporte);
+    return ($resultado_existe && mysqli_num_rows($resultado_existe) > 0);
+    }
 
-    $guardados = 0;
+
+// Error PERMANENTE al bajar un adjunto: Gmail responde 400 o 404 (pedido
+// invalido o adjunto inexistente); repetir no lo arregla. Todo lo demas
+// (cuota, 429, 5xx, red, errores sin respuesta de Gmail) es pasajero.
+function fallo_descarga_permanente_dsft($e)
+    {
+    if(!method_exists($e, "getErrors"))
+        return false;
+    $codigo = (int)$e->getCode();
+    return ($codigo == 400 || $codigo == 404);
+    }
+
+
+// Motivo de un fallo de descarga, en una linea, para el log.
+function motivo_fallo_descarga_dsft($e)
+    {
+    global $gmail_estado_dsft;
+    $motivo = describe_error_extraccion_dsft($e);
+    if(is_array($gmail_estado_dsft) && $gmail_estado_dsft["CUOTA_AGOTADA"])
+        {
+        if($gmail_estado_dsft["SIN_TIEMPO"])
+            $motivo = "cuota de Gmail excedida y sin tiempo para esperar - ".$motivo;
+        else
+            $motivo = "cuota de Gmail agotada después de 3 reintentos - ".$motivo;
+        }
+    return $motivo;
+    }
+
+
+// Paso 1: baja a memoria los adjuntos validos de un correo (PDF/XLSX/XLS y el
+// contenido de los ZIP). Retorna la lista de archivos a guardar (NOMBREARCHIVO,
+// MIMETYPE, BINARIO, CAMPOC1 y ZIP de origen). Si una descarga falla por un
+// error PASAJERO, deja el detalle en $fallo_pasajero (ARCHIVO, MOTIVO, TIEMPO,
+// EXCEPCION) y retorna null: el correo NO se guarda. Los errores PERMANENTES
+// de un adjunto se anotan en el log y se sigue con los demas.
+function descarga_adjuntos_correo_dsft($service, $id_mensaje, $payload, $fh_log, &$fallo_pasajero)
+    {
+    global $gmail_estado_dsft;
+
+    $fallo_pasajero = null;
+    $archivos       = array();
+    $nombres_lote   = array();   // misma regla de duplicado dentro del correo
+    $bytes_lote     = 0;
+    // Tope de lo que se junta en memoria por correo (un ZIP puede traer hasta
+    // 20 archivos de 20 MB). Gmail no admite correos de mas de ~50 MB, asi
+    // que no afecta a correos reales.
+    $maximo_bytes_correo = 50 * 1024 * 1024;
     if(!$payload)
-        return $guardados;
+        return $archivos;
 
-    // Recolectar las parts (objetos) que son adjuntos PDF/XLSX/XLS.
+    // Recolectar las parts (objetos) que son adjuntos PDF/XLSX/XLS/ZIP.
     $parts_adjuntos = array();
     recolecta_parts_adjuntos_correo($payload, $parts_adjuntos);
 
@@ -216,61 +286,507 @@ function guarda_adjuntos_correo($service, $id_mensaje, $payload, $fh_log = null)
         if(empty($attachment_id))
             continue;
 
-        // ¿Ya existe este adjunto (IDCORREO + NOMBREARCHIVO)?
-        $idcorreo_sql = mysqli_real_escape_string($link, $id_mensaje);
-        $filename_sql = mysqli_real_escape_string($link, $filename);
-        $sql_existe = "SELECT CODIGO FROM archivo_correo WHERE IDCORREO = '".$idcorreo_sql."' AND NOMBREARCHIVO = '".$filename_sql."'";
-        $resultado_existe = mysqli_query($link, $sql_existe);
-        if($resultado_existe && mysqli_num_rows($resultado_existe) > 0)
+        // El ZIP no se guarda: se guardan sus PDF/Excel, con la regla de
+        // duplicado aplicada a cada uno. Los demas, misma regla de siempre
+        // ANTES de bajar.
+        $es_zip = (strtolower(pathinfo($filename, PATHINFO_EXTENSION)) == 'zip');
+        if(!$es_zip && (isset($nombres_lote[$filename]) || adjunto_ya_guardado_dsft($id_mensaje, $filename)))
             continue;
 
-        // Descargar el binario del adjunto (viene en base64url).
-        $adjunto = $service->users_messages_attachments->get('me', $id_mensaje, $attachment_id);
-        $data    = $adjunto->getData();
+        // Tiempo maximo de la corrida (cron): error pasajero.
+        if(is_array($gmail_estado_dsft) && $gmail_estado_dsft["LIMITE"] > 0 && microtime(true) > $gmail_estado_dsft["LIMITE"])
+            {
+            $fallo_pasajero = array("ARCHIVO" => $filename, "MOTIVO" => "se alcanzó el tiempo máximo de la corrida", "TIEMPO" => true, "EXCEPCION" => null);
+            return null;
+            }
+
+        // Bajar el binario (viene en base64url), con espera y reintento ante
+        // "cuota excedida" (gmail_llamada_dsft).
+        try
+            {
+            $adjunto = gmail_llamada_dsft($service, 'attachment', $id_mensaje, $attachment_id);
+            }
+        catch(Exception $e)
+            {
+            if(!fallo_descarga_permanente_dsft($e))
+                {
+                $fallo_pasajero = array("ARCHIVO" => $filename, "MOTIVO" => motivo_fallo_descarga_dsft($e), "TIEMPO" => false, "EXCEPCION" => $e);
+                return null;
+                }
+            if($fh_log)
+                fwrite($fh_log, date("H:i:s")."   Correo ".$id_mensaje.": falta el adjunto ".$filename." (".describe_error_extraccion_dsft($e)."); se guarda sin él.\n");
+            continue;
+            }
+        $data = $adjunto->getData();
+        unset($adjunto);
         if(empty($data))
+            {
+            if($fh_log)
+                fwrite($fh_log, date("H:i:s")."   Correo ".$id_mensaje.": falta el adjunto ".$filename." (vino vacío); se guarda sin él.\n");
             continue;
+            }
         $binario = base64_decode(strtr($data, '-_', '+/'));
+        unset($data);
 
-        $tamano   = strlen($binario);
-        $hash     = md5($binario);
-        $mimetype = $part->getMimeType();
+        if($es_zip)
+            {
+            $contenido_zip = extrae_contenido_zip_correo_dsft($id_mensaje, $filename, $binario, $fh_log, $nombres_lote, $bytes_lote, $maximo_bytes_correo);
+            $total_zip     = count($contenido_zip);
+            for($j=1; $j<=$total_zip; $j++)
+                $archivos[] = $contenido_zip[$j-1];
+            continue;
+            }
 
-        // INSERT con sentencia preparada para el LONGBLOB (no concatenar el binario).
+        if($bytes_lote + strlen($binario) > $maximo_bytes_correo)
+            {
+            if($fh_log)
+                fwrite($fh_log, date("H:i:s")."   Correo ".$id_mensaje.": falta el adjunto ".$filename." (supera el tope de 50 MB por correo); se guarda sin él.\n");
+            continue;
+            }
+        $bytes_lote += strlen($binario);
+        $nombres_lote[$filename] = true;
+        $archivos[] = array(
+            "NOMBREARCHIVO" => $filename,
+            "MIMETYPE"      => $part->getMimeType(),
+            "BINARIO"       => $binario,
+            "CAMPOC1"       => null,
+            "ZIP"           => ""
+            );
+        }
+    return $archivos;
+    }
+
+
+// ----------------------------------------------------------------------------
+// ADJUNTO ZIP (facturas electronicas que llegan comprimidas, ej. DIAN)
+//
+// Abre un ZIP ya descargado y devuelve, para guardarlos, los PDF/XLSX/XLS de
+// adentro, cada uno con CAMPOC1 = nombre del ZIP de origen. El ZIP en si no
+// se guarda. Se ignoran carpetas, ZIP anidados y todo lo demas (XML, etc.).
+// Limites: un ZIP con mas de 20 entradas no se procesa y un archivo de mas de
+// 20 MB descomprimido se salta. Los PDF protegidos (/Encrypt) pasan por
+// quitar_proteccion_pdf_dsft. Un ZIP danado es un error permanente: se anota
+// en el log y el correo se guarda con lo demas.
+// $nombres_lote y $bytes_lote llevan lo ya juntado del correo (duplicados por
+// nombre y tope de memoria por correo).
+// ----------------------------------------------------------------------------
+function extrae_contenido_zip_correo_dsft($id_mensaje, $nombre_zip, $binario_zip, $fh_log, &$nombres_lote, &$bytes_lote, $maximo_bytes_correo)
+    {
+    $archivos        = array();
+    $maximo_entradas = 20;
+    $maximo_bytes    = 20 * 1024 * 1024;
+
+    if(!class_exists('ZipArchive'))
+        {
+        if($fh_log)
+            fwrite($fh_log, date("H:i:s")."   ZIP ".$nombre_zip.": ZipArchive no esta disponible en este PHP; no se abrio\n");
+        return $archivos;
+        }
+    if((string)$binario_zip === "")
+        {
+        if($fh_log)
+            fwrite($fh_log, date("H:i:s")."   ZIP ".$nombre_zip.": vino vacio; no se abrio\n");
+        return $archivos;
+        }
+
+    // ZipArchive necesita un archivo: temporal en el directorio del sistema,
+    // que se borra siempre al salir (finally), tambien si algo falla.
+    $ruta_temporal = @tempnam(sys_get_temp_dir(), "zip_correo_");
+    if($ruta_temporal === false)
+        {
+        if($fh_log)
+            fwrite($fh_log, date("H:i:s")."   ZIP ".$nombre_zip.": no se pudo crear el archivo temporal; no se abrio\n");
+        return $archivos;
+        }
+
+    $zip         = new ZipArchive();
+    $zip_abierto = false;
+    try
+        {
+        if(file_put_contents($ruta_temporal, $binario_zip) === false)
+            {
+            if($fh_log)
+                fwrite($fh_log, date("H:i:s")."   ZIP ".$nombre_zip.": no se pudo escribir el archivo temporal; no se abrio\n");
+            return $archivos;
+            }
+
+        $modo_apertura = defined('ZipArchive::RDONLY') ? ZipArchive::RDONLY : 0;
+        $apertura      = $zip->open($ruta_temporal, $modo_apertura);
+        if($apertura !== true)
+            {
+            if($fh_log)
+                fwrite($fh_log, date("H:i:s")."   ZIP ".$nombre_zip.": no se pudo abrir (danado o no es ZIP, codigo ".$apertura.")\n");
+            return $archivos;
+            }
+        $zip_abierto = true;
+
+        $total_entradas = (int)$zip->numFiles;
+        if($total_entradas > $maximo_entradas)
+            {
+            if($fh_log)
+                fwrite($fh_log, date("H:i:s")."   ZIP ".$nombre_zip.": trae ".$total_entradas." entradas (maximo ".$maximo_entradas."); no se proceso\n");
+            return $archivos;
+            }
+
+        $encontrados = 0;   // PDF/Excel dentro del ZIP (guardados o no)
+        for($i=1; $i<=$total_entradas; $i++)
+            {
+            $info = $zip->statIndex($i-1);
+            if($info === false)
+                continue;
+            $nombre_entrada = str_replace("\\", "/", (string)$info['name']);
+
+            // Carpetas.
+            if(substr($nombre_entrada, -1) == "/")
+                continue;
+
+            // Solo el nombre base, nunca rutas: una entrada "../x.pdf" queda
+            // "x.pdf". (Igual que basename, pero sin depender del locale con
+            // nombres que traen tildes.)
+            $posicion_barra = strrpos($nombre_entrada, "/");
+            $nombre_archivo = ($posicion_barra === false) ? $nombre_entrada : substr($nombre_entrada, $posicion_barra + 1);
+            if($nombre_archivo == "")
+                continue;
+
+            // Copias de recursos que agrega macOS al comprimir (__MACOSX/,
+            // "._archivo.pdf"): no son el archivo real.
+            if(strpos($nombre_entrada, "__MACOSX/") === 0 || strpos($nombre_archivo, "._") === 0)
+                continue;
+
+            $extension = strtolower(pathinfo($nombre_archivo, PATHINFO_EXTENSION));
+            if($extension == "zip")
+                {
+                if($fh_log)
+                    fwrite($fh_log, date("H:i:s")."   ZIP ".$nombre_zip.": ZIP anidado ignorado (".$nombre_archivo.")\n");
+                continue;
+                }
+            if($extension == "pdf")
+                $mimetype = "application/pdf";
+            else if($extension == "xls")
+                $mimetype = "application/vnd.ms-excel";
+            else if($extension == "xlsx")
+                $mimetype = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+            else
+                continue;   // XML y todo lo demas
+            $encontrados++;
+
+            // Tamano declarado, antes de leer nada.
+            $tamano_declarado = (int)$info['size'];
+            if($tamano_declarado > $maximo_bytes)
+                {
+                if($fh_log)
+                    fwrite($fh_log, date("H:i:s")."   ZIP ".$nombre_zip.": ".$nombre_archivo." pesa ".$tamano_declarado." bytes descomprimido (maximo 20 MB); se salta\n");
+                continue;
+                }
+
+            // Duplicado: misma regla que los adjuntos normales (IDCORREO +
+            // NOMBREARCHIVO), tambien dentro del mismo correo.
+            if(isset($nombres_lote[$nombre_archivo]) || adjunto_ya_guardado_dsft($id_mensaje, $nombre_archivo))
+                continue;
+
+            // Se pide un byte mas que el tamano declarado: si llegan mas, el ZIP
+            // miente sobre el tamano; si llega exacto, libzip ya verifico el CRC.
+            $contenido = $zip->getFromIndex($i-1, $tamano_declarado + 1);
+            if($contenido === false || strlen($contenido) == 0 || strlen($contenido) != $tamano_declarado)
+                {
+                if($fh_log)
+                    fwrite($fh_log, date("H:i:s")."   ZIP ".$nombre_zip.": ".$nombre_archivo." no se pudo leer (danado, con clave o tamano distinto al declarado); se salta\n");
+                continue;
+                }
+
+            // PDF protegido: se intenta quitar la proteccion; si no se puede,
+            // se guarda el original.
+            if($extension == "pdf")
+                {
+                $detalle_pdf = "";
+                $contenido   = quitar_proteccion_pdf_dsft($contenido, $detalle_pdf);
+                if($detalle_pdf != "" && $fh_log)
+                    fwrite($fh_log, date("H:i:s")."   ".$nombre_archivo.": ".$detalle_pdf."\n");
+                }
+
+            if($bytes_lote + strlen($contenido) > $maximo_bytes_correo)
+                {
+                if($fh_log)
+                    fwrite($fh_log, date("H:i:s")."   ZIP ".$nombre_zip.": ".$nombre_archivo." supera el tope de 50 MB por correo; se salta\n");
+                continue;
+                }
+
+            // CAMPOC1: nombre del ZIP de origen, hasta 64 caracteres (/u para no
+            // cortar a la mitad una letra de varios bytes).
+            $campoc1 = substr($nombre_zip, 0, 64);
+            if(preg_match('/^.{0,64}/us', $nombre_zip, $coincidencia))
+                $campoc1 = $coincidencia[0];
+
+            $bytes_lote += strlen($contenido);
+            $nombres_lote[$nombre_archivo] = true;
+            $archivos[] = array(
+                "NOMBREARCHIVO" => $nombre_archivo,
+                "MIMETYPE"      => $mimetype,
+                "BINARIO"       => $contenido,
+                "CAMPOC1"       => $campoc1,
+                "ZIP"           => $nombre_zip
+                );
+            }
+
+        if($encontrados == 0 && $fh_log)
+            fwrite($fh_log, date("H:i:s")."   ZIP ".$nombre_zip.": no trae ningun PDF ni Excel\n");
+        }
+    catch(Throwable $e)
+        {
+        if($fh_log)
+            fwrite($fh_log, date("H:i:s")."   ZIP ".$nombre_zip.": error inesperado (".$e->getMessage()."); se sigue con el resto\n");
+        }
+    finally
+        {
+        if($zip_abierto)
+            $zip->close();
+        @unlink($ruta_temporal);
+        }
+    return $archivos;
+    }
+
+
+// INSERT de un adjunto en archivo_correo: el mismo INSERT preparado de siempre
+// (LONGBLOB con send_long_data); los que salen de un ZIP, con CAMPOC1.
+// Retorna true si quedo insertado; si no, deja el motivo en $error.
+function inserta_archivo_correo_dsft($id_mensaje, $archivo, &$error)
+    {
+    global $link;
+    $error     = "";
+    $binario   = $archivo["BINARIO"];
+    $nombre    = $archivo["NOMBREARCHIVO"];
+    $mimetype  = $archivo["MIMETYPE"];
+    $tamano    = strlen($binario);
+    $hash      = md5($binario);
+    $campoc1   = $archivo["CAMPOC1"];
+    $blob_nulo = NULL;
+
+    if($campoc1 === null)
+        {
         $sql_insert = "INSERT INTO archivo_correo
             (IDCORREO, CODIGOFINCA, CODIGOCONSOLIDADO, NOMBREARCHIVO, MIMETYPE, TAMANOBYTES, HASHARCHIVO, ARCHIVO, RUTA, FECHAGUARDADO)
             VALUES
             (?, NULL, NULL, ?, ?, ?, ?, ?, NULL, NULL)";
         $stmt = mysqli_prepare($link, $sql_insert);
         if($stmt === false)
-            continue;
-
-        $blob_nulo = NULL;
-        mysqli_stmt_bind_param($stmt, "sssisb", $id_mensaje, $filename, $mimetype, $tamano, $hash, $blob_nulo);
-        mysqli_stmt_send_long_data($stmt, 5, $binario);
-        mysqli_stmt_execute($stmt);
-        mysqli_stmt_close($stmt);
-
-        if($fh_log !== null)
-            fwrite($fh_log, date("H:i:s")."   Adjunto: ".$filename." (".$tamano." bytes)\n");
-
-        $guardados++;
+            {
+            $error = mysqli_error($link);
+            return false;
+            }
+        mysqli_stmt_bind_param($stmt, "sssisb", $id_mensaje, $nombre, $mimetype, $tamano, $hash, $blob_nulo);
         }
-    return $guardados;
+    else
+        {
+        $sql_insert = "INSERT INTO archivo_correo
+            (IDCORREO, CODIGOFINCA, CODIGOCONSOLIDADO, NOMBREARCHIVO, MIMETYPE, TAMANOBYTES, HASHARCHIVO, ARCHIVO, RUTA, FECHAGUARDADO, CAMPOC1)
+            VALUES
+            (?, NULL, NULL, ?, ?, ?, ?, ?, NULL, NULL, ?)";
+        $stmt = mysqli_prepare($link, $sql_insert);
+        if($stmt === false)
+            {
+            $error = mysqli_error($link);
+            return false;
+            }
+        mysqli_stmt_bind_param($stmt, "sssisbs", $id_mensaje, $nombre, $mimetype, $tamano, $hash, $blob_nulo, $campoc1);
+        }
+    mysqli_stmt_send_long_data($stmt, 5, $binario);
+    $ejecutado = mysqli_stmt_execute($stmt);
+    if(!$ejecutado)
+        $error = mysqli_stmt_error($stmt);
+    mysqli_stmt_close($stmt);
+    return $ejecutado;
     }
 
 
-// Procesa un mensaje: aplica filtros, verifica duplicado por IDCORREO e inserta.
-// Retorna un veredicto descriptivo: 'guardado', 'saltado:duplicado', o
+// Paso 2: guarda el correo y sus adjuntos JUNTOS, en una transaccion: o queda
+// todo o no queda nada (rollback ante cualquier error de base). Retorna el
+// numero de adjuntos guardados, o -1 si no se guardo nada (motivo en
+// $error_out). El log de cada adjunto se escribe solo despues del commit.
+function guarda_correo_con_adjuntos_dsft($datos_correo, $archivos, $fh_log, &$error_out)
+    {
+    global $link;
+    $error_out      = "";
+    $en_transaccion = false;
+
+    // Errores de MySQL como valor de retorno (estilo v3) solo dentro de esta
+    // funcion; al salir se restaura el modo anterior.
+    $driver_mysqli = new mysqli_driver();
+    $modo_reporte  = $driver_mysqli->report_mode;
+    mysqli_report(MYSQLI_REPORT_OFF);
+    try
+        {
+        if(!mysqli_begin_transaction($link))
+            {
+            $error_out = "no se pudo iniciar la transaccion: ".mysqli_error($link);
+            return -1;
+            }
+        $en_transaccion = true;
+
+        // 1) El correo: el mismo INSERT de siempre.
+        $sql_insert = "INSERT INTO correo_facturas_fincas
+            (CODIGOFINCA, CODIGOCONSOLIDADO, IDCORREO, MESSAGEID, THREADID, FECHAHORA, FECHAPROCESADO,
+             DE, PARA, CC, BCC, ASUNTO, CUERPOTEXTO, CUERPOHTML, ESTADO, CODIGOUSUARIOPROCESO, OBSERVACIONES)
+            VALUES
+            (NULL, NULL, '".mysqli_real_escape_string($link, $datos_correo["IDCORREO"])."', '".mysqli_real_escape_string($link, $datos_correo["MESSAGEID"])."', '".mysqli_real_escape_string($link, $datos_correo["THREADID"])."', '".mysqli_real_escape_string($link, $datos_correo["FECHAHORA"])."', NULL,
+             '".mysqli_real_escape_string($link, $datos_correo["DE"])."', '".mysqli_real_escape_string($link, $datos_correo["PARA"])."', '".mysqli_real_escape_string($link, $datos_correo["CC"])."', '".mysqli_real_escape_string($link, $datos_correo["BCC"])."', '".mysqli_real_escape_string($link, $datos_correo["ASUNTO"])."', '".mysqli_real_escape_string($link, $datos_correo["CUERPOTEXTO"])."', '".mysqli_real_escape_string($link, $datos_correo["CUERPOHTML"])."', 1, NULL, NULL)";
+        if(!mysqli_query($link, $sql_insert))
+            {
+            $error_out = "correo: ".mysqli_error($link);
+            mysqli_rollback($link);
+            $en_transaccion = false;
+            return -1;
+            }
+
+        // 2) Sus adjuntos.
+        $total_archivos = count($archivos);
+        for($i=1; $i<=$total_archivos; $i++)
+            {
+            $error_archivo = "";
+            if(!inserta_archivo_correo_dsft($datos_correo["IDCORREO"], $archivos[$i-1], $error_archivo))
+                {
+                $error_out = "adjunto ".$archivos[$i-1]["NOMBREARCHIVO"].": ".$error_archivo;
+                mysqli_rollback($link);
+                $en_transaccion = false;
+                return -1;
+                }
+            }
+
+        if(!mysqli_commit($link))
+            {
+            $error_out = "commit: ".mysqli_error($link);
+            mysqli_rollback($link);
+            $en_transaccion = false;
+            return -1;
+            }
+        $en_transaccion = false;
+        }
+    catch(Throwable $e)
+        {
+        if($en_transaccion)
+            @mysqli_rollback($link);
+        $error_out = "error inesperado: ".$e->getMessage();
+        return -1;
+        }
+    finally
+        {
+        mysqli_report($modo_reporte);
+        }
+
+    // Recien con todo confirmado, el log de cada adjunto (como siempre).
+    $total_archivos = count($archivos);
+    for($i=1; $i<=$total_archivos; $i++)
+        {
+        if(!$fh_log)
+            break;
+        $archivo = $archivos[$i-1];
+        if($archivo["ZIP"] != "")
+            fwrite($fh_log, date("H:i:s")."   Adjunto (de ZIP ".$archivo["ZIP"]."): ".$archivo["NOMBREARCHIVO"]." (".strlen($archivo["BINARIO"])." bytes)\n");
+        else
+            fwrite($fh_log, date("H:i:s")."   Adjunto: ".$archivo["NOMBREARCHIVO"]." (".strlen($archivo["BINARIO"])." bytes)\n");
+        }
+    return $total_archivos;
+    }
+
+
+// ----------------------------------------------------------------------------
+// Quita la proteccion de un PDF cifrado (/Encrypt) reescribiendolo con
+// Ghostscript (en el servidor esta en /bin/gs; no hay qpdf). La API de IA no
+// admite PDF cifrados; los que se abren sin clave pero bloquean copiar se
+// pueden reescribir sin proteccion.
+// Retorna el PDF sin proteccion, o el original si no estaba protegido o no se
+// pudo. $detalle explica que paso (queda vacio si no estaba protegido).
+// Reutilizable; por ahora solo se usa con los PDF que salen de un ZIP.
+// ----------------------------------------------------------------------------
+function quitar_proteccion_pdf_dsft($binario, &$detalle = null)
+    {
+    $detalle = "";
+    if(strpos($binario, "/Encrypt") === false)
+        return $binario;
+
+    $ruta_gs = "/bin/gs";
+
+    $funciones_deshabilitadas = array_map('trim', explode(",", (string)ini_get("disable_functions")));
+    if(!function_exists("exec") || in_array("exec", $funciones_deshabilitadas, true))
+        {
+        $detalle = "PDF protegido; exec no esta disponible, se guarda el original";
+        return $binario;
+        }
+    // Con open_basedir, is_file() puede dar falso aunque gs exista: en ese
+    // caso se intenta igual y el codigo 127 de exec indica que no existe.
+    if((string)ini_get("open_basedir") == "" && !@is_file($ruta_gs))
+        {
+        $detalle = "PDF protegido; no existe ".$ruta_gs.", se guarda el original";
+        return $binario;
+        }
+
+    $ruta_entrada  = @tempnam(sys_get_temp_dir(), "pdf_entrada_");
+    $ruta_salida   = @tempnam(sys_get_temp_dir(), "pdf_salida_");
+    $codigo_salida = -1;
+    $salida_gs     = array();
+    $resultado     = false;
+    if($ruta_entrada !== false && $ruta_salida !== false && file_put_contents($ruta_entrada, $binario) !== false)
+        {
+        $comando = escapeshellarg($ruta_gs)." -q -dSAFER -dNOPAUSE -dBATCH -sDEVICE=pdfwrite"
+            ." -sOutputFile=".escapeshellarg($ruta_salida)
+            ." ".escapeshellarg($ruta_entrada)." 2>&1";
+        exec($comando, $salida_gs, $codigo_salida);
+        if($codigo_salida === 0)
+            $resultado = @file_get_contents($ruta_salida);
+        }
+    if($ruta_entrada !== false)
+        @unlink($ruta_entrada);
+    if($ruta_salida !== false)
+        @unlink($ruta_salida);
+
+    if($codigo_salida === -1)
+        {
+        $detalle = "PDF protegido; no se pudieron crear los archivos temporales, se guarda el original";
+        return $binario;
+        }
+    if($codigo_salida === 127)
+        {
+        $detalle = "PDF protegido; no existe ".$ruta_gs.", se guarda el original";
+        return $binario;
+        }
+    if($codigo_salida !== 0)
+        {
+        $primera_linea = (count($salida_gs) > 0) ? ": ".trim($salida_gs[0]) : "";
+        $detalle = "PDF protegido; Ghostscript termino con codigo ".$codigo_salida.$primera_linea.", se guarda el original";
+        return $binario;
+        }
+    if($resultado === false || substr($resultado, 0, 4) !== "%PDF")
+        {
+        $detalle = "PDF protegido; la salida de Ghostscript no es un PDF, se guarda el original";
+        return $binario;
+        }
+    if(strpos($resultado, "/Encrypt") !== false)
+        {
+        $detalle = "PDF protegido; sigue protegido despues de Ghostscript, se guarda el original";
+        return $binario;
+        }
+
+    $detalle = "proteccion quitada con Ghostscript (".strlen($binario)." -> ".strlen($resultado)." bytes)";
+    return $resultado;
+    }
+
+
+// Procesa un mensaje: aplica filtros y verifica duplicado por IDCORREO. NO
+// inserta: el correo se guarda junto con sus adjuntos, recien cuando todos
+// bajaron bien (guarda_correo_con_adjuntos_dsft).
+// Retorna un veredicto descriptivo: 'aprobado' (paso los filtros y no
+// existe; sus datos quedan en $datos_correo_out), 'saltado:duplicado', o
 // 'descartado:<motivo>[:detalle]'.
-// $payload_out devuelve el payload del mensaje (para guardar adjuntos sin
+// $payload_out devuelve el payload del mensaje (para bajar adjuntos sin
 // re-descargar). $de_out / $asunto_out devuelven los headers ya extraidos
 // del payload, para que el caller los loggee sin tener que volver a
 // llamar a la API de Gmail.
-function procesa_mensaje_factura($service, $msg, $tz, &$payload_out, &$de_out, &$asunto_out)
+function procesa_mensaje_factura($service, $msg, $tz, &$payload_out, &$de_out, &$asunto_out, &$datos_correo_out = null)
     {
     global $link;
+    $datos_correo_out = null;
 
-    $detalle = $service->users_messages->get('me', $msg->getId(), array('format' => 'full'));
+    // messages.get (format full) con espera y reintento ante "cuota excedida".
+    $detalle = gmail_llamada_dsft($service, 'get', $msg->getId());
     $payload = $detalle->getPayload();
     $payload_out = $payload;
     $headers = $payload ? $payload->getHeaders() : array();
@@ -300,8 +816,9 @@ function procesa_mensaje_factura($service, $msg, $tz, &$payload_out, &$de_out, &
     if(remitente_dominio_bloqueado($de))
         return 'descartado:dominio_bloqueado';
 
-    // 2) Recolectar adjuntos PDF/XLSX/XLS y cuerpos (cuerpos se usan solo
-    //    para guardar en BD, ya NO para filtrar).
+    // 2) Recolectar adjuntos PDF/XLSX/XLS/ZIP y cuerpos (cuerpos se usan solo
+    //    para guardar en BD, ya NO para filtrar). El ZIP cuenta como adjunto
+    //    valido; las prohibidas de abajo se aplican a su nombre.
     $adjuntos = array();
     if($payload)
         {
@@ -309,7 +826,7 @@ function procesa_mensaje_factura($service, $msg, $tz, &$payload_out, &$de_out, &
         if(!empty($filename_raiz))
             {
             $ext = strtolower(pathinfo($filename_raiz, PATHINFO_EXTENSION));
-            if(in_array($ext, array('pdf', 'xlsx', 'xls'), true))
+            if(in_array($ext, array('pdf', 'xlsx', 'xls', 'zip'), true))
                 $adjuntos[] = $filename_raiz;
             }
         $adjuntos = array_merge($adjuntos, buscar_adjuntos_correo($payload->getParts()));
@@ -318,7 +835,7 @@ function procesa_mensaje_factura($service, $msg, $tz, &$payload_out, &$de_out, &
     $cuerpo_html        = extraer_cuerpo_mime_correo($payload, 'text/html');
     $nombres_adj_concat = implode(' ', $adjuntos);
 
-    // 3) Sin adjuntos PDF/XLSX/XLS validos -> descartar.
+    // 3) Sin adjuntos PDF/XLSX/XLS/ZIP validos -> descartar.
     if(empty($adjuntos))
         return 'descartado:sin_adjuntos';
 
@@ -361,25 +878,250 @@ function procesa_mensaje_factura($service, $msg, $tz, &$payload_out, &$de_out, &
             } 
         }
     
-    // Escapar texto e insertar.
-    $threadid     = mysqli_real_escape_string($link, $detalle->getThreadId());
-    $messageid    = mysqli_real_escape_string($link, $messageid);
-    $de           = mysqli_real_escape_string($link, $de);
-    $para         = mysqli_real_escape_string($link, $para);
-    $cc           = mysqli_real_escape_string($link, $cc);
-    $bcc          = mysqli_real_escape_string($link, $bcc);
-    $asunto       = mysqli_real_escape_string($link, $asunto);
-    $cuerpo_texto = mysqli_real_escape_string($link, $cuerpo_texto);
-    $cuerpo_html  = mysqli_real_escape_string($link, $cuerpo_html);
+    // Paso los filtros y no existe: se devuelven sus datos (sin escapar) para
+    // que el caller lo guarde JUNTO con sus adjuntos, en una transaccion,
+    // recien cuando todos bajaron bien.
+    $datos_correo_out = array(
+        "IDCORREO"    => $idcorreo,
+        "MESSAGEID"   => $messageid,
+        "THREADID"    => (string)$detalle->getThreadId(),
+        "FECHAHORA"   => $fechahora,
+        "DE"          => $de,
+        "PARA"        => $para,
+        "CC"          => $cc,
+        "BCC"         => $bcc,
+        "ASUNTO"      => $asunto,
+        "CUERPOTEXTO" => $cuerpo_texto,
+        "CUERPOHTML"  => $cuerpo_html
+        );
+    return 'aprobado';
+    }
 
-    $sql_insert = "INSERT INTO correo_facturas_fincas
-        (CODIGOFINCA, CODIGOCONSOLIDADO, IDCORREO, MESSAGEID, THREADID, FECHAHORA, FECHAPROCESADO,
-         DE, PARA, CC, BCC, ASUNTO, CUERPOTEXTO, CUERPOHTML, ESTADO, CODIGOUSUARIOPROCESO, OBSERVACIONES)
-        VALUES
-        (NULL, NULL, '".$idcorreo_sql."', '".$messageid."', '".$threadid."', '".$fechahora."', NULL,
-         '".$de."', '".$para."', '".$cc."', '".$bcc."', '".$asunto."', '".$cuerpo_texto."', '".$cuerpo_html."', 1, NULL, NULL)";
-    mysqli_query($link, $sql_insert);
-    return 'guardado';
+
+// ----------------------------------------------------------------------------
+// LLAMADAS A GMAIL CON ESPERA ANTE "CUOTA EXCEDIDA"
+//
+// Gmail limita la cuenta a 6.000 unidades por minuto (403 rateLimitExceeded).
+// Las llamadas de la extraccion (messages.list, messages.get y
+// attachments.get) pasan por gmail_llamada_dsft: ante 403 rateLimitExceeded /
+// userRateLimitExceeded o 429 espera 5, 15 y 45 s (en total cubren el cambio
+// de minuto) y repite LA MISMA llamada, sin reiniciar la corrida. Cualquier
+// otro error se relanza tal cual (comportamiento de siempre).
+// $gmail_estado_dsft (global) lleva los contadores de la corrida (llamadas y
+// esperas), el ultimo paso (para el log del error) y el limite de tiempo.
+// ----------------------------------------------------------------------------
+
+// Reinicia el estado al empezar una corrida. $limite: microtime(true) maximo
+// (0 = sin limite; el cron lo usa para no pasar su lock).
+function gmail_estado_reinicia_dsft($ruta_progreso = "", $fh_log = null, $limite = 0)
+    {
+    global $gmail_estado_dsft;
+    $gmail_estado_dsft = array(
+        "LIST"          => 0,
+        "GET"           => 0,
+        "ATTACHMENT"    => 0,
+        "ESPERAS"       => 0,
+        "PASO"          => "",
+        "CUOTA_AGOTADA" => false,
+        "SIN_TIEMPO"    => false,
+        "LIMITE"        => $limite,
+        "RUTA_PROGRESO" => $ruta_progreso,
+        "FH_LOG"        => $fh_log
+        );
+    }
+
+
+// Hace la llamada $paso a Gmail: 'list' (messages.list con $parametro1 =
+// parametros), 'get' (messages.get full de $parametro1 = id) o 'attachment'
+// (attachments.get de $parametro1 = id del correo, $parametro2 = id del adjunto).
+function gmail_llamada_dsft($service, $paso, $parametro1, $parametro2 = "")
+    {
+    global $gmail_estado_dsft;
+    if(!is_array($gmail_estado_dsft))
+        gmail_estado_reinicia_dsft();
+
+    $esperas       = array(1 => 5, 15, 45);
+    $total_esperas = count($esperas);
+    $clave         = strtoupper($paso);
+    for($intento=1; ; $intento++)
+        {
+        $gmail_estado_dsft["PASO"] = $paso;
+        $gmail_estado_dsft[$clave]++;
+        try
+            {
+            if($paso == "list")
+                return $service->users_messages->listUsersMessages('me', $parametro1);
+            if($paso == "get")
+                return $service->users_messages->get('me', $parametro1, array('format' => 'full'));
+            return $service->users_messages_attachments->get('me', $parametro1, $parametro2);
+            }
+        catch(Exception $e)
+            {
+            $codigo  = 0;
+            $razon   = "";
+            $mensaje = "";
+            if(!error_gmail_dsft($e, $codigo, $razon, $mensaje))
+                throw $e;
+
+            if($intento > $total_esperas)
+                {
+                $gmail_estado_dsft["CUOTA_AGOTADA"] = true;
+                throw $e;
+                }
+            // El cron no debe pasar su lock: si la espera no entra en el tiempo
+            // que le queda a la corrida, se corta aqui.
+            $segundos = $esperas[$intento];
+            if($gmail_estado_dsft["LIMITE"] > 0 && microtime(true) + $segundos > $gmail_estado_dsft["LIMITE"])
+                {
+                $gmail_estado_dsft["CUOTA_AGOTADA"] = true;
+                $gmail_estado_dsft["SIN_TIEMPO"]    = true;
+                throw $e;
+                }
+
+            $gmail_estado_dsft["ESPERAS"]++;
+            if($gmail_estado_dsft["FH_LOG"])
+                fwrite($gmail_estado_dsft["FH_LOG"], date("H:i:s")." - Cuota de Gmail excedida en ".$paso." (HTTP ".$codigo.($razon != "" ? ", ".$razon : "")."). Espera ".$segundos." s y repite la misma llamada (reintento ".$intento." de ".$total_esperas.")\n");
+            _progreso_mensaje_dsft($gmail_estado_dsft["RUTA_PROGRESO"], "Esperando cuota de Gmail… (reintento ".$intento." de ".$total_esperas.", ".$segundos." s)");
+            sleep($segundos);
+            _progreso_mensaje_dsft($gmail_estado_dsft["RUTA_PROGRESO"], "");
+            }
+        }
+    }
+
+
+// Lee un error de la API de Gmail: codigo HTTP, reason y message (en una sola
+// linea, sin el JSON completo que trae getMessage()). Retorna true si es
+// "cuota excedida": 403 rateLimitExceeded / userRateLimitExceeded, o 429.
+function error_gmail_dsft($e, &$codigo, &$razon, &$mensaje)
+    {
+    $codigo  = (int)$e->getCode();
+    $razon   = "";
+    $mensaje = "";
+
+    $errores = method_exists($e, "getErrors") ? $e->getErrors() : null;
+    if(is_array($errores) && count($errores) > 0 && is_array($errores[0]))
+        {
+        if(isset($errores[0]["reason"]))
+            $razon = (string)$errores[0]["reason"];
+        if(isset($errores[0]["message"]))
+            $mensaje = (string)$errores[0]["message"];
+        }
+
+    // Respaldo: getMessage() trae el cuerpo JSON de la respuesta de Gmail.
+    $json = json_decode((string)$e->getMessage(), true);
+    if(is_array($json) && isset($json["error"]) && is_array($json["error"]))
+        {
+        if($mensaje == "" && isset($json["error"]["message"]))
+            $mensaje = (string)$json["error"]["message"];
+        if($razon == "" && isset($json["error"]["errors"][0]["reason"]))
+            $razon = (string)$json["error"]["errors"][0]["reason"];
+        if($razon == "" && isset($json["error"]["status"]))
+            $razon = (string)$json["error"]["status"];
+        }
+    if($mensaje == "")
+        $mensaje = (string)$e->getMessage();
+    $mensaje = trim(preg_replace('/\s+/', ' ', $mensaje));
+    if(strlen($mensaje) > 300)
+        $mensaje = substr($mensaje, 0, 300)."...";
+
+    if($codigo == 429)
+        return true;
+    return ($codigo == 403 && ($razon == "rateLimitExceeded" || $razon == "userRateLimitExceeded"));
+    }
+
+
+// Error de la corrida en una sola linea, para el log y la consola. Si viene
+// de Gmail: paso (list / get / attachment), codigo HTTP, reason y message.
+function describe_error_extraccion_dsft($e)
+    {
+    global $gmail_estado_dsft;
+    $codigo  = 0;
+    $razon   = "";
+    $mensaje = "";
+    error_gmail_dsft($e, $codigo, $razon, $mensaje);
+    if(!method_exists($e, "getErrors"))
+        return $mensaje;
+    $paso = (is_array($gmail_estado_dsft) && $gmail_estado_dsft["PASO"] != "") ? $gmail_estado_dsft["PASO"] : "?";
+    return "Gmail (".$paso."): HTTP ".$codigo.($razon != "" ? ", ".$razon : "").", ".$mensaje;
+    }
+
+
+// Linea del log con el total de llamadas a Gmail de la corrida (incluye los
+// reintentos) y las esperas por cuota.
+function gmail_llamadas_texto_dsft()
+    {
+    global $gmail_estado_dsft;
+    if(!is_array($gmail_estado_dsft))
+        gmail_estado_reinicia_dsft();
+    return "Llamadas a Gmail: list ".$gmail_estado_dsft["LIST"].", get ".$gmail_estado_dsft["GET"].", attachments ".$gmail_estado_dsft["ATTACHMENT"]." (incluye reintentos). Esperas por cuota: ".$gmail_estado_dsft["ESPERAS"];
+    }
+
+
+// Resumen de la corrida para el log: revisados, ya existian, guardados,
+// descartados, adjuntos y, si hubo, correos que no se pudieron guardar (se
+// reintentan en la proxima corrida).
+function _resumen_extraccion_dsft($revisados, $existentes, $guardados, $descartados, $adjuntos, $no_guardados = 0)
+    {
+    $resumen = "Revisados: ".$revisados.", ya existian: ".$existentes.", guardados: ".$guardados.", descartados: ".$descartados.", adjuntos: ".$adjuntos;
+    if($no_guardados > 0)
+        $resumen .= ", NO guardados (se reintentan): ".$no_guardados;
+    return $resumen;
+    }
+
+
+// IDs (de un messages.list) que ya estan en correo_facturas_fincas, con UNA
+// sola consulta IN. Retorna array IDCORREO => true, o false si la consulta
+// fallo (en ese caso se revisan todos con Gmail, como antes).
+function correos_ya_guardados_dsft($ids_correo)
+    {
+    global $link;
+    $ya_guardados = array();
+    $total_ids    = count($ids_correo);
+    if($total_ids == 0)
+        return $ya_guardados;
+
+    $lista_sql = array();
+    for($i=1; $i<=$total_ids; $i++)
+        $lista_sql[] = "'".mysqli_real_escape_string($link, (string)$ids_correo[$i-1])."'";
+
+    // Errores como valor de retorno solo para esta consulta (estilo v3); se
+    // restaura el modo anterior para no cambiar el resto de la extraccion.
+    $driver_mysqli = new mysqli_driver();
+    $modo_reporte  = $driver_mysqli->report_mode;
+    mysqli_report(MYSQLI_REPORT_OFF);
+    $sql = "SELECT
+        IDCORREO AS IDCORREO
+        FROM correo_facturas_fincas
+        WHERE IDCORREO IN (".implode(",", $lista_sql).")";
+    $resultado = mysqli_query($link, $sql);
+    mysqli_report($modo_reporte);
+    if(!$resultado)
+        return false;
+
+    $numero_filas = mysqli_num_rows($resultado);
+    for($i=1; $i<=$numero_filas; $i++)
+        {
+        $fila = mysqli_fetch_assoc($resultado);
+        $ya_guardados[(string)$fila["IDCORREO"]] = true;
+        }
+    return $ya_guardados;
+    }
+
+
+// Agrega (o quita, con "") un mensaje en el archivo de progreso sin tocar los
+// contadores. La consola lo muestra mientras la extraccion espera la cuota.
+function _progreso_mensaje_dsft($ruta, $mensaje)
+    {
+    if($ruta == "")
+        return;
+    $datos = json_decode((string)@file_get_contents($ruta), true);
+    if(!is_array($datos))
+        return;
+    if($mensaje == "")
+        unset($datos["mensaje"]);
+    else
+        $datos["mensaje"] = $mensaje;
+    @file_put_contents($ruta, json_encode($datos));
     }
 
 
@@ -392,7 +1134,7 @@ function _escribir_progreso_extraccion($ruta, $estado, $procesados, $guardados, 
         "procesados" => $procesados,
         "guardados"  => $guardados,
         "saltados"   => $saltados,
-        "dia_actual" => $dia_actual,
+        "dia_actual" => $dia_actual, 
         "total_dias" => $total_dias
         );
     if(!empty($extra))
@@ -403,17 +1145,29 @@ function _escribir_progreso_extraccion($ruta, $estado, $procesados, $guardados, 
 
 // Extrae correos de facturas desde Gmail en un rango (Y-m-d), recorriendo dia por dia,
 // y los guarda en correo_facturas_fincas sin reprocesar los ya existentes.
-function extraer_correos_facturas($fecha_desde, $fecha_hasta)
+// Despues de cada messages.list se consulta (UNA consulta IN) cuales ya estan
+// guardados: a Gmail solo se le pide el detalle y los adjuntos de los nuevos.
+// $segundos_maximos: tiempo maximo de la corrida (el cron lo usa para no pasar
+// su lock de 50 minutos); 0 = sin limite. $termino_bien queda en true solo si
+// la corrida llego al final sin errores (el cron guarda entonces la fecha de
+// la ultima corrida buena).
+function extraer_correos_facturas($fecha_desde, $fecha_hasta, $segundos_maximos = 0, &$termino_bien = null)
     {
     global $link;
-    $tiempo_inicio = microtime(true); 
+    global $gmail_estado_dsft;
+    $tiempo_inicio    = microtime(true);
+    $termino_bien     = false;
+    $segundos_maximos = (int)$segundos_maximos;
 
     // Ruta fija conocida por el frontend (polling) y por este script.
-    $ruta_progreso    = "/home/u154-6g3keph3vtcn/www/dienersoft.com/public_html/carpeta/divasoft1/Develop2026/tmp_progreso_extraccion.json";
-    $procesados_total = 0;
-    $total_guardados  = 0;
-    $total_saltados   = 0;
-    $numero_dias      = 0;
+    $ruta_progreso     = "/home/u154-6g3keph3vtcn/www/dienersoft.com/public_html/carpeta/divasoft1/Develop2026/tmp_progreso_extraccion.json";
+    $procesados_total  = 0;
+    $total_guardados   = 0;
+    $total_saltados    = 0;
+    $total_descartados = 0;
+    $total_adjuntos    = 0;
+    $total_no_guardados = 0;   // aprobados que no se guardaron (se reintentan)
+    $numero_dias       = 0;
 
     // Estado inicial. total_dias todavia 0 (se actualizara apenas se calcule).
     _escribir_progreso_extraccion($ruta_progreso, "en_curso", 0, 0, 0, "", 0);
@@ -434,7 +1188,10 @@ function extraer_correos_facturas($fecha_desde, $fecha_hasta)
     $fh_log   = fopen($ruta_log, "w");
 
     if($fh_log)
-        fwrite($fh_log, date("H:i:s")." - Extraccion iniciada. Rango: ".$fecha_desde." a ".$fecha_hasta."\n");
+        fwrite($fh_log, date("H:i:s")." - Extraccion iniciada. Rango: ".$fecha_desde." a ".$fecha_hasta.($segundos_maximos > 0 ? ". Tiempo maximo: ".round($segundos_maximos / 60)." min" : "")."\n");
+
+    // Contadores de llamadas a Gmail y esperas por cuota de esta corrida.
+    gmail_estado_reinicia_dsft($ruta_progreso, $fh_log, ($segundos_maximos > 0) ? $tiempo_inicio + $segundos_maximos : 0);
 
     try
         {
@@ -480,9 +1237,9 @@ function extraer_correos_facturas($fecha_desde, $fecha_hasta)
         $service = new Google\Service\Gmail($client);
         $tz = new DateTimeZone('America/Guayaquil');
 
-        // total_guardados, total_saltados y numero_dias ya inicializados a 0
-        // al inicio de la funcion (para que esten disponibles en el catch).
-        $total_adjuntos = 0;
+        // Los totales ya estan inicializados a 0 al inicio de la funcion (para
+        // que esten disponibles en el catch).
+        $corte_por_tiempo = false;
 
         // Recorrer el rango dia por dia.
         $primer_dia  = new DateTime($fecha_desde . ' 00:00:00', $tz);
@@ -500,6 +1257,7 @@ function extraer_correos_facturas($fecha_desde, $fecha_hasta)
 
             $guardados_dia  = 0;
             $procesados_dia = 0;
+            $existentes_dia = 0;
 
             // Rango del dia: 00:00:00 a 23:59:59 -> timestamps.
             $inicio_dia = new DateTime($fecha_dia_str . ' 00:00:00', $tz);
@@ -515,49 +1273,123 @@ function extraer_correos_facturas($fecha_desde, $fecha_hasta)
             $page_token = "";
             for($pagina=1; ; $pagina++)
                 {
+                // Tiempo maximo de la corrida (cron): cortar limpio antes de pasarlo.
+                if($segundos_maximos > 0 && microtime(true) - $tiempo_inicio > $segundos_maximos)
+                    {
+                    $corte_por_tiempo = true;
+                    break 2;
+                    }
+
                 $params = array('q' => $query, 'maxResults' => 100);
                 if($page_token != "")
                     $params['pageToken'] = $page_token;
 
-                $lista    = $service->users_messages->listUsersMessages('me', $params);
+                $lista    = gmail_llamada_dsft($service, 'list', $params);
                 $mensajes = $lista->getMessages();
 
                 if(!empty($mensajes))
                     {
                     $numero_mensajes = count($mensajes);
+
+                    // Cuales ya estan guardados: UNA consulta IN por pagina. Si
+                    // falla, se revisan todos con Gmail como antes
+                    // (procesa_mensaje_factura igual detecta los duplicados).
+                    $ids_pagina = array();
+                    for($i=1; $i<=$numero_mensajes; $i++)
+                        $ids_pagina[] = $mensajes[$i-1]->getId();
+                    $ya_guardados = correos_ya_guardados_dsft($ids_pagina);
+                    if($ya_guardados === false)
+                        {
+                        if($fh_log) fwrite($fh_log, date("H:i:s")." - AVISO: no se pudo consultar cuales ya existen; se revisan todos con Gmail\n");
+                        $ya_guardados = array();
+                        }
+                    if($fh_log) fwrite($fh_log, date("H:i:s")." - Pagina ".$pagina.": ".$numero_mensajes." correos, ".count($ya_guardados)." ya existian (no se piden a Gmail)\n");
+
                     for($i=1; $i<=$numero_mensajes; $i++)
                         {
+                        if($segundos_maximos > 0 && microtime(true) - $tiempo_inicio > $segundos_maximos)
+                            {
+                            $corte_por_tiempo = true;
+                            break 3;
+                            }
+
                         $msg_actual   = $mensajes[$i-1];
                         $idcorreo_log = $msg_actual->getId();
                         $procesados_dia++;
 
-                        // Una sola llamada a la API (format:full) dentro de
-                        // procesa_mensaje_factura. De y Asunto vienen de ahi
-                        // por referencia, listos para loggear despues del veredicto.
-                        $payload_msg = null;
-                        $de_msg      = "";
-                        $asunto_msg  = "";
-                        $estado_msg  = procesa_mensaje_factura($service, $msg_actual, $tz, $payload_msg, $de_msg, $asunto_msg);
-
-                        if($fh_log)
-                            fwrite($fh_log, date("H:i:s")." - Correo ID=".$idcorreo_log.", De=".$de_msg.", Asunto=".$asunto_msg."\n");
-
-                        if($estado_msg == 'guardado')
+                        if(isset($ya_guardados[$idcorreo_log]))
                             {
-                            $total_guardados++;
-                            $guardados_dia++;
-                            $adj_n = guarda_adjuntos_correo($service, $idcorreo_log, $payload_msg, $fh_log);
-                            $total_adjuntos += $adj_n;
-                            if($fh_log) fwrite($fh_log, date("H:i:s")." -> guardado (adjuntos: ".$adj_n.")\n");
-                            }
-                        else if(strpos($estado_msg, 'saltado') === 0)
-                            {
+                            // Ya guardado: no se pide a Gmail. Cuenta como el
+                            // 'saltado:duplicado' de siempre.
                             $total_saltados++;
-                            if($fh_log) fwrite($fh_log, date("H:i:s")." -> ".$estado_msg."\n");
+                            $existentes_dia++;
                             }
-                        else  // descartado:...
+                        else
                             {
-                            if($fh_log) fwrite($fh_log, date("H:i:s")." -> ".$estado_msg."\n");
+                            // Una sola llamada a la API (format:full) dentro de
+                            // procesa_mensaje_factura. De y Asunto vienen de ahi
+                            // por referencia, listos para loggear despues del veredicto.
+                            $payload_msg  = null;
+                            $de_msg       = "";
+                            $asunto_msg   = "";
+                            $datos_correo = null;
+                            $estado_msg   = procesa_mensaje_factura($service, $msg_actual, $tz, $payload_msg, $de_msg, $asunto_msg, $datos_correo);
+
+                            if($fh_log)
+                                fwrite($fh_log, date("H:i:s")." - Correo ID=".$idcorreo_log.", De=".$de_msg.", Asunto=".$asunto_msg."\n");
+
+                            if($estado_msg == 'aprobado')
+                                {
+                                // 1) Bajar a memoria todos sus adjuntos. 2) Solo si
+                                // todo bajo bien, guardar correo + adjuntos juntos
+                                // (transaccion): nunca un correo sin su PDF.
+                                $fallo_pasajero = null;
+                                $archivos_msg   = descarga_adjuntos_correo_dsft($service, $idcorreo_log, $payload_msg, $fh_log, $fallo_pasajero);
+                                if($fallo_pasajero !== null)
+                                    {
+                                    $total_no_guardados++;
+                                    if($fh_log)
+                                        fwrite($fh_log, date("H:i:s")." - Correo ".$idcorreo_log." NO guardado: falló la descarga de ".$fallo_pasajero["ARCHIVO"]." (".$fallo_pasajero["MOTIVO"]."). Se reintentará en la próxima corrida.\n");
+                                    // Regla de siempre de la corrida: tiempo maximo
+                                    // -> corte limpio; cuota agotada, 5xx o red ->
+                                    // termina con el error (no es corrida buena).
+                                    if($fallo_pasajero["TIEMPO"])
+                                        {
+                                        $corte_por_tiempo = true;
+                                        break 3;
+                                        }
+                                    throw $fallo_pasajero["EXCEPCION"];
+                                    }
+
+                                $error_base = "";
+                                $adj_n      = guarda_correo_con_adjuntos_dsft($datos_correo, $archivos_msg, $fh_log, $error_base);
+                                unset($archivos_msg);
+                                if($adj_n < 0)
+                                    {
+                                    // Error de base: rollback, no queda nada a medias.
+                                    $total_no_guardados++;
+                                    if($fh_log)
+                                        fwrite($fh_log, date("H:i:s")." - Correo ".$idcorreo_log." NO guardado: error de base al guardar (".$error_base."); se deshizo todo. Se reintentará en la próxima corrida.\n");
+                                    }
+                                else
+                                    {
+                                    $total_guardados++;
+                                    $guardados_dia++;
+                                    $total_adjuntos += $adj_n;
+                                    if($fh_log) fwrite($fh_log, date("H:i:s")." -> guardado (adjuntos: ".$adj_n.")\n");
+                                    }
+                                }
+                            else if(strpos($estado_msg, 'saltado') === 0)
+                                {
+                                $total_saltados++;
+                                $existentes_dia++;
+                                if($fh_log) fwrite($fh_log, date("H:i:s")." -> ".$estado_msg."\n");
+                                }
+                            else  // descartado:...
+                                {
+                                $total_descartados++;
+                                if($fh_log) fwrite($fh_log, date("H:i:s")." -> ".$estado_msg."\n");
+                                }
                             }
 
                         // Actualizar el archivo de progreso despues de cada correo.
@@ -571,17 +1403,35 @@ function extraer_correos_facturas($fecha_desde, $fecha_hasta)
                     break;
                 }
 
-            if($fh_log) fwrite($fh_log, date("H:i:s")." - Dia ".$fecha_dia_str." completado. Correos: ".$procesados_dia.", Guardados: ".$guardados_dia."\n");
+            if($fh_log) fwrite($fh_log, date("H:i:s")." - Dia ".$fecha_dia_str." completado. Correos: ".$procesados_dia.", ya existian: ".$existentes_dia.", Guardados: ".$guardados_dia."\n");
 
             $dia->modify('+1 day');
             }
 
-        $tiempo_total = round(microtime(true) - $tiempo_inicio, 2);
+        $tiempo_total     = round(microtime(true) - $tiempo_inicio, 2);
         $total_procesados = $total_guardados + $total_saltados;
+        $resumen          = _resumen_extraccion_dsft($procesados_total, $total_saltados, $total_guardados, $total_descartados, $total_adjuntos, $total_no_guardados);
+
+        // Corte por tiempo maximo (cron): termina limpio con lo ya guardado y
+        // NO cuenta como corrida buena.
+        if($corte_por_tiempo)
+            {
+            $descripcion = "Se alcanzo el tiempo maximo de la corrida (".round($segundos_maximos / 60)." min); se corta para no pasar el lock del cron";
+            if($fh_log)
+                {
+                fwrite($fh_log, date("H:i:s")." - CORTE: ".$descripcion."\n");
+                fwrite($fh_log, date("H:i:s")." - Corrida incompleta. ".$resumen.". Tiempo: ".$tiempo_total."s\n");
+                fwrite($fh_log, date("H:i:s")." - ".gmail_llamadas_texto_dsft()."\n");
+                fclose($fh_log);
+                }
+            _escribir_progreso_extraccion($ruta_progreso, "error", $procesados_total, $total_guardados, $total_saltados, "", $numero_dias, array("mensaje" => $descripcion));
+            return "ERROR: ".$descripcion.". Se guardaron ".$total_guardados." correos nuevos antes del corte. Log: ".$ruta_log;
+            }
 
         if($fh_log)
             {
-            fwrite($fh_log, date("H:i:s")." - Extraccion finalizada. Total procesados: ".$total_procesados.", guardados: ".$total_guardados.", saltados: ".$total_saltados.", adjuntos: ".$total_adjuntos.". Tiempo: ".$tiempo_total."s\n");
+            fwrite($fh_log, date("H:i:s")." - Extraccion finalizada. ".$resumen.". Tiempo: ".$tiempo_total."s\n");
+            fwrite($fh_log, date("H:i:s")." - ".gmail_llamadas_texto_dsft()."\n");
             fwrite($fh_log, date("H:i:s")." - Log guardado en: ".$ruta_log."\n");
             fclose($fh_log);
             }
@@ -589,18 +1439,35 @@ function extraer_correos_facturas($fecha_desde, $fecha_hasta)
         // Estado final OK. El frontend detecta esto y detiene el polling.
         _escribir_progreso_extraccion($ruta_progreso, "finalizado", $total_procesados, $total_guardados, $total_saltados, "", $numero_dias);
 
-        return "Se procesaron ".$total_procesados." correos, se guardaron ".$total_guardados." nuevos, se saltaron ".$total_saltados." ya existentes. Adjuntos guardados: ".$total_adjuntos.". Tiempo: ".$tiempo_total." segundos. Log: ".$ruta_log;
+        // Si algun correo no se pudo guardar por un error de base (rollback, nada
+        // a medias), la corrida no cuenta como buena: el cron no corre la
+        // ventana y la proxima corrida lo reintenta.
+        $termino_bien       = ($total_no_guardados == 0);
+        $aviso_no_guardados = ($total_no_guardados > 0) ? " ATENCION: ".$total_no_guardados." correos no se pudieron guardar por un error de base (no quedo nada a medias); se reintentaran en la proxima corrida." : "";
+        return "Se procesaron ".$total_procesados." correos, se guardaron ".$total_guardados." nuevos, se saltaron ".$total_saltados." ya existentes. Adjuntos guardados: ".$total_adjuntos.". Tiempo: ".$tiempo_total." segundos.".$aviso_no_guardados." Log: ".$ruta_log;
         }
     catch(Throwable $e)
         {
+        // Error en una sola linea (paso, HTTP, reason y message de Gmail), no
+        // el JSON completo. La corrida termina limpio con lo ya guardado.
+        $descripcion = describe_error_extraccion_dsft($e);
+        if(is_array($gmail_estado_dsft) && $gmail_estado_dsft["CUOTA_AGOTADA"])
+            {
+            if($gmail_estado_dsft["SIN_TIEMPO"])
+                $descripcion = "Cuota de Gmail excedida y no queda tiempo para esperar sin pasar el lock del cron. ".$descripcion;
+            else
+                $descripcion = "Cuota de Gmail agotada despues de 3 reintentos. ".$descripcion;
+            }
         if($fh_log)
             {
-            fwrite($fh_log, date("H:i:s")." - ERROR API: ".$e->getMessage()."\n");
+            fwrite($fh_log, date("H:i:s")." - ERROR API: ".$descripcion."\n");
+            fwrite($fh_log, date("H:i:s")." - Corrida incompleta. "._resumen_extraccion_dsft($procesados_total, $total_saltados, $total_guardados, $total_descartados, $total_adjuntos, $total_no_guardados)."\n");
+            fwrite($fh_log, date("H:i:s")." - ".gmail_llamadas_texto_dsft()."\n");
             fclose($fh_log);
             }
         // Estado error. El frontend detecta esto y detiene el polling.
-        _escribir_progreso_extraccion($ruta_progreso, "error", $procesados_total, $total_guardados, $total_saltados, "", $numero_dias, array("mensaje" => $e->getMessage()));
-        return "ERROR: ".$e->getMessage().". Log: ".$ruta_log;
+        _escribir_progreso_extraccion($ruta_progreso, "error", $procesados_total, $total_guardados, $total_saltados, "", $numero_dias, array("mensaje" => $descripcion));
+        return "ERROR: ".$descripcion.". Log: ".$ruta_log;
         }
     }
 
@@ -719,6 +1586,112 @@ function desasignar_factura_consolidado_dsft($codigo_factura)
 
 // Lista los correos de correo_facturas_fincas de los ultimos 5 dias (HTML de la tabla).
 // Debajo de cada correo agrega una fila por cada adjunto guardado en archivo_correo.
+// ----------------------------------------------------------------------------
+// RANGO POR DEFECTO DE LA CONSOLA DE CORREOS
+//
+// Unica fuente del rango que se ve al abrir la consola: el calendario lo pide
+// por AJAX para mostrarlo, y lista_correos_facturas lo usa cuando no recibe
+// fechas. Asi el calendario y el listado coinciden siempre.
+// "Hoy" es la fecha de Ecuador calculada en PHP, NO CURDATE()/NOW() de MySQL:
+// la base corre en UTC y desde las 19:00 de Ecuador ya estaria en el dia
+// siguiente. La zona se aplica solo a este calculo (DateTimeZone), igual que
+// procesa_mensaje_factura al guardar FECHAHORA; no se cambia la zona de PHP
+// ni la de la conexion MySQL. HASTA es tambien el "hoy" que usa
+// opciones_consolidado_filtro_dsft para las fechas futuras.
+// ----------------------------------------------------------------------------
+function rango_correos_por_defecto_dsft()
+    {
+    $zona_ecuador = new DateTimeZone("America/Guayaquil");
+    $fecha_hoy    = new DateTime("now", $zona_ecuador);
+    // clone: el mismo instante para las dos fechas (sin riesgo de que la
+    // medianoche caiga entre dos lecturas del reloj).
+    $fecha_desde  = clone $fecha_hoy;
+    $fecha_desde->modify("-5 days");
+
+    $rango = array(
+        "DESDE" => $fecha_desde->format("Y-m-d"),
+        "HASTA" => $fecha_hoy->format("Y-m-d")
+        );
+    return $rango;
+    }
+
+// Lo mismo, como texto "desde|hasta" para el AJAX del calendario.
+function texto_rango_correos_por_defecto_dsft()
+    {
+    $rango = rango_correos_por_defecto_dsft();
+    return $rango["DESDE"]."|".$rango["HASTA"];
+    }
+
+// <option> del selector de consolidado de la consola de correos. Entran:
+//   - los que tienen FECHACONSOLIDADO dentro del rango del calendario,
+//   - los de fecha FUTURA (las facturas de hoy suelen ir a consolidados de
+//     manana o de los proximos dias),
+//   - y los que no tienen fecha, al final.
+// El texto es el mismo de siempre: "COD - FECHA - MARCACION - GUIAS", con los
+// tramos vacios omitidos para no dejar " - - ". Al estar en el texto de la
+// option, el buscador del Select2 encuentra por marcacion.
+function opciones_consolidado_filtro_dsft($fecha_desde = "", $fecha_hasta = "")
+    {
+    global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
+
+    // "Hoy" de Ecuador para el criterio de fecha futura: el mismo del rango por
+    // defecto (su HASTA). Va a la consulta como fecha literal; no se usa
+    // CURDATE() porque MySQL corre en UTC.
+    $rango_defecto = rango_correos_por_defecto_dsft();
+    $fecha_hoy     = $rango_defecto["HASTA"];
+
+    // Sin un rango valido se usa el de por defecto: el selector nunca queda
+    // sin criterio de fechas.
+    $fecha_desde = trim((string)$fecha_desde);
+    $fecha_hasta = trim((string)$fecha_hasta);
+    if(!preg_match('/^\d{4}-\d{2}-\d{2}$/', $fecha_desde) || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $fecha_hasta))
+        {
+        $fecha_desde = $rango_defecto["DESDE"];
+        $fecha_hasta = $rango_defecto["HASTA"];
+        }
+
+    $sql = "SELECT c.CODIGO AS CODIGO,
+        c.FECHACONSOLIDADO AS FECHACONSOLIDADO,
+        m.NOMBREMARCACION AS MARCACION,
+        (SELECT GROUP_CONCAT(g.NUMEROGUIA SEPARATOR ', ')
+            FROM guia_consolidado gc
+            INNER JOIN guia g ON gc.CODIGOGUIA = g.CODIGO
+            WHERE gc.CODIGOCONSOLIDADO = c.CODIGO) AS GUIAS
+        FROM consolidado c
+        LEFT JOIN marcacion m ON c.CODIGOMARCACION = m.CODIGO
+        WHERE c.ESTADO >= 0
+          AND (   (c.FECHACONSOLIDADO >= '".$fecha_desde."' AND c.FECHACONSOLIDADO <= '".$fecha_hasta."')
+               OR c.FECHACONSOLIDADO > '".$fecha_hoy."'
+               OR c.FECHACONSOLIDADO IS NULL )
+        ORDER BY c.FECHACONSOLIDADO IS NULL, c.FECHACONSOLIDADO DESC, c.CODIGO DESC";
+    $res = mysqli_query($link, $sql);
+
+    $html = '<option value="0">-- Consolidado --</option>';
+    if(!$res)
+        return $html;
+
+    $total = mysqli_num_rows($res);
+    for($i=1; $i<=$total; $i++)
+        {
+        $fila = mysqli_fetch_assoc($res);
+        $cc   = (int)$fila["CODIGO"];
+        $cf   = htmlspecialchars((string)$fila["FECHACONSOLIDADO"], ENT_QUOTES, "UTF-8");
+        $mc   = htmlspecialchars((string)$fila["MARCACION"], ENT_QUOTES, "UTF-8");
+        $gc   = htmlspecialchars((string)$fila["GUIAS"], ENT_QUOTES, "UTF-8");
+
+        $texto_opt = (string)$cc;
+        if(trim($cf) !== '')
+            $texto_opt .= ' - '.$cf;
+        if(trim($mc) !== '')
+            $texto_opt .= ' - '.$mc;
+        if(trim($gc) !== '')
+            $texto_opt .= ' - '.$gc;
+        $html .= '<option value="'.$cc.'">'.$texto_opt.'</option>';
+        }
+    return $html;
+    } 
+
 function lista_correos_facturas($campo_orden = "FECHAHORA", $direccion_orden = "DESC", $fecha_desde = "", $fecha_hasta = "")
     {
     global $link;
@@ -809,8 +1782,12 @@ function lista_correos_facturas($campo_orden = "FECHAHORA", $direccion_orden = "
         }
     else
         {
-        $where_fechas = "c.FECHAHORA >= DATE_SUB(NOW(), INTERVAL 5 DAY)";
-        $texto_rango  = "ultimos 5 dias";
+        // Sin fechas: el rango por defecto, el mismo que muestra el calendario.
+        // Antes era una ventana movil (NOW() - 5 dias, con hora); ahora son dias
+        // completos, para que coincida exactamente con lo que se ve.
+        $rango        = rango_correos_por_defecto_dsft();
+        $where_fechas = "c.FECHAHORA >= '".$rango["DESDE"]." 00:00:00' AND c.FECHAHORA <= '".$rango["HASTA"]." 23:59:59'";
+        $texto_rango  = $rango["DESDE"]." al ".$rango["HASTA"];
         }
 
     // Subqueries ORD_MARCA y ORD_FINCA: traen la marca/finca del PRIMER adjunto
