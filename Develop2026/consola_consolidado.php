@@ -124,7 +124,7 @@ if($res_tipos_js)
 <link href="css/select2.min.css" rel="stylesheet" />
 <script src="js/select2.min.js"></script>
 <!-- JS compartido con otras consolas: aviso breve y selector de guias. -->
-<script src="js_comun_dsft.js?v=20261004"></script>
+<script src="js_comun_dsft.js?v=20261206b"></script>
 <style>
 body.metro {
     background-color: #edededff !important;
@@ -158,18 +158,18 @@ textarea, input[type="text"] {
 .grid_consolidados thead {
     background-color: rgb(154, 22, 22);
     color: white;
-    position: sticky;
+    position: sticky;  
     top: 0;
-    z-index: 5; 
+    z-index: 5;   
     }    
 .grid_consolidados thead th {
     font-size: 11px;
-    padding: 8px 5px;
+    padding: 8px 5px;        
     text-align: center;
     border-right: 1px solid white;
     user-select: none;
     background-color: rgb(154, 22, 22);
-    color: white;
+    color: white;    
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -194,10 +194,26 @@ textarea, input[type="text"] {
     text-align: center;
     white-space: nowrap;
     }
+/* FECHA (completa, aaaa-mm-dd) y OPC (8 iconos): poco relleno lateral, para
+   que entren con margen aunque cambien la fuente (Segoe UI en Windows) o el
+   zoom. Si no entraran, el navegador cortaria la fecha o cambiaria el ultimo
+   icono por "...". */
+.grid_consolidados tbody .td_fec,
+.grid_consolidados tbody .td_opc {
+    padding-left: 2px;
+    padding-right: 2px;
+    }
 .grid_consolidados tbody .td_opc a {
     margin: 0 3px;
     text-decoration: none;
     font-size: 14px;
+    }
+/* Columnas de pendientes (P, F, E, G): angostas (unos 28 px cada una), con
+   poco relleno lateral para que entren hasta tres cifras. */
+.grid_consolidados thead th.th_pend,
+.grid_consolidados tbody .td_pend {
+    padding-left: 1px;
+    padding-right: 1px;
     }
 .grid_consolidados tbody .grupo_consolidado {
     cursor: pointer;
@@ -212,6 +228,54 @@ textarea, input[type="text"] {
     }
 .grid_consolidados tbody .grupo_consolidado_seleccionado td:first-child {
     box-shadow: inset 4px 0 0 #88010e !important;
+    }
+
+/* Ayuda del listado (boton "?" junto al titulo). Secciones compactas; las
+   muestras de pendientes con ancho fijo y los iconos de OPC alineados en una
+   columna. */
+.ayuda_consola,
+.ayuda_consola li {
+    font-size: 13px;
+    line-height: 1.5;
+    }
+.ayuda_consola .ayuda_titulo {
+    color: #88010e;
+    font-weight: bold;
+    font-size: 14px;
+    margin: 12px 0 4px 0;
+    border-bottom: 1px solid #f0d0d0;
+    }
+.ayuda_consola .ayuda_titulo:first-child {
+    margin-top: 0;
+    }
+.ayuda_consola ul {
+    margin: 0 0 0 18px;
+    padding: 0;
+    }
+.ayuda_consola li {
+    margin-bottom: 3px;
+    }
+.ayuda_consola ul.ayuda_iconos {
+    list-style: none;
+    margin-left: 2px;
+    }
+/* Sangria colgante: si la descripcion ocupa dos lineas, la segunda empieza
+   debajo del texto y no debajo del icono. */
+.ayuda_consola ul.ayuda_iconos li {
+    padding-left: 22px;
+    text-indent: -22px;
+    }
+.ayuda_consola ul.ayuda_iconos i {
+    display: inline-block;
+    width: 18px;
+    text-align: center;
+    text-indent: 0;
+    font-size: 14px;
+    }
+.ayuda_consola .ayuda_muestra {
+    display: inline-block;
+    width: 16px;
+    text-align: center;
     }
 
 .input_pequeno {
@@ -351,6 +415,10 @@ var global_opciones_fincas = '<?php echo $opciones_fincas_js; ?>';
 var global_opciones_tipos_producto = '<?php echo $opciones_tipos_js; ?>';
 var flatpickr_fechaconsolidado = null;
 var flatpickr_rango_filtro = null;
+// Consolidado cuyas facturas estan cargadas en el detalle de abajo (0 = ninguno).
+// Sirve para saber si una recarga es del MISMO consolidado (y conservar sus
+// tarjetas contraidas) y si un clic en la fila es sobre la que ya esta abierta.
+var global_codigo_detalle = 0;
 
 function messageBox(texto)
     {
@@ -380,12 +448,14 @@ function recentrar_dialogos_abiertos()
     }
 
 // ===== Filtro local por texto =====
+// Las 4 celdas de pendientes (P, F, E, G; clase td_pend) quedan fuera de la
+// comparacion: sus numeros harian coincidir cualquier busqueda de un digito.
 function filtrar_listado_local_consolidado()
     {
     var texto = $("#id_busqueda_consolidado").val().toUpperCase();
     $("#id_listado_consolidados .grupo_consolidado").each(function()
         {
-        var fila = $(this).text().toUpperCase();
+        var fila = $(this).children("td").not(".td_pend").text().toUpperCase();
         if(fila.indexOf(texto) > -1)
             $(this).show();
         else
@@ -399,6 +469,60 @@ function marca_consolidado_seleccionado()
     $("#id_listado_consolidados .grupo_consolidado").removeClass("grupo_consolidado_seleccionado");
     if(global_codigo_seleccionado > 0)
         $("#id_grupo_consolidado_"+global_codigo_seleccionado).addClass("grupo_consolidado_seleccionado");
+    }
+
+// ===== Clic en una fila del listado =====
+// Cualquier parte de la fila abre el consolidado. Los iconos de OPC son <a> y
+// hacen cada uno lo suyo: si el clic cae en uno de ellos, la fila no se abre.
+// Clic otra vez en la fila que YA esta abierta: no se recarga; alterna sus
+// facturas (si alguna esta expandida, contrae todas; si todas estan
+// contraidas, expande todas). Si no tiene facturas, se abre como siempre.
+function clic_fila_consolidado(evento, codigo)
+    {
+    if($(evento.target).closest("a").length > 0)
+        return;
+    if(codigo == global_codigo_seleccionado && codigo == global_codigo_detalle && codigos_tarjetas_factura().length > 0)
+        {
+        if(hay_facturas_expandidas())
+            contraer_todas_facturas();
+        else
+            expandir_todas_facturas();
+        return;
+        }
+    devuelve_consolidado(codigo);
+    }
+
+// ===== Refresca solo las 4 celdas de pendientes (P, F, E, G) de un consolidado =====
+// Se llama despues de cada cambio que afecta producto, finca, entrega, guia,
+// cajas, lineas o facturas del consolidado, sin recargar todo el listado. Si
+// esa fila no esta en pantalla (filtro de fechas), no hace nada. Las celdas se
+// buscan de nuevo al llegar la respuesta, por si el listado se redibujo antes.
+// El servidor devuelve, por letra, el contenido y el title de cada celda.
+function actualizar_pendientes_consolidado(codigo_consolidado)
+    {
+    codigo_consolidado = parseInt(codigo_consolidado);
+    if(!(codigo_consolidado > 0))
+        return;
+    if($("#id_pend_p_" + codigo_consolidado).length == 0)
+        return;
+    var url = "funciones_ajax.php?funcion=render_pendientes_consolidado_dsft"
+        + "&parametro1=" + codigo_consolidado;
+    $.get(url, function(data)
+        {
+        if(!data || data.charAt(0) != "{")
+            return;
+        var celdas = JSON.parse(data);
+        var letras = ["P", "F", "E", "G"];
+        for(var i=1; i<=letras.length; i++)
+            {
+            var letra = letras[i-1];
+            if(!celdas[letra])
+                continue;
+            $("#id_pend_" + letra.toLowerCase() + "_" + codigo_consolidado)
+                .html(celdas[letra].HTML)
+                .attr("title", celdas[letra].TITULO);
+            }
+        });
     }
 
 // ===== Trae el consolidado y llena el formulario =====
@@ -822,9 +946,19 @@ function sel_guia_refrescar_consola(info)
     {
     if(info.accion == "transferir")
         {
-        // La factura (o todas) salen de este consolidado: se redibuja el
-        // detalle del ORIGEN y el listado, que cambia conteos y colores.
-        cargar_detalle_consolidado(info.consolidado);
+        // Las facturas salen del ORIGEN y llegan al DESTINO. Se recarga siempre
+        // el consolidado ABIERTO, nunca el de la fila donde se hizo clic: si se
+        // transfirio desde el # de otra fila, recargar el origen dejaba abajo
+        // las facturas de otro consolidado. Solo hace falta si el abierto es el
+        // origen o el destino: su resumen AWB (en "con las mismas guias" se
+        // crean guias en el destino), su detalle y su packing por guia. El
+        // listado siempre, porque cambian conteos y colores.
+        if(global_codigo_seleccionado > 0
+            && (global_codigo_seleccionado == info.consolidado || global_codigo_seleccionado == info.destino))
+            {
+            cargar_resumen_guias(global_codigo_seleccionado);
+            cargar_detalle_consolidado(global_codigo_seleccionado);
+            }
         actualiza_listado();
         return;
         }
@@ -1000,6 +1134,110 @@ function desconfirmar_entrega_factura(codigo_ff, elemento)
                 click: function() { $(this).dialog("close"); }
                 }
             ]
+        });
+    }
+
+// ===== Entrega de TODO el consolidado (icono icon-shipping de OPC) =====
+// Los numeros del SI / NO (cajas pendientes y de cuantas facturas) se piden al
+// servidor en el momento del clic: el listado puede estar desactualizado. Sin
+// cajas pendientes no hay pregunta, solo el aviso (y se refresca la fila, por
+// si estaba vieja). Solo se marcan las cajas pendientes; las ya entregadas
+// conservan su fecha y su usuario.
+function confirmar_entrega_consolidado(codigo_consolidado, elemento)
+    {
+    // El icono se guarda antes de abrir el dialogo: el aviso sale junto a el.
+    var icono_origen = elemento;
+    $("#id_espera").show();
+    var url = "funciones_ajax.php?funcion=resumen_entrega_consolidado_dsft"
+        + "&parametro1=" + codigo_consolidado;
+    $.get(url, function(data)
+        {
+        $("#id_espera").hide();
+        if(!data || data.charAt(0) != "{")
+            {
+            messageBox("No se pudieron contar las cajas del consolidado");
+            return;
+            }
+        var datos = JSON.parse(data);
+        if(datos.ERROR)
+            {
+            messageBox(datos.ERROR);
+            return;
+            }
+        if(datos.CAJAS == 0)
+            {
+            aviso_breve("El consolidado no tiene cajas", icono_origen);
+            actualizar_pendientes_consolidado(codigo_consolidado);
+            return;
+            }
+        if(datos.PENDIENTES == 0)
+            {
+            aviso_breve("Todas las cajas ya están entregadas", icono_origen);
+            actualizar_pendientes_consolidado(codigo_consolidado);
+            return;
+            }
+        var texto_cajas    = (datos.PENDIENTES == 1) ? "la caja pendiente" : "las <strong>" + datos.PENDIENTES + "</strong> cajas pendientes";
+        var texto_facturas = datos.FACTURAS + ((datos.FACTURAS == 1) ? " factura" : " facturas");
+        $("#id_dialog_confirma_factura").html("<p>&iquest;Confirmar la entrega a la carguera de " + texto_cajas
+            + " (de " + texto_facturas + ") del consolidado " + codigo_consolidado + "?</p>");
+        $("#id_dialog_confirma_factura").dialog(
+            {
+            modal: true,
+            width: 430,
+            dialogClass: 'myTitleClass',
+            buttons:
+                [
+                    {
+                    text: "SI",
+                    class: 'cancelButton',
+                    click: function()
+                        {
+                        $(this).dialog("close");
+                        ejecutar_entrega_consolidado(codigo_consolidado, icono_origen);
+                        }
+                    },
+                    {
+                    text: "NO",
+                    class: 'cancelButton',
+                    click: function() { $(this).dialog("close"); }
+                    }
+                ]
+            });
+        });
+    }
+
+// SI del dialogo anterior. El servidor devuelve cuantas cajas marco: puede
+// ser menos que lo preguntado si alguien entrego otras mientras tanto.
+// Despues: la E de la fila pasa a ✓ y, si ese consolidado esta abierto, se
+// recarga su detalle (contadores y camiones) con las tarjetas como estaban.
+function ejecutar_entrega_consolidado(codigo_consolidado, icono_origen)
+    {
+    $("#id_espera").show();
+    var url = "funciones_ajax.php?funcion=confirmar_entrega_consolidado_dsft"
+        + "&parametro1=" + codigo_consolidado;
+    $.get(url, function(data)
+        {
+        $("#id_espera").hide();
+        var partes = data.split("|");
+        if(partes[0] != "OK")
+            {
+            messageBox(data);
+            return;
+            }
+        var marcadas = parseInt(partes[1]) || 0;
+        if(marcadas == 0)
+            aviso_breve("Todas las cajas ya están entregadas", icono_origen);
+        else if(marcadas == 1)
+            aviso_breve("1 caja entregada a la carguera", icono_origen);
+        else
+            aviso_breve(marcadas + " cajas entregadas a la carguera", icono_origen);
+        actualizar_pendientes_consolidado(codigo_consolidado);
+        // Solo si es el consolidado ABIERTO. Se compara con el abierto y no con
+        // global_codigo_detalle, que NUEVO no limpia: despues de NUEVO, la
+        // entrega desde el listado cargaba el detalle debajo de un formulario
+        // vacio.
+        if(codigo_consolidado == global_codigo_seleccionado)
+            cargar_detalle_consolidado(codigo_consolidado);
         });
     }
 
@@ -1388,11 +1626,22 @@ function refrescar_por_cambio_de_medidas()
 
 // ===== Detalle del consolidado (facturas asignadas) =====
 // Carga el HTML del detalle (grids de cada factura + areas PDF) en el div
-// inferior id_detalle_consolidado. Se invoca al seleccionar un consolidado.
+// inferior id_detalle_consolidado. Se invoca al seleccionar un consolidado y en
+// cada recarga completa (quitar o regenerar una factura, crear una manual,
+// ACTUALIZAR...). Si se vuelve a cargar el MISMO consolidado, sus facturas
+// quedan contraidas o expandidas como estaban: las contraidas se anotan antes
+// de reemplazar el HTML. Un consolidado distinto se abre con todas expandidas,
+// y una factura que recien llega aparece expandida.
+// Tambien refresca la seccion PACKING POR GUIA de los datos del consolidado
+// abierto: toda recarga completa puede cambiar sus guias o sus cajas.
 function cargar_detalle_consolidado(codigo_consolidado)
     {
-    if(codigo_consolidado <= 0)
+    cargar_packing_guias();
+    codigo_consolidado = parseInt(codigo_consolidado);
+    var contraidas = (codigo_consolidado > 0 && codigo_consolidado == global_codigo_detalle) ? facturas_contraidas() : [];
+    if(!(codigo_consolidado > 0))
         {
+        global_codigo_detalle = 0;
         $("#id_detalle_consolidado").hide().html("");
         return;
         }
@@ -1403,6 +1652,9 @@ function cargar_detalle_consolidado(codigo_consolidado)
     $.get(url, function(data)
         {
         $("#id_detalle_consolidado").html(data);
+        global_codigo_detalle = codigo_consolidado;
+        for(var i=1; i<=contraidas.length; i++)
+            pintar_tarjeta_factura(contraidas[i-1], false);
         // El detalle acaba de cambiar de alto: reubicar lo que este abierto.
         recentrar_dialogos_abiertos();
         // Inicializar Select2 en los selects de finca de cada tarjeta.
@@ -1437,10 +1689,14 @@ function confirmar_finca(codigo_ff)
         if(data == "OK")
             {
             messageBox("Finca confirmada");
-            // Cambiar el boton a "Cambiar" verde sin recargar el grid.
+            // Cambiar el boton a "Cambiar" verde sin recargar el grid, y
+            // activar el basurero para poder quitarla.
             var btn = $("#id_btn_finca_" + codigo_ff);
             btn.text("Cambiar");
             btn.css("background", "#2e7d32");
+            pintar_quitar_confirmado("finca", codigo_ff, true);
+            // La F del listado.
+            actualizar_pendientes_consolidado(global_codigo_seleccionado);
             }
         else
             {
@@ -1466,10 +1722,11 @@ function confirmar_tipo_producto(codigo_ff)
         if(data == "OK")
             {
             messageBox("Tipo de producto confirmado");
-            // Cambiar el boton a "Cambiar" verde.
+            // Cambiar el boton a "Cambiar" verde y activar el basurero.
             var btn = $("#id_btn_tipo_" + codigo_ff);
             btn.text("Cambiar");
             btn.css("background", "#2e7d32");
+            pintar_quitar_confirmado("tipo", codigo_ff, true);
             // Recargar el grid: el detalle ahora muestra el nuevo PROD en cada linea.
             var url2 = "funciones_ajax.php?funcion=render_grid_factura_dsft"
                 + "&parametro1=" + codigo_ff;
@@ -1477,11 +1734,136 @@ function confirmar_tipo_producto(codigo_ff)
                 {
                 $("#id_grid_factura_" + codigo_ff).html(data2);
                 });
-            } 
+            // La P del listado.
+            actualizar_pendientes_consolidado(global_codigo_seleccionado);
+            }
         else
             {
             messageBox("Error: " + data);
             }
+        });
+    }
+
+// ===== Quitar la finca o el tipo de producto confirmados =====
+// Basurero junto a cada boton Confirmar/Cambiar de la cabecera de la tarjeta.
+// Activo solo si hay algo confirmado. Despues de quitar, la cabecera vuelve a
+// mostrar el boton rojo "Confirmar" con la sugerencia del auto-match (como una
+// factura recien leida) y cambia la F o la P de la fila del listado.
+
+// Pinta el basurero activo o gris, igual que render_quitar_confirmado_dsft()
+// en el servidor. que: "finca" o "tipo".
+function pintar_quitar_confirmado(que, codigo_ff, activo)
+    {
+    var basurero = $("#id_quitar_" + que + "_" + codigo_ff);
+    if(basurero.length == 0)
+        return;
+    if(activo)
+        {
+        basurero.attr("onclick", ((que == "finca") ? "quitar_finca_factura(" : "quitar_tipo_producto(") + codigo_ff + ");");
+        basurero.attr("title", (que == "finca") ? "Quitar finca confirmada" : "Quitar tipo de producto");
+        basurero.css({ "cursor": "pointer", "color": "#c62828" });
+        }
+    else
+        {
+        basurero.removeAttr("onclick");
+        basurero.attr("title", (que == "finca") ? "No hay finca confirmada" : "No hay tipo de producto confirmado");
+        basurero.css({ "cursor": "default", "color": "#bdbdbd" });
+        }
+    }
+
+// Deja la cabecera como recien leida: el select con la sugerencia del
+// auto-match, el boton rojo "Confirmar" y el basurero gris.
+function cabecera_sin_confirmar(que, codigo_ff, codigo_sugerido)
+    {
+    $("#id_select_" + que + "_" + codigo_ff).val(String(codigo_sugerido)).trigger("change");
+    var boton = $("#id_btn_" + que + "_" + codigo_ff);
+    boton.text("Confirmar");
+    boton.css("background", "#88010e");
+    pintar_quitar_confirmado(que, codigo_ff, false);
+    }
+
+// Pregunta SI / NO y, si se confirma, ejecuta la accion recibida.
+function confirmar_si_no_factura(texto, accion_si)
+    {
+    $("#id_dialog_confirma_factura").html(texto);
+    $("#id_dialog_confirma_factura").dialog(
+        {
+        modal: true,
+        width: 430,
+        dialogClass: 'myTitleClass',
+        buttons:
+            [
+                {
+                text: "SI",
+                class: 'cancelButton',
+                click: function()
+                    {
+                    $(this).dialog("close");
+                    accion_si();
+                    }
+                },
+                {
+                text: "NO",
+                click: function() { $(this).dialog("close"); }
+                }
+            ]
+        });
+    }
+
+function quitar_finca_factura(codigo_ff)
+    {
+    confirmar_si_no_factura("<p>¿Quitar la finca confirmada de esta factura?</p>", function()
+        {
+        $("#id_espera").show();
+        var url = "funciones_ajax.php?funcion=quitar_finca_factura_dsft"
+            + "&parametro1=" + codigo_ff;
+        $.get(url, function(data)
+            {
+            $("#id_espera").hide();
+            var partes = data.split("|");
+            if(partes[0] != "OK")
+                {
+                // El servidor ya manda "ERROR: ...": sin otro "Error: " delante.
+                messageBox(data);
+                return;
+                }
+            cabecera_sin_confirmar("finca", codigo_ff, parseInt(partes[1]) || 0);
+            aviso_breve("Finca quitada", $("#id_btn_finca_" + codigo_ff)[0]);
+            // La F del listado.
+            actualizar_pendientes_consolidado(global_codigo_seleccionado);
+            });
+        });
+    }
+
+// El texto del SI / NO lo arma el servidor: dice cuantas lineas pierden el tipo.
+function quitar_tipo_producto(codigo_ff)
+    {
+    var url = "funciones_ajax.php?funcion=render_confirma_quitar_tipo_dsft"
+        + "&parametro1=" + codigo_ff;
+    $.get(url, function(texto)
+        {
+        confirmar_si_no_factura(texto, function()
+            {
+            $("#id_espera").show();
+            var url_quitar = "funciones_ajax.php?funcion=quitar_tipo_producto_factura_dsft"
+                + "&parametro1=" + codigo_ff;
+            $.get(url_quitar, function(data)
+                {
+                $("#id_espera").hide();
+                var partes = data.split("|");
+                if(partes[0] != "OK")
+                    {
+                    // El servidor ya manda "ERROR: ...": sin otro "Error: " delante.
+                    messageBox(data);
+                    return;
+                    }
+                cabecera_sin_confirmar("tipo", codigo_ff, parseInt(partes[1]) || 0);
+                aviso_breve("Tipo de producto quitado", $("#id_btn_tipo_" + codigo_ff)[0]);
+                // Las lineas quedaron sin tipo: se redibuja el grid, que ademas
+                // refresca la P del listado.
+                recargar_grid_factura_por_codigo(codigo_ff);
+                });
+            });
         });
     }
 
@@ -1512,10 +1894,11 @@ function toggle_menu_formato(el, codigo)
     menu.show();
     }
 
-// Cerrar el menu si se hace click fuera de el o del icono puzzle.
+// Cerrar el menu si se hace click fuera de el, del icono puzzle o del bus de
+// PACKING POR GUIA (clase icono_packing), que lo abren.
 $(document).on("click", function(e)
     {
-    if(!$(e.target).closest("#id_menu_formato, .icon-puzzle").length)
+    if(!$(e.target).closest("#id_menu_formato, .icon-puzzle, .icono_packing").length)
         $("#id_menu_formato").hide();
     });
 
@@ -1525,6 +1908,228 @@ function descargar_consolidado(codigo_consolidado, formato)
     window.open("funciones_ajax.php?funcion=generar_consolidado_dsft"
         + "&parametro1=" + codigo_consolidado
         + "&parametro2=" + formato, "_blank");
+    }
+
+// ===== PACKING POR GUIA (seccion al pie de los datos del consolidado) =====
+// Una fila por guia del consolidado con sus cajas; la arma
+// render_packing_guias_dsft() (funciones_v2.php). Se ve solo con un
+// consolidado abierto y grabado: global_codigo_seleccionado > 0 (uno nuevo
+// sin grabar tiene 0).
+// Siempre al dia: todo lo que cambia las guias o sus cajas termina en
+// cargar_detalle_consolidado() (abrir, ACTUALIZAR, dialogo GUIAS, asignar o
+// quitar guias a todo el consolidado, transferir, quitar o crear facturas) o
+// en recargar_grid_factura_por_codigo() (asignar o quitar guias a una caja o
+// a una factura, borrar o agregar cajas y lineas, regenerar), y las dos
+// llaman aca. boton_nuevo() la oculta, tambien despues de GRABAR, que limpia
+// el formulario.
+// Muestra siempre el consolidado ABIERTO (global_codigo_seleccionado), no el
+// codigo con que se llamo a la recarga del detalle.
+function cargar_packing_guias()
+    {
+    var seccion            = $("#id_seccion_packing_guias");
+    var codigo_consolidado = parseInt(global_codigo_seleccionado);
+    if(!(codigo_consolidado > 0))
+        {
+        seccion.hide().html("").attr("data-codigo", "0");
+        return;
+        }
+    // Si es otro consolidado, no dejar a la vista las guias del anterior
+    // mientras llega la respuesta.
+    if(seccion.attr("data-codigo") != String(codigo_consolidado))
+        seccion.hide().html("");
+    var url = "funciones_ajax.php?funcion=render_packing_guias_dsft"
+        + "&parametro1=" + codigo_consolidado;
+    $.get(url, function(data)
+        {
+        // Llego tarde: mientras viajaba se abrio otro consolidado o se limpio
+        // el formulario.
+        if(codigo_consolidado != parseInt(global_codigo_seleccionado))
+            return;
+        if($.trim(data) == "")
+            {
+            seccion.hide().html("").attr("data-codigo", "0");
+            return;
+            }
+        seccion.html(data).attr("data-codigo", codigo_consolidado).show();
+        });
+    }
+
+// Clic en el bus de una guia: el mismo menu de formato (Excel / PDF) que el
+// icono "Generar consolidado" del listado (id_menu_formato). La clave del menu
+// lleva el prefijo "packing_" para no confundirse con el codigo de un
+// consolidado. El bus esta en el borde derecho del panel: si el menu no entra
+// en la ventana, se corre a la izquierda.
+function toggle_menu_packing(elemento, codigo_consolidado, codigo_guia)
+    {
+    var menu  = $("#id_menu_formato");
+    var clave = "packing_" + codigo_guia;
+    if(menu.is(":visible") && menu.data("codigo") == clave)
+        {
+        menu.hide();
+        return;
+        }
+    menu.data("codigo", clave);
+    $("#id_menu_excel").attr("onclick",
+        "generar_packing_guia(" + codigo_consolidado + ", " + codigo_guia + ", 'xlsx'); $('#id_menu_formato').hide();");
+    $("#id_menu_pdf").attr("onclick",
+        "generar_packing_guia(" + codigo_consolidado + ", " + codigo_guia + ", 'pdf'); $('#id_menu_formato').hide();");
+    // Se muestra antes de ubicarlo para poder medir su ancho.
+    menu.show();
+    var posicion  = $(elemento).offset();
+    var izquierda = posicion.left - 10;
+    var maximo    = $(window).scrollLeft() + $(window).width() - menu.outerWidth() - 8;
+    if(izquierda > maximo)
+        izquierda = maximo;
+    menu.css(
+        {
+        top: posicion.top + 20,
+        left: izquierda,
+        position: "absolute"
+        });
+    }
+
+// Opcion Excel o PDF del menu del bus (#071). Primero el SI / NO con los numeros
+// al dia, que se piden al servidor al hacer clic: cajas de ESTE consolidado con
+// ESA guia y lo que tengan pendiente (lineas sin tipo de producto, que salen en
+// OTRO, y cajas sin entregar a la carguera). Con SI se genera.
+function generar_packing_guia(codigo_consolidado, codigo_guia, formato)
+    {
+    var bus = $("#id_bus_packing_" + codigo_guia)[0];
+    $("#id_espera").show();
+    var url = "funciones_ajax.php?funcion=resumen_packing_guia_dsft"
+        + "&parametro1=" + codigo_consolidado
+        + "&parametro2=" + codigo_guia;
+    $.get(url, function(data)
+        {
+        $("#id_espera").hide();
+        var datos = null;
+        try
+            {
+            datos = JSON.parse(data);
+            }
+        catch(e)
+            {
+            datos = null;
+            }
+        if(!datos)
+            {
+            messageBox("No se pudo preparar el packing");
+            return;
+            }
+        if(datos.ERROR)
+            {
+            messageBox(datos.ERROR);
+            return;
+            }
+        // La seccion pudo quedar vieja: si la guia ya no tiene cajas, no se
+        // pregunta nada y se redibuja.
+        if(datos.CAJAS == 0)
+            {
+            aviso_breve("Esta guía no tiene cajas", bus);
+            cargar_packing_guias();
+            return;
+            }
+
+        var numero = $("<span>").text(datos.NUMEROGUIA).html();
+        var texto  = "<p>¿Generar el packing de la guía <strong>" + numero + "</strong> ("
+            + ((datos.CAJAS == 1) ? "1 caja" : datos.CAJAS + " cajas") + ")?</p>";
+        var avisos = [];
+        if(datos.LINEASSINTIPO == 1)
+            avisos.push("1 línea sin tipo de producto (saldrá en OTRO)");
+        else if(datos.LINEASSINTIPO > 1)
+            avisos.push(datos.LINEASSINTIPO + " líneas sin tipo de producto (saldrán en OTRO)");
+        if(datos.SINENTREGAR == 1)
+            avisos.push("1 caja sin entregar a la carguera");
+        else if(datos.SINENTREGAR > 1)
+            avisos.push(datos.SINENTREGAR + " cajas sin entregar a la carguera");
+        if(avisos.length > 0)
+            texto += "<p style='color:#88010e;'><strong>Atención:</strong> " + avisos.join(" y ") + ".</p>";
+
+        $("#id_dialog_confirma_factura").html(texto);
+        $("#id_dialog_confirma_factura").dialog(
+            {
+            modal: true,
+            width: 430,
+            dialogClass: 'myTitleClass',
+            buttons:
+                [
+                    {
+                    text: "SI",
+                    class: 'cancelButton',
+                    click: function()
+                        {
+                        $(this).dialog("close");
+                        ejecutar_packing_guia(codigo_consolidado, codigo_guia, formato);
+                        }
+                    },
+                    {
+                    text: "NO",
+                    click: function() { $(this).dialog("close"); }
+                    }
+                ]
+            });
+        });
+    }
+
+// Genera el packing en el servidor (Excel + PDF por Google Drive, guardados en
+// packing_guia) y despues entrega el formato elegido con una descarga, no con
+// una ventana nueva: el navegador bloquea una ventana que se abre despues de
+// esperar. Si el PDF no se pudo generar, el Excel queda guardado igual y se
+// avisa. Al final se redibuja la seccion: ULTIMO PACKING muestra el nuevo.
+function ejecutar_packing_guia(codigo_consolidado, codigo_guia, formato)
+    {
+    $("#id_espera").show();
+    var url = "funciones_ajax.php?funcion=generar_packing_guia_dsft"
+        + "&parametro1=" + codigo_consolidado
+        + "&parametro2=" + codigo_guia;
+    $.get(url, function(data)
+        {
+        $("#id_espera").hide();
+        var datos = null;
+        try
+            {
+            datos = JSON.parse(data);
+            }
+        catch(e)
+            {
+            datos = null;
+            }
+        cargar_packing_guias();
+        if(!datos || datos.ERROR)
+            {
+            messageBox(datos ? datos.ERROR : "No se pudo generar el packing");
+            return;
+            }
+        var bus = $("#id_bus_packing_" + codigo_guia)[0];
+        if(datos.PDF != 1)
+            {
+            if(formato == "pdf")
+                {
+                messageBox("El packing se generó, pero no se pudo convertir a PDF. Quedó guardado el Excel: puede descargarlo desde ÚLTIMO PACKING.");
+                return;
+                }
+            descargar_packing_guia(datos.CODIGO, formato, bus);
+            messageBox("Se descargó el Excel del packing. No se pudo convertir a PDF: quedó guardado solo el Excel.");
+            return;
+            }
+        descargar_packing_guia(datos.CODIGO, formato, bus);
+        aviso_breve("Packing generado", bus);
+        });
+    }
+
+// Descarga de un packing guardado: iconos de ULTIMO PACKING (los dibuja
+// celda_ultimo_packing_dsft) y descarga despues de generar. Va por un iframe
+// oculto: el servidor manda el archivo como adjunto y la pagina no se mueve.
+// El parametro extra evita que el navegador reuse una descarga anterior.
+function descargar_packing_guia(codigo_packing, formato, elemento)
+    {
+    var marco = $("#id_marco_descargas");
+    if(marco.length == 0)
+        marco = $('<iframe id="id_marco_descargas" style="display: none;"></iframe>').appendTo("body");
+    marco.attr("src", "funciones_ajax.php?funcion=descargar_packing_guia_dsft"
+        + "&parametro1=" + codigo_packing
+        + "&parametro2=" + formato
+        + "&t=" + (new Date()).getTime());
     }
 
 // ===== FACTURA CLIENTE (INVOICE) =====
@@ -1800,6 +2405,9 @@ function crear_factura_manual(codigo_consolidado)
             messageBox("Factura creada. Codigo: " + partes[1]);
             if(global_codigo_seleccionado == codigo_consolidado)
                 cargar_detalle_consolidado(codigo_consolidado);
+            // Factura nueva (sin lineas): cambia la celda PEND. de ESE
+            // consolidado, este o no seleccionado.
+            actualizar_pendientes_consolidado(codigo_consolidado);
             }
         else
             {
@@ -2013,7 +2621,16 @@ function subir_archivo_factura(codigo_consolidado)
                                     ocultar_progreso_flotante();
                                     messageBox("Factura " + archivo.name
                                         + " procesada (" + segs + "s).");
-                                    cargar_detalle_consolidado(codigo_consolidado);
+                                    // Se recarga el consolidado ABIERTO solo
+                                    // si es al que se subio el archivo. Si se
+                                    // subio desde el icono de otra fila, el
+                                    // abierto no cambio y el detalle no tiene
+                                    // que pasar a mostrar otro consolidado.
+                                    if(global_codigo_seleccionado == codigo_consolidado)
+                                        cargar_detalle_consolidado(codigo_consolidado);
+                                    // Factura nueva de la IA: celda PEND.
+                                    // del consolidado al que se subio.
+                                    actualizar_pendientes_consolidado(codigo_consolidado);
                                     });
                                 }
                             else if(p.estado == "error")
@@ -2067,7 +2684,12 @@ function quitar_factura_consolidado(codigo_ff, descripcion)
                     $.get(url, function(data)
                         {
                         if(data == "OK")
+                            {
                             cargar_detalle_consolidado(global_codigo_seleccionado);
+                            // La factura sale del consolidado: cambian sus
+                            // pendientes.
+                            actualizar_pendientes_consolidado(global_codigo_seleccionado);
+                            }
                         else
                             messageBox("Error: " + data);
                         });
@@ -2097,6 +2719,124 @@ function toggle_tarjeta_factura(codigo_ff)
         contenido.slideDown(200);
         icono.removeClass("icon-arrow-down").addClass("icon-arrow-up");
         }
+    }
+
+// ===== Expandir / contraer TODAS las tarjetas de factura =====
+// Botones PENDIENTES, EXPANDIR y CONTRAER de la linea "N facturas" del detalle
+// y clic otra vez en la fila abierta del listado. Igual que la flecha de cada
+// tarjeta: contraida oculta el contenido y deja a la vista la cabecera y la
+// linea de totales. Sin animacion: con muchas facturas se haria lenta.
+
+// Expande o contrae UNA tarjeta al instante y deja su flecha como corresponde
+// (arriba = expandida, abajo = contraida). stop() termina una animacion de la
+// flecha individual que estuviera en curso.
+function pintar_tarjeta_factura(codigo_ff, expandida)
+    {
+    var contenido = $("#id_contenido_factura_" + codigo_ff);
+    var icono     = $("#id_toggle_icon_" + codigo_ff);
+    contenido.stop(true, true);
+    if(expandida)
+        {
+        contenido.show();
+        icono.removeClass("icon-arrow-down").addClass("icon-arrow-up");
+        }
+    else
+        {
+        contenido.hide();
+        icono.removeClass("icon-arrow-up").addClass("icon-arrow-down");
+        }
+    }
+
+// Codigos de las facturas que tienen tarjeta en el detalle.
+function codigos_tarjetas_factura()
+    {
+    var codigos    = [];
+    var contenidos = $("#id_detalle_consolidado [id^='id_contenido_factura_']");
+    for(var i=1; i<=contenidos.length; i++)
+        codigos.push(contenidos.eq(i-1).attr("id").replace("id_contenido_factura_", ""));
+    return codigos;
+    }
+
+// Codigos de las facturas con la tarjeta contraida (contenido oculto). Se mira
+// el display de cada contenido y no :visible, para que sirva aunque el detalle
+// entero estuviera oculto.
+function facturas_contraidas()
+    {
+    var contraidas = [];
+    var codigos    = codigos_tarjetas_factura();
+    for(var i=1; i<=codigos.length; i++)
+        {
+        if($("#id_contenido_factura_" + codigos[i-1]).css("display") == "none")
+            contraidas.push(codigos[i-1]);
+        }
+    return contraidas;
+    }
+
+function hay_facturas_expandidas()
+    {
+    return facturas_contraidas().length < codigos_tarjetas_factura().length;
+    }
+
+function expandir_todas_facturas()
+    {
+    var codigos = codigos_tarjetas_factura();
+    for(var i=1; i<=codigos.length; i++)
+        pintar_tarjeta_factura(codigos[i-1], true);
+    }
+
+function contraer_todas_facturas()
+    {
+    var codigos = codigos_tarjetas_factura();
+    for(var i=1; i<=codigos.length; i++)
+        pintar_tarjeta_factura(codigos[i-1], false);
+    }
+
+// Boton PENDIENTES: expande solo las facturas que tienen algo pendiente y
+// contrae las demas. Lo pendiente lo calcula el servidor en cada clic
+// (facturas_pendientes_consolidado_dsft: P, F, E y G del listado, pero por
+// factura), asi esta al dia aunque algo haya cambiado desde que se abrio el
+// detalle. Si ninguna factura en pantalla tiene pendientes, quedan todas
+// contraidas y se avisa junto al boton. Si mientras tanto se abrio otro
+// consolidado, la respuesta se descarta.
+function expandir_facturas_pendientes(codigo_consolidado)
+    {
+    codigo_consolidado = parseInt(codigo_consolidado);
+    if(!(codigo_consolidado > 0))
+        return;
+    $("#id_espera").show();
+    var url = "funciones_ajax.php?funcion=facturas_pendientes_consolidado_dsft"
+        + "&parametro1=" + codigo_consolidado;
+    $.get(url, function(data)
+        {
+        $("#id_espera").hide();
+        if(codigo_consolidado != global_codigo_detalle)
+            return;
+        if(!data || data.charAt(0) != "{")
+            {
+            messageBox("No se pudieron calcular los pendientes");
+            return;
+            }
+        var datos = JSON.parse(data);
+        if(datos.ERROR)
+            {
+            messageBox(datos.ERROR);
+            return;
+            }
+        var con_pendientes = [];
+        for(var i=1; i<=datos.FACTURAS.length; i++)
+            con_pendientes.push(String(datos.FACTURAS[i-1].CODIGO));
+        var codigos    = codigos_tarjetas_factura();
+        var expandidas = 0;
+        for(var j=1; j<=codigos.length; j++)
+            {
+            var pendiente = (con_pendientes.indexOf(codigos[j-1]) > -1);
+            pintar_tarjeta_factura(codigos[j-1], pendiente);
+            if(pendiente)
+                expandidas++;
+            }
+        if(expandidas == 0)
+            aviso_breve("Ninguna factura tiene pendientes", $("#id_boton_facturas_pendientes")[0]);
+        });
     }
 
 // Pinta el PDF en el area derecha de la tarjeta de factura.
@@ -2167,6 +2907,14 @@ function recargar_grid_factura_por_codigo(codigo_ff)
             });
         actualizar_contador_entregas(codigo_ff);
         actualizar_icono_guia_factura(codigo_ff);
+        // Y la celda PEND. del listado: todo lo que pasa por aca (entregas,
+        // edicion de lineas, agregar/borrar caja o linea, producto por caja,
+        // regenerar, mover medidas) puede cambiar los pendientes.
+        actualizar_pendientes_consolidado(global_codigo_seleccionado);
+        // Y la seccion PACKING POR GUIA: asignar o quitar la guia de una caja o
+        // de una factura, borrar o agregar cajas y regenerar cambian las cajas
+        // de cada guia.
+        cargar_packing_guias();
         });
     }
 
@@ -2222,18 +2970,13 @@ function agregar_linea_a_caja(codigo_ff, numero_caja, tipo_caja)
         + "&parametro3=" + encodeURIComponent(tipo_caja);
     $.get(url, function(data)
         {
+        // Por recargar_grid_factura_por_codigo: refresca tambien los totales,
+        // el contador de entregas, el icono de guia y la celda PEND.
         if(data == "OK")
-            {
-            var url2 = "funciones_ajax.php?funcion=render_grid_factura_dsft"
-                + "&parametro1=" + codigo_ff;
-            $.get(url2, function(data2)
-                {
-                $("#id_grid_factura_" + codigo_ff).html(data2);
-                });
-            }
+            recargar_grid_factura_por_codigo(codigo_ff);
         else
             messageBox(data);
-        }); 
+        });
     }
 
 // Agrega una caja NUEVA: abre un dialog para que la usuaria elija el
@@ -2267,15 +3010,10 @@ function agregar_caja_detalle(codigo_ff)
                         + "&parametro2=" + encodeURIComponent(tipo);
                     $.get(url, function(data)
                         {
+                        // Caja nueva: cambia el contador X/Y de entregas, el
+                        // icono de guia y la celda PEND., no solo el grid.
                         if(data == "OK")
-                            {
-                            var url2 = "funciones_ajax.php?funcion=render_grid_factura_dsft"
-                                + "&parametro1=" + codigo_ff;
-                            $.get(url2, function(data2)
-                                {
-                                $("#id_grid_factura_" + codigo_ff).html(data2);
-                                });
-                            }
+                            recargar_grid_factura_por_codigo(codigo_ff);
                         else
                             messageBox(data);
                         });
@@ -2667,6 +3405,9 @@ function actualiza_listado(callback_post)
         {
         $("#id_espera").hide();
         $("#id_listado_consolidados").html(data);
+        // La fila del consolidado abierto vuelve a quedar marcada: el listado
+        // llega nuevo del servidor, que no sabe cual esta abierto.
+        marca_consolidado_seleccionado();
         // Reaplicar el filtro de texto si el usuario tenia algo escrito.
         filtrar_listado_local_consolidado();
         // El listado acaba de cambiar de alto: reubicar lo que este abierto.
@@ -2674,6 +3415,18 @@ function actualiza_listado(callback_post)
         if(typeof callback_post === "function")
             callback_post();
         });
+    }
+
+// ===== Boton ACTUALIZAR =====
+// Vuelve a cargar el listado y, si hay un consolidado abierto, tambien el
+// consolidado (sus datos, guias y facturas): asi aparecen, por ejemplo, las
+// facturas que llegaron desde la consola de correos. Como es el MISMO
+// consolidado, sus facturas quedan contraidas o expandidas como estaban.
+function boton_actualizar()
+    {
+    actualiza_listado();
+    if(global_codigo_seleccionado > 0)
+        devuelve_consolidado(global_codigo_seleccionado);
     }
 
 // ===== Limpia el formulario =====
@@ -2698,6 +3451,8 @@ function boton_nuevo()
     $("#id_resumen_guias_consolidado").html("&mdash;");
     // Ocultar el detalle inferior de facturas.
     $("#id_detalle_consolidado").hide().html("");
+    // Y la seccion PACKING POR GUIA: sin consolidado abierto, se oculta.
+    cargar_packing_guias();
     // No hacer focus al campo de fecha (abre el Flatpickr).
     }
 
@@ -2811,21 +3566,26 @@ $(document).ready(function()
     <!-- LAYOUT PRINCIPAL: listado a la izquierda + formulario a la derecha -->
     <div style="display: flex; flex-direction: row; align-items: flex-start; margin-top:10px; margin-left:0; gap: 8px;">
  
-        <!-- ===== COLUMNA IZQUIERDA: LISTADO DE CONSOLIDADOS ===== -->
-        <div id="id_panel_listado" class="aida" style="width: 760px; height: 400px; overflow: hidden; display: flex; flex-direction: column;">
+        <!-- ===== COLUMNA IZQUIERDA: LISTADO DE CONSOLIDADOS =====
+             460px de alto (antes 400): dos filas mas a la vista (cada fila mide
+             unos 30px). El panel de datos de la derecha mide lo mismo. -->
+        <div id="id_panel_listado" class="aida" style="width: 760px; height: 460px; overflow: hidden; display: flex; flex-direction: column;">
             <div class="ribbed-crimson" style="height: 2px;"></div>
-            <span><center><strong><i class="icon-clipboard fg-darkRed"></i> LISTADO DE CONSOLIDADOS</strong></center></span>
+            <span><center><strong><i class="icon-clipboard fg-darkRed"></i> LISTADO DE CONSOLIDADOS</strong>
+                <i class="icon-help fg-darkRed" id="id_boton_ayuda_listado" style="cursor: pointer; margin-left: 6px;" title="Cómo usar este listado"
+                    onclick="abrir_ayuda_dsft('id_ayuda_listado_consolidados', 'Cómo usar el listado de consolidados');"></i>
+            </center></span>
 
             <!-- Buscador -->
             <div style="padding: 5px 8px; border-bottom: 1px solid #e0e0e0; background: #f9f9f9; overflow: hidden;">
                 <div style="float: left;">
-                    <button type="button" onclick="actualiza_listado();" style="background-color: #ffffff; color: #000000; border: 1px solid #c0c0c0; padding: 4px 12px; cursor: pointer; font-size: 12px; font-weight: bold; vertical-align: middle;">ACTUALIZAR</button>
+                    <button type="button" onclick="boton_actualizar();" title="Vuelve a cargar el listado y el consolidado abierto" style="background-color: #ffffff; color: #000000; border: 1px solid #c0c0c0; padding: 4px 12px; cursor: pointer; font-size: 12px; font-weight: bold; vertical-align: middle;">ACTUALIZAR</button>
                 </div>
                 <div style="float: right;">
                     <i class="icon-calendar" style="color:#88010e; vertical-align:middle;" title="Filtrar por rango de fechas"></i>
                     <input type="text" id="id_rango_filtro_consolidado" autocomplete="off"
                         style="width:170px; font-size:13px; display:inline-block; vertical-align:middle; margin-right:10px; padding:5px 6px; border:1px solid #c0c0c0; border-radius:2px; height:30px; box-sizing:border-box;"
-                        placeholder="Filtrar por fecha vuelo" readonly>
+                        placeholder="Filtrar por fecha" readonly>
                     <i class="icon-search" style="color: #88010e; vertical-align: middle;"></i>
                     <input type="text" id="id_busqueda_consolidado" autocomplete="off" class="input_pequeno" style="width: 200px; display: inline-block; vertical-align: middle;" placeholder="Buscar..." onkeyup="filtrar_listado_local_consolidado();" />
                 </div>
@@ -2837,8 +3597,10 @@ $(document).ready(function()
             </div>
         </div>
  
-        <!-- ===== COLUMNA DERECHA: FORMULARIO ===== -->  
-        <div id="id_formulario_consolidado" class="aida" style="width: 440px; height: 400px !important; overflow-y: auto;">
+        <!-- ===== COLUMNA DERECHA: FORMULARIO =====
+             Mismo alto que el listado. Debajo de los botones queda lugar para
+             la seccion PACKING POR GUIA (unas 4 guias sin desplazar). -->
+        <div id="id_formulario_consolidado" class="aida" style="width: 440px; height: 460px !important; overflow-y: auto;">
             <div class="ribbed-crimson" style="height: 2px;"></div>
             <span><center><strong><i class="icon-clipboard fg-darkRed"></i> DATOS DEL CONSOLIDADO</strong>
                 <input type="text" id="id_codigo_consolidado" class="input_readonly" readonly
@@ -2950,6 +3712,11 @@ $(document).ready(function()
                     <button type="button" class="button bg-darkRed bg-hover-red fg-white" onclick="grabar_consolidado();" style="margin-left: 5px;">GRABAR</button>
                     <button type="button" class="button bg-gray bg-hover-darkGray fg-white" onclick="boton_nuevo();" style="margin-left: 5px;">NUEVO</button>
                 </div>
+
+                <!-- PACKING POR GUIA: la llena cargar_packing_guias() con el HTML de
+                     render_packing_guias_dsft(). Oculta mientras no haya un
+                     consolidado abierto y grabado. -->
+                <div id="id_seccion_packing_guias" data-codigo="0" style="display: none;"></div>
             </div>
         </div>
 
@@ -2968,7 +3735,69 @@ $(document).ready(function()
     <div id="id_dialog_guias_consolidado" title="Guías del consolidado"></div>
     <div id="id_espera"><strong><i class="icon-clock fg-white"></i></strong></div>
 
-    <!-- Mini-menu flotante de formato (Excel / PDF) del icono puzzle. -->
+    <!-- ===== AYUDA DEL LISTADO DE CONSOLIDADOS (boton "?" junto al titulo) =====
+         Si cambian las columnas o los íconos del listado, actualizar esta ayuda.
+         La abre abrir_ayuda_dsft() de js_comun_dsft.js. Los iconos llevan las
+         mismas clases y colores que lista_consolidados_dsft() y las muestras de
+         pendientes los mismos colores que celdas_pendientes_dsft() (funciones_v2.php). -->
+    <div id="id_ayuda_listado_consolidados" class="ayuda_consola" style="display: none;">
+        <div class="ayuda_titulo">Barra de arriba</div>
+        <ul>
+            <li><strong>ACTUALIZAR:</strong> vuelve a cargar el listado y el consolidado abierto.</li>
+            <li><strong>Filtrar por fecha:</strong> muestra solo los consolidados de ese rango de fechas.</li>
+            <li><strong>Buscar:</strong> filtra al instante las filas que contienen el texto (código, fecha, guía, marca, cliente…).</li>
+        </ul>
+
+        <div class="ayuda_titulo">Columnas</div>
+        <ul>
+            <li><strong>COD:</strong> código del consolidado.</li>
+            <li><strong>FECHA:</strong> fecha del consolidado (no es la fecha de vuelo).</li>
+            <li><strong>GUIA:</strong> guías cargadas en el consolidado.</li>
+            <li><strong>MARCA</strong> y <strong>CLIENTE:</strong> marcación y cliente.</li>
+            <li><strong>EST:</strong> ACT = activo, INA = inactivo.</li>
+            <li><strong>P, F, E y G (pendientes):</strong> cuánto falta en cada consolidado. P y F cuentan facturas; E y G cuentan cajas.
+                <ul>
+                    <li><strong>P</strong> = producto: facturas con líneas sin tipo de producto confirmado.</li>
+                    <li><strong>F</strong> = finca: facturas sin finca confirmada.</li>
+                    <li><strong>E</strong> = entrega: cajas no marcadas como entregadas a la carguera.</li>
+                    <li><strong>G</strong> = guía: cajas sin guía asignada.</li>
+                </ul>
+                <ul class="ayuda_colores">
+                    <li><span class="ayuda_muestra" style="color: #c62828; font-weight: bold;">3</span> número en rojo = cuántas faltan.</li>
+                    <li><span class="ayuda_muestra" style="color: #2e7d32;">&#10003;</span> en verde = completo.</li>
+                    <li><span class="ayuda_muestra" style="color: #bdbdbd;">&ndash;</span> guion gris = no aplica (P: facturas sin líneas; E y G: sin cajas).</li>
+                    <li><span class="ayuda_muestra" style="color: #bdbdbd;">&mdash;</span> en las cuatro = consolidado sin facturas.</li>
+                </ul>
+                Al pasar el mouse sobre una celda se ve el detalle (por ejemplo, "Entrega: 5 de 12 cajas sin entregar").
+            </li>
+            <li><strong>Ordenar:</strong> clic en el encabezado de COD, FECHA, GUIA, MARCA, CLIENTE o EST; la flecha (&#9650; o &#9660;) indica el orden.</li>
+        </ul>
+
+        <div class="ayuda_titulo">Opciones (OPC)</div>
+        <ul class="ayuda_iconos">
+            <li><i class="icon-clipboard-2" style="color: #2e7d32;"></i> <strong>Crear factura manual:</strong> agrega una factura al consolidado con su finca y su número.</li>
+            <li><i class="icon-upload" style="color: #88010e;"></i> <strong>Subir archivo y procesar con IA:</strong> sube el PDF o Excel de la factura y la IA extrae sus datos.</li>
+            <li><i class="icon-puzzle" style="color: #2e7d32;"></i> <strong>Generar consolidado:</strong> elija Excel o PDF; se genera en una pestaña nueva.</li>
+            <li><i class="icon-dollar" style="color: #2196F3;"></i> <strong>Factura cliente (invoice):</strong> si todavía no hay ninguno, lo crea y lo abre en otra pestaña; si ya hay, muestra la lista para abrir uno o crear otro.</li>
+            <li><i class="icon-hash" style="color: #f9a825;"></i><i class="icon-hash" style="color: #9e9e9e;"></i> <strong>Guías:</strong> asignar una guía a todas las cajas, quitar una guía (o todas) o transferir las facturas a otro consolidado. Amarillo = todas las cajas tienen guía; gris = falta alguna o no hay cajas.</li>
+            <li><i class="icon-shipping" style="color: #2e7d32;"></i> <strong>Entrega:</strong> confirma la entrega a la carguera de todas las cajas pendientes del consolidado (pregunta antes).</li>
+            <li><i class="icon-accessibility fg-teal"></i> <strong>Trazabilidad:</strong> quién y cuándo creó el consolidado, y quién lo modificó por última vez.</li>
+            <li><i class="icon-pencil fg-brown"></i> <strong>Editar:</strong> abre el consolidado: sus datos a la derecha y sus facturas abajo.</li>
+        </ul>
+        <div style="margin: 4px 0 0 2px;">El packing por guía se genera desde la sección <strong>PACKING POR GUÍA</strong>, en los datos del consolidado.</div>
+
+        <div class="ayuda_titulo">Filas</div>
+        <ul>
+            <li>Clic en cualquier parte de una fila abre ese consolidado: sus datos a la derecha y sus facturas abajo. Los íconos de OPC hacen cada uno lo suyo.</li>
+            <li>Clic otra vez en la fila abierta: contrae o expande todas sus facturas.</li>
+            <li>En el detalle: <strong>PENDIENTES</strong> expande solo las facturas con algo pendiente; <strong>EXPANDIR</strong> y <strong>CONTRAER</strong>, todas.</li>
+            <li>La fila abierta queda marcada.</li>
+        </ul>
+    </div>
+
+    <!-- Mini-menu flotante de formato (Excel / PDF): lo abren el icono puzzle del
+         listado (toggle_menu_formato) y el bus de PACKING POR GUIA
+         (toggle_menu_packing). -->
     <div id="id_menu_formato" style="display:none; position:absolute; background:#fff; border:1px solid #ccc; border-radius:4px; box-shadow:0 2px 8px rgba(0,0,0,0.15); padding:4px; z-index:9999; white-space:nowrap;">
         <a id="id_menu_excel" onclick="" style="cursor:pointer; color:#2e7d32; padding:4px 8px; display:inline-block;" title="Excel"><i class="icon-file-excel" style="font-size:16px;"></i></a>
         <a id="id_menu_pdf" onclick="" style="cursor:pointer; color:#88010e; padding:4px 8px; display:inline-block;" title="PDF"><i class="icon-file-pdf" style="font-size:16px;"></i></a>

@@ -1131,14 +1131,14 @@ function _escribir_progreso_extraccion($ruta, $estado, $procesados, $guardados, 
     {
     $data = array(
         "estado"     => $estado,
-        "procesados" => $procesados,
+        "procesados" => $procesados, 
         "guardados"  => $guardados,
         "saltados"   => $saltados,
         "dia_actual" => $dia_actual, 
         "total_dias" => $total_dias
         );
     if(!empty($extra))
-        $data = array_merge($data, $extra);
+        $data = array_merge($data, $extra); 
     file_put_contents($ruta, json_encode($data));
     }
 
@@ -1233,10 +1233,10 @@ function extraer_correos_facturas($fecha_desde, $fecha_hasta, $segundos_maximos 
             file_put_contents($ruta_token, json_encode($nuevo_token));
             if($fh_log) fwrite($fh_log, date("H:i:s")." - Token refrescado y persistido\n");
             }
-
+         
         $service = new Google\Service\Gmail($client);
         $tz = new DateTimeZone('America/Guayaquil');
-
+  
         // Los totales ya estan inicializados a 0 al inicio de la funcion (para
         // que esten disponibles en el catch).
         $corte_por_tiempo = false;
@@ -3218,23 +3218,40 @@ function lista_consolidados_dsft($campo_orden = "FECHACONSOLIDADO", $direccion_o
     $ind_cliente = _ind_orden_consolidado("NOMBRECLIENTE",   $orden_valido, $direccion_valida);
     $ind_estado  = _ind_orden_consolidado("ESTADO",          $orden_valido, $direccion_valida);
 
-    // AGENCIA queda fuera del grid; GUIA es ahora la columna mas ancha (30%)
-    // para que entren 2 guias concatenadas.
+    // AGENCIA queda fuera del grid; GUIA sigue siendo la columna mas ancha.
+    // Los pendientes van en 4 columnas angostas (P, F, E y G) entre EST y OPC:
+    // no se ordenan y el title de cada encabezado dice que cuenta. Para que
+    // entren se angostaron GUIA y CLIENTE. FECHA va completa (aaaa-mm-dd): el
+    // packing salio de OPC (ahora esta en los datos del consolidado, seccion
+    // PACKING POR GUIA) y ese espacio volvio a FECHA. OPC queda con 8 iconos.
     $html  = '<table class="grid_consolidados">';
     $html .= '<thead><tr>';
     $html .= '<th style="width: 5%; cursor: pointer;" onclick="ordenar_por(\'CODIGO\')">COD'.$ind_codigo.'</th>';
     $html .= '<th style="width: 10%; cursor: pointer;" onclick="ordenar_por(\'FECHACONSOLIDADO\')">FECHA'.$ind_fecha.'</th>';
-    $html .= '<th style="width: 22%; cursor: pointer;" onclick="ordenar_por(\'GUIA\')">GUIA'.$ind_guia.'</th>';
-    $html .= '<th style="width: 13%; cursor: pointer;" onclick="ordenar_por(\'NOMBREMARCACION\')">MARCA'.$ind_marca.'</th>';
-    $html .= '<th style="width: 17%; cursor: pointer;" onclick="ordenar_por(\'NOMBRECLIENTE\')">CLIENTE'.$ind_cliente.'</th>';
+    $html .= '<th style="width: 17%; cursor: pointer;" onclick="ordenar_por(\'GUIA\')">GUIA'.$ind_guia.'</th>';
+    $html .= '<th style="width: 11%; cursor: pointer;" onclick="ordenar_por(\'NOMBREMARCACION\')">MARCA'.$ind_marca.'</th>';
+    $html .= '<th style="width: 12%; cursor: pointer;" onclick="ordenar_por(\'NOMBRECLIENTE\')">CLIENTE'.$ind_cliente.'</th>';
     $html .= '<th style="width: 5%; cursor: pointer;" onclick="ordenar_por(\'ESTADO\')">EST'.$ind_estado.'</th>';
-    $html .= '<th style="width: 28%;">OPC</th>';
+    $html .= '<th class="th_pend" style="width: 3.75%;" title="Facturas con producto sin confirmar">P</th>';
+    $html .= '<th class="th_pend" style="width: 3.75%;" title="Facturas sin finca confirmada">F</th>';
+    $html .= '<th class="th_pend" style="width: 3.75%;" title="Cajas sin entregar a la carguera">E</th>';
+    $html .= '<th class="th_pend" style="width: 3.75%;" title="Cajas sin guía">G</th>';
+    $html .= '<th style="width: 25%;">OPC</th>';
     $html .= '</tr></thead>';
     $html .= '<tbody>';
 
     // Cajas con guia de TODOS los consolidados en una sola consulta: el color
     // del icon-hash de cada fila se resuelve despues en memoria.
     $resumen_guias = resumen_guias_consolidados_dsft();
+
+    // Pendientes (columna P) de los consolidados listados: 2 consultas
+    // agrupadas para todo el listado, nunca una por fila. Igual que el
+    // icon-hash, cada fila se resuelve despues en memoria.
+    $codigos_listados = array();
+    for($i=1; $i<=$numero; $i++)
+        $codigos_listados[$i] = (int)$arreglo[$i-1]['CODIGO'];
+    $resumen_pendientes = resumen_pendientes_consolidados_dsft($codigos_listados);
+    $letras_pendientes  = array(1 => "P", "F", "E", "G");
 
     for($i=0; $i<$numero; $i++)
         {
@@ -3249,14 +3266,28 @@ function lista_consolidados_dsft($campo_orden = "FECHACONSOLIDADO", $direccion_o
         else
             $estado_label = '<span style="color: #888;">INA</span>';
 
-        $html .= '<tr class="grupo_consolidado" id="id_grupo_consolidado_'.$codigo.'">';
+        // Clic en cualquier parte de la fila abre el consolidado. Los iconos de
+        // OPC son <a> y hacen lo suyo: clic_fila_consolidado() los deja pasar.
+        $html .= '<tr class="grupo_consolidado" id="id_grupo_consolidado_'.$codigo.'" onclick="clic_fila_consolidado(event, '.$codigo.');">';
         $html .= '<td class="td_centro">'.$codigo.'</td>';
-        $html .= '<td class="td_centro" onclick="devuelve_consolidado('.$codigo.');">'.$fecha.'</td>';
-        $html .= '<td title="'.$guia.'" onclick="devuelve_consolidado('.$codigo.');"><strong>'.$guia.'</strong></td>';
-        $html .= '<td title="'.$marca.'" onclick="devuelve_consolidado('.$codigo.');">'.$marca.'</td>';
-        $html .= '<td title="'.$cliente.'" onclick="devuelve_consolidado('.$codigo.');">'.$cliente.'</td>';
+        $html .= '<td class="td_centro td_fec">'.$fecha.'</td>';
+        $html .= '<td title="'.$guia.'"><strong>'.$guia.'</strong></td>';
+        $html .= '<td title="'.$marca.'">'.$marca.'</td>';
+        $html .= '<td title="'.$cliente.'">'.$cliente.'</td>';
         $html .= '<td class="td_centro">'.$estado_label.'</td>';
-        $html .= '<td class="td_opc">'; 
+        // Pendientes: una celda por letra (P, F, E, G), con id para que la
+        // consola las refresque despues de cada cambio en el detalle sin
+        // recargar el listado. La clase td_pend las deja fuera del buscador.
+        $conteo_pendientes = (is_array($resumen_pendientes) && isset($resumen_pendientes[$codigo])) ? $resumen_pendientes[$codigo] : null;
+        $celdas_pendientes = celdas_pendientes_dsft($conteo_pendientes);
+        for($k=1; $k<=4; $k++)
+            {
+            $letra = $letras_pendientes[$k];
+            $html .= '<td class="td_centro td_pend" id="id_pend_'.strtolower($letra).'_'.$codigo.'"'
+                .' title="'.htmlspecialchars($celdas_pendientes[$letra]["TITULO"], ENT_QUOTES, "UTF-8").'">'
+                .$celdas_pendientes[$letra]["HTML"].'</td>';
+            }
+        $html .= '<td class="td_opc">';
         $html .= '<a onclick="dialog_crear_factura_manual('.$codigo.');" style="cursor:pointer; color:#2e7d32; margin-right:4px;" title="Crear factura manual"><i class="icon-clipboard-2"></i></a>';
         $html .= '<a onclick="dialog_subir_archivo('.$codigo.');" style="cursor:pointer; color:#88010e; margin-right:4px;" title="Subir archivo y procesar con IA"><i class="icon-upload"></i></a>';
         $html .= '<a onclick="toggle_menu_formato(this, '.$codigo.');" style="cursor:pointer; color:#2e7d32; margin-right:4px; position:relative;" title="Generar consolidado"><i class="icon-puzzle"></i></a>';
@@ -3270,7 +3301,13 @@ function lista_consolidados_dsft($campo_orden = "FECHACONSOLIDADO", $direccion_o
         $guia_conguia = (int)$conteo_guias["CONGUIA"];
         $guia_titulo  = htmlspecialchars(titulo_icono_guia_dsft($conteo_guias), ENT_QUOTES, "UTF-8");
         $html .= '<a onclick="sel_guia_abrir_consolidado('.$codigo.', this);" style="cursor:pointer; color:'.color_icono_guia_dsft($guia_total, $guia_conguia).'; margin-right:4px;" title="'.$guia_titulo.'"><i class="icon-hash"></i></a>';
-        $html .= '<a onclick="messageBox(\'Packing - proximamente\');" style="cursor:pointer; color:#d4890e; margin-right:4px;" title="Packing"><i class="icon-bus"></i></a>';
+        // Entrega a la carguera de todas las cajas pendientes del consolidado
+        // (confirmar_entrega_consolidado() en la consola). Mismo icono y verde
+        // que el "Confirmar entrega" de la factura. Los numeros del SI / NO se
+        // piden al servidor al hacer clic, no salen del listado.
+        $html .= '<a onclick="confirmar_entrega_consolidado('.$codigo.', this);" style="cursor:pointer; color:#2e7d32; margin-right:4px;" title="Confirmar entrega a la carguera de todas las cajas pendientes"><i class="icon-shipping"></i></a>';
+        // El packing ya no esta en OPC: se genera por guia desde los datos del
+        // consolidado (seccion PACKING POR GUIA, render_packing_guias_dsft).
         $html .= '<a href="javascript: muestra_trazabilidad_consolidado('.$codigo.');" title="Trazabilidad"><i class="icon-accessibility fg-teal"></i></a>';
         $html .= '<a href="javascript: devuelve_consolidado('.$codigo.');" title="Editar"><i class="icon-pencil fg-brown"></i></a>';
         $html .= '</td>';
@@ -3280,6 +3317,301 @@ function lista_consolidados_dsft($campo_orden = "FECHACONSOLIDADO", $direccion_o
     $html .= '</tbody></table>';
     $html .= '<div style="text-align: right; font-size: 11px; color: #666; padding: 5px;">Total: '.$numero.' registros</div>';
     return $html;
+    }
+
+// ----------------------------------------------------------------------------
+// PENDIENTES DEL LISTADO (columnas P, F, E y G): producto, finca, entrega y guia.
+// Mismos criterios que la consola:
+// - Facturas del consolidado: factura_finca con su CODIGOCONSOLIDADO, sin
+//   filtro de ESTADO (igual que detalle_consolidado_dsft).
+// - Caja: el par factura + NUMEROCAJA de las lineas vivas (ESTADO >= 0), igual
+//   que resumen_guias_consolidados_dsft y cuenta_cajas_entregadas_dsft.
+// - P: facturas con alguna linea viva sin tipo. Se mira la LINEA y no la
+//   cabecera: el invoice copia el tipo de cada linea y, en una factura con
+//   productos mezclados, el tipo se pone por caja (doble clic en PROD).
+// - F: facturas sin CODIGOFINCA (el boton rojo "Confirmar"; el auto-match por
+//   nombre solo preselecciona y no cuenta como confirmada).
+// - E: cajas sin ENTREGADA = 1.  G: cajas sin CODIGOGUIA > 0.
+// ----------------------------------------------------------------------------
+
+// Conteos de pendientes de los consolidados que se estan listando, en 2
+// consultas agrupadas por consolidado (nunca una por fila). Devuelve, por
+// codigo: FACTURAS, SINFINCA, LINEAS, LINEASSINPRODUCTO, FACSINPRODUCTO,
+// CAJAS, ENTREGADAS y CONGUIA. Un consolidado sin facturas vuelve con todo en
+// 0. Si falla una consulta devuelve false, para no mostrar "Sin facturas"
+// donde en realidad no se pudo contar.
+function resumen_pendientes_consolidados_dsft($codigos)
+    {
+    global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
+
+    $resumen = array();
+    if(!is_array($codigos) || count($codigos) == 0)
+        return $resumen;
+
+    // Codigos a int, sin ceros ni repetidos: van directo al IN (...).
+    $valores       = array_values($codigos);
+    $total_valores = count($valores);
+    $lista_codigos = array();
+    for($i=1; $i<=$total_valores; $i++)
+        {
+        $codigo = (int)$valores[$i-1];
+        if($codigo <= 0 || isset($resumen[$codigo]))
+            continue;
+        $resumen[$codigo] = array(
+            "FACTURAS"          => 0,
+            "SINFINCA"          => 0,
+            "LINEAS"            => 0,
+            "LINEASSINPRODUCTO" => 0,
+            "FACSINPRODUCTO"    => 0,
+            "CAJAS"             => 0,
+            "ENTREGADAS"        => 0,
+            "CONGUIA"           => 0
+            );
+        $lista_codigos[] = $codigo;
+        }
+    if(count($lista_codigos) == 0)
+        return $resumen;
+    $in_codigos = implode(",", $lista_codigos);
+
+    // 1) Nivel factura: FACTURAS y SINFINCA. Va aparte porque una factura sin
+    //    lineas igual cuenta para la finca.
+    $sql_facturas = "SELECT
+        ff.CODIGOCONSOLIDADO AS CODIGOCONSOLIDADO,
+        COUNT(*) AS FACTURAS,
+        SUM(CASE WHEN COALESCE(ff.CODIGOFINCA, 0) = 0 THEN 1 ELSE 0 END) AS SINFINCA
+        FROM factura_finca ff
+        WHERE ff.CODIGOCONSOLIDADO IN (".$in_codigos.")
+        GROUP BY ff.CODIGOCONSOLIDADO";
+    $resultado_facturas = mysqli_query($link, $sql_facturas);
+    if(!$resultado_facturas)
+        return false;
+    $numero_filas = mysqli_num_rows($resultado_facturas);
+    for($i=1; $i<=$numero_filas; $i++)
+        {
+        $fila   = mysqli_fetch_assoc($resultado_facturas);
+        $codigo = (int)$fila["CODIGOCONSOLIDADO"];
+        if(!isset($resumen[$codigo]))
+            continue;
+        $resumen[$codigo]["FACTURAS"] = (int)$fila["FACTURAS"];
+        $resumen[$codigo]["SINFINCA"] = (int)$fila["SINFINCA"];
+        }
+
+    // 2) Nivel linea / caja. El LEFT JOIN a caja_factura_finca repite cada
+    //    linea por la anotacion de su caja: por eso las lineas se cuentan con
+    //    COUNT(DISTINCT CODIGO) y las cajas con COUNT(DISTINCT factura-caja),
+    //    asi el JOIN nunca infla los numeros. Una linea sin NUMEROCAJA cuenta
+    //    como linea pero no como caja (COUNT(DISTINCT a, b) descarta la fila si
+    //    a o b es NULL), igual que en los conteos de entregas y guias, donde el
+    //    IF deja la factura en NULL cuando la caja no cumple la condicion.
+    $sql_lineas = "SELECT
+        ff.CODIGOCONSOLIDADO AS CODIGOCONSOLIDADO,
+        COUNT(DISTINCT d.CODIGO) AS LINEAS,
+        COUNT(DISTINCT CASE WHEN COALESCE(d.CODIGOTIPOPRODUCTO, 0) = 0 THEN d.CODIGO END) AS LINEASSINPRODUCTO,
+        COUNT(DISTINCT CASE WHEN COALESCE(d.CODIGOTIPOPRODUCTO, 0) = 0 THEN d.CODIGOFACTURAFINCA END) AS FACSINPRODUCTO,
+        COUNT(DISTINCT d.CODIGOFACTURAFINCA, d.NUMEROCAJA) AS CAJAS,
+        COUNT(DISTINCT IF(c.ENTREGADA = 1, d.CODIGOFACTURAFINCA, NULL), d.NUMEROCAJA) AS ENTREGADAS,
+        COUNT(DISTINCT IF(c.CODIGOGUIA > 0, d.CODIGOFACTURAFINCA, NULL), d.NUMEROCAJA) AS CONGUIA
+        FROM detalle_factura_finca d
+        INNER JOIN factura_finca ff ON d.CODIGOFACTURAFINCA = ff.CODIGO
+        LEFT JOIN caja_factura_finca c
+               ON c.CODIGOFACTURAFINCA = d.CODIGOFACTURAFINCA
+              AND c.NUMEROCAJA = d.NUMEROCAJA
+        WHERE ff.CODIGOCONSOLIDADO IN (".$in_codigos.")
+          AND d.ESTADO >= 0
+        GROUP BY ff.CODIGOCONSOLIDADO";
+    $resultado_lineas = mysqli_query($link, $sql_lineas);
+    if(!$resultado_lineas)
+        return false;
+    $numero_filas = mysqli_num_rows($resultado_lineas);
+    for($i=1; $i<=$numero_filas; $i++)
+        {
+        $fila   = mysqli_fetch_assoc($resultado_lineas);
+        $codigo = (int)$fila["CODIGOCONSOLIDADO"];
+        if(!isset($resumen[$codigo]))
+            continue;
+        $resumen[$codigo]["LINEAS"]            = (int)$fila["LINEAS"];
+        $resumen[$codigo]["LINEASSINPRODUCTO"] = (int)$fila["LINEASSINPRODUCTO"];
+        $resumen[$codigo]["FACSINPRODUCTO"]    = (int)$fila["FACSINPRODUCTO"];
+        $resumen[$codigo]["CAJAS"]             = (int)$fila["CAJAS"];
+        $resumen[$codigo]["ENTREGADAS"]        = (int)$fila["ENTREGADAS"];
+        $resumen[$codigo]["CONGUIA"]           = (int)$fila["CONGUIA"];
+        }
+    return $resumen;
+    }
+
+// Una celda de pendientes: el contenido (HTML) y su title. Rojo en negrita =
+// cuantos faltan; verde = completo; gris = no aplica, sin facturas o sin dato.
+function celda_pendiente_dsft($contenido, $estado, $titulo)
+    {
+    if($estado == "rojo")
+        $estilo = "color: #c62828; font-weight: bold;";
+    else if($estado == "verde")
+        $estilo = "color: #2e7d32;";
+    else
+        $estilo = "color: #bdbdbd;";
+    return array("HTML" => '<span style="'.$estilo.'">'.$contenido.'</span>', "TITULO" => $titulo);
+    }
+
+// Las 4 celdas de pendientes (P, F, E, G) de UN consolidado, a partir de su
+// conteo (una entrada de resumen_pendientes_consolidados_dsft). Devuelve, por
+// letra, array("HTML", "TITULO"):
+//   numero en rojo = cuantos faltan (P y F cuentan facturas, E y G cajas);
+//   ✓ verde = completo; "–" gris = no aplica (P sin lineas; E y G sin cajas);
+//   "—" gris en las 4 = consolidado sin facturas;
+//   "?" gris en las 4 = fallo una consulta, para no afirmar nada falso.
+// La usan el listado y el refresco por AJAX: un solo lugar arma las celdas.
+function celdas_pendientes_dsft($conteo)
+    {
+    $celdas = array();
+    $letras = array(1 => "P", "F", "E", "G");
+    if(!is_array($conteo))
+        {
+        for($i=1; $i<=4; $i++)
+            $celdas[$letras[$i]] = celda_pendiente_dsft("?", "gris", "No se pudieron calcular los pendientes");
+        return $celdas;
+        }
+    $facturas = isset($conteo["FACTURAS"]) ? (int)$conteo["FACTURAS"] : 0;
+    if($facturas == 0)
+        {
+        for($i=1; $i<=4; $i++)
+            $celdas[$letras[$i]] = celda_pendiente_dsft("&mdash;", "gris", "Sin facturas");
+        return $celdas;
+        }
+
+    $sin_finca             = (int)$conteo["SINFINCA"];
+    $lineas                = (int)$conteo["LINEAS"];
+    $lineas_sin_producto   = (int)$conteo["LINEASSINPRODUCTO"];
+    $facturas_sin_producto = (int)$conteo["FACSINPRODUCTO"];
+    $cajas                 = (int)$conteo["CAJAS"];
+    $entregadas            = (int)$conteo["ENTREGADAS"];
+    $con_guia              = (int)$conteo["CONGUIA"];
+
+    // "de 1 factura" / "de 5 facturas"; "en 1 factura" / "en las 5 facturas".
+    $de_facturas = $facturas." ".(($facturas == 1) ? "factura" : "facturas");
+    $en_facturas = ($facturas == 1) ? "1 factura" : "las ".$facturas." facturas";
+    $de_cajas    = $cajas." ".(($cajas == 1) ? "caja" : "cajas");
+
+    // P = producto: facturas con lineas sin tipo.
+    if($lineas == 0)
+        $celdas["P"] = celda_pendiente_dsft("&ndash;", "gris", "Producto: sin líneas");
+    else if($facturas_sin_producto > 0)
+        {
+        if($lineas_sin_producto == 1)
+            $titulo_p = "Producto: ".$facturas_sin_producto." de ".$de_facturas." con 1 línea sin tipo";
+        else
+            $titulo_p = "Producto: ".$facturas_sin_producto." de ".$de_facturas." con líneas sin tipo (".$lineas_sin_producto." líneas)";
+        $celdas["P"] = celda_pendiente_dsft($facturas_sin_producto, "rojo", $titulo_p);
+        }
+    else
+        $celdas["P"] = celda_pendiente_dsft("&#10003;", "verde", "Producto: confirmado en ".$en_facturas);
+
+    // F = finca: facturas sin finca confirmada.
+    if($sin_finca > 0)
+        $celdas["F"] = celda_pendiente_dsft($sin_finca, "rojo", "Finca: ".$sin_finca." de ".$de_facturas." sin confirmar");
+    else
+        $celdas["F"] = celda_pendiente_dsft("&#10003;", "verde", "Finca: confirmada en ".$en_facturas);
+
+    // E = entrega a la carguera y G = guia: cuentan cajas; sin cajas no aplican.
+    if($cajas == 0)
+        {
+        $celdas["E"] = celda_pendiente_dsft("&ndash;", "gris", "Entrega: sin cajas");
+        $celdas["G"] = celda_pendiente_dsft("&ndash;", "gris", "Guía: sin cajas");
+        }
+    else
+        {
+        if($entregadas < $cajas)
+            $celdas["E"] = celda_pendiente_dsft($cajas - $entregadas, "rojo", "Entrega: ".($cajas - $entregadas)." de ".$de_cajas." sin entregar");
+        else
+            $celdas["E"] = celda_pendiente_dsft("&#10003;", "verde", "Entrega: ".(($cajas == 1) ? "1 caja entregada" : "las ".$cajas." cajas entregadas"));
+        if($con_guia < $cajas)
+            $celdas["G"] = celda_pendiente_dsft($cajas - $con_guia, "rojo", "Guía: ".($cajas - $con_guia)." de ".$de_cajas." sin guía");
+        else
+            $celdas["G"] = celda_pendiente_dsft("&#10003;", "verde", "Guía: ".(($cajas == 1) ? "1 caja con guía" : "las ".$cajas." cajas con guía"));
+        }
+
+    return $celdas;
+    }
+
+// AJAX: las 4 celdas de pendientes de un consolidado, como JSON
+// ({"P": {"HTML", "TITULO"}, "F": ..., "E": ..., "G": ...}), para que la consola
+// las refresque despues de cada cambio sin recargar todo el listado.
+function render_pendientes_consolidado_dsft($codigo_consolidado)
+    {
+    $codigo_consolidado = (int)$codigo_consolidado;
+    if($codigo_consolidado <= 0)
+        return "";
+    $resumen = resumen_pendientes_consolidados_dsft(array(1 => $codigo_consolidado));
+    $conteo  = (is_array($resumen) && isset($resumen[$codigo_consolidado])) ? $resumen[$codigo_consolidado] : null;
+    return json_encode(celdas_pendientes_dsft($conteo));
+    }
+
+// AJAX: las facturas del consolidado que tienen algo pendiente, para el boton
+// PENDIENTES del detalle (expandir_facturas_pendientes() en la consola).
+// Mismas definiciones que las celdas P, F, E y G del listado
+// (resumen_pendientes_consolidados_dsft), pero por factura:
+//   P = alguna linea viva sin tipo de producto;
+//   F = finca sin confirmar;
+//   E = alguna caja sin entregar a la carguera;
+//   G = alguna caja sin guia.
+// Se calcula en cada clic, para que siempre este al dia. Es una sola consulta
+// agrupada por factura: el LEFT JOIN a las lineas vivas deja tambien las
+// facturas sin lineas (cuentan para F). Igual que en el listado, las lineas se
+// cuentan con COUNT(DISTINCT CODIGO) y las cajas con COUNT(DISTINCT
+// factura-caja), asi el JOIN a caja_factura_finca no infla nada; una caja sin
+// fila en caja_factura_finca cuenta como no entregada y sin guia. SINFINCA va
+// con MAX() aunque es el mismo valor en todo el grupo, para que la consulta
+// sirva con ONLY_FULL_GROUP_BY.
+// Devuelve JSON {"FACTURAS": [{"CODIGO": 12, "PENDIENTES": "FE"}, ...]} solo
+// con las facturas que tienen algo pendiente (y las letras de lo que les
+// falta), o {"ERROR": "..."} si el consolidado no es valido o falla la consulta.
+function facturas_pendientes_consolidado_dsft($codigo_consolidado)
+    {
+    global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
+    $codigo_consolidado = (int)$codigo_consolidado;
+    if($codigo_consolidado <= 0)
+        return json_encode(array("ERROR" => "Consolidado inválido"));
+
+    $sql = "SELECT
+        ff.CODIGO AS CODIGO,
+        MAX(CASE WHEN COALESCE(ff.CODIGOFINCA, 0) = 0 THEN 1 ELSE 0 END) AS SINFINCA,
+        COUNT(DISTINCT CASE WHEN COALESCE(d.CODIGOTIPOPRODUCTO, 0) = 0 THEN d.CODIGO END) AS LINEASSINPRODUCTO,
+        COUNT(DISTINCT d.CODIGOFACTURAFINCA, d.NUMEROCAJA) AS CAJAS,
+        COUNT(DISTINCT IF(c.ENTREGADA = 1, d.CODIGOFACTURAFINCA, NULL), d.NUMEROCAJA) AS ENTREGADAS,
+        COUNT(DISTINCT IF(c.CODIGOGUIA > 0, d.CODIGOFACTURAFINCA, NULL), d.NUMEROCAJA) AS CONGUIA
+        FROM factura_finca ff
+        LEFT JOIN detalle_factura_finca d
+               ON d.CODIGOFACTURAFINCA = ff.CODIGO
+              AND d.ESTADO >= 0
+        LEFT JOIN caja_factura_finca c
+               ON c.CODIGOFACTURAFINCA = d.CODIGOFACTURAFINCA
+              AND c.NUMEROCAJA = d.NUMEROCAJA
+        WHERE ff.CODIGOCONSOLIDADO = ".$codigo_consolidado."
+        GROUP BY ff.CODIGO";
+    $resultado = mysqli_query($link, $sql);
+    if(!$resultado)
+        return json_encode(array("ERROR" => "No se pudieron calcular los pendientes"));
+
+    $facturas     = array();
+    $numero_filas = mysqli_num_rows($resultado);
+    for($i=1; $i<=$numero_filas; $i++)
+        {
+        $fila       = mysqli_fetch_assoc($resultado);
+        $cajas      = (int)$fila["CAJAS"];
+        $pendientes = "";
+        if((int)$fila["LINEASSINPRODUCTO"] > 0)
+            $pendientes .= "P";
+        if((int)$fila["SINFINCA"] > 0)
+            $pendientes .= "F";
+        if((int)$fila["ENTREGADAS"] < $cajas)
+            $pendientes .= "E";
+        if((int)$fila["CONGUIA"] < $cajas)
+            $pendientes .= "G";
+        if($pendientes != "")
+            $facturas[] = array("CODIGO" => (int)$fila["CODIGO"], "PENDIENTES" => $pendientes);
+        }
+    return json_encode(array("FACTURAS" => $facturas));
     }
 
 // Devuelve un consolidado como JSON para llenar el formulario.
@@ -3510,6 +3842,26 @@ function detalle_consolidado_dsft($codigo_consolidado)
     $total_ff = mysqli_num_rows($res_ff);
     $html     = "";
 
+    // Linea sobre las tarjetas: cuantas facturas hay y, pegados al texto, tres
+    // botones (funciones de la consola):
+    //   PENDIENTES: expande solo las facturas con algo pendiente y contrae las
+    //               demas (expandir_facturas_pendientes(); lo calcula
+    //               facturas_pendientes_consolidado_dsft en cada clic);
+    //   EXPANDIR y CONTRAER: todas a la vez (expandir_todas_facturas() y
+    //               contraer_todas_facturas()).
+    // Solo aparece con facturas: sin ninguna, la funcion ya devolvio el aviso
+    // de arriba. Botones con el estilo de ACTUALIZAR del listado, en chico; el
+    // texto es corto y el detalle va en el title.
+    $estilo_boton = 'background-color: #ffffff; color: #000000; border: 1px solid #c0c0c0; padding: 2px 10px; cursor: pointer; font-size: 11px; font-weight: bold;';
+    $html .= '<div id="id_barra_facturas_detalle" style="display: flex; align-items: center; margin-top: 10px; font-size: 12px; color: #555;">';
+    $html .= '<span><strong>'.$total_ff.'</strong> '.(($total_ff == 1) ? 'factura' : 'facturas').'</span>';
+    $html .= '<span style="margin-left: 12px;">';
+    $html .= '<button type="button" id="id_boton_facturas_pendientes" onclick="expandir_facturas_pendientes('.$codigo_consolidado.');" style="'.$estilo_boton.'" title="Expandir solo las facturas que tienen algo pendiente (líneas sin tipo de producto, finca sin confirmar, cajas sin entregar o sin guía) y contraer las demás">PENDIENTES</button>';
+    $html .= '<button type="button" onclick="expandir_todas_facturas();" style="'.$estilo_boton.' margin-left: 6px;" title="Mostrar el contenido de todas las facturas">EXPANDIR</button>';
+    $html .= '<button type="button" onclick="contraer_todas_facturas();" style="'.$estilo_boton.' margin-left: 6px;" title="Ocultar el contenido de todas las facturas (quedan a la vista la cabecera y los totales)">CONTRAER</button>';
+    $html .= '</span>';
+    $html .= '</div>';
+
     for($f=1; $f<=$total_ff; $f++)
         {
         $ff         = mysqli_fetch_assoc($res_ff);
@@ -3528,24 +3880,10 @@ function detalle_consolidado_dsft($codigo_consolidado)
         $codigo_finca = (int)$ff["CODIGOFINCA"];
 
         // Auto-match: si la factura aun no tiene CODIGOFINCA pero la IA
-        // extrajo un texto en FINCA, buscar un proveedor cuyo nombre coincida
-        // exacto (case/spaces-insensitive) y pre-seleccionarlo.
-        if($codigo_finca == 0 && trim((string)$ff["FINCA"]) != "")
-            {
-            $finca_ia     = strtoupper(trim((string)$ff["FINCA"]));
-            $finca_ia_esc = mysqli_real_escape_string($link, $finca_ia);
-            $sql_match    = "SELECT codigo_proveedor AS CODIGO
-                FROM proveedor
-                WHERE codigo_tipo_proveedor = 1
-                  AND UPPER(TRIM(nombre_proveedor)) = '".$finca_ia_esc."'
-                LIMIT 1";
-            $res_match = mysqli_query($link, $sql_match);
-            if($res_match && mysqli_num_rows($res_match) > 0)
-                {
-                $fila_match   = mysqli_fetch_assoc($res_match);
-                $codigo_finca = (int)$fila_match["CODIGO"];
-                }
-            }
+        // extrajo un texto en FINCA, se pre-selecciona el proveedor cuyo nombre
+        // coincida (ver finca_sugerida_dsft).
+        if($codigo_finca == 0)
+            $codigo_finca = finca_sugerida_dsft($ff["FINCA"]);
 
         // Pre-seleccionar la finca actual en las opciones del select.
         if($codigo_finca > 0)
@@ -3576,44 +3914,10 @@ function detalle_consolidado_dsft($codigo_consolidado)
         $codigo_tipo     = (int)$ff["CODIGOTIPOPRODUCTO"];
         $tipo_persistido = $codigo_tipo; // > 0 si ya esta confirmado en la BD.
 
+        // Sin tipo confirmado: se pre-selecciona el sugerido por el producto
+        // dominante del detalle (ver tipo_sugerido_factura_dsft).
         if($codigo_tipo == 0)
-            {
-            // Buscar el producto dominante (mas frecuente) en el detalle.
-            $sql_dom = "SELECT PRODUCTO, COUNT(*) AS TOTAL
-                FROM detalle_factura_finca
-                WHERE CODIGOFACTURAFINCA = ".$codigo_ff."
-                  AND PRODUCTO IS NOT NULL AND PRODUCTO != ''
-                GROUP BY PRODUCTO
-                ORDER BY TOTAL DESC
-                LIMIT 1";
-            $res_dom = mysqli_query($link, $sql_dom);
-            if($res_dom && mysqli_num_rows($res_dom) > 0)
-                {
-                $fila_dom         = mysqli_fetch_assoc($res_dom);
-                $producto_dom     = strtoupper(trim((string)$fila_dom["PRODUCTO"]));
-                $producto_dom_esc = mysqli_real_escape_string($link, $producto_dom);
-                // Match flexible: exacto por NOMBRE/NOMBREINGLES, o por prefijo
-                // (LIKE 'X%') para que GYPSO matchee GYPSOPHILA y CARNATION
-                // matchee CLAVEL via NOMBREINGLES. SPRAY sin match queda en ROSA.
-                $sql_match_tipo   = "SELECT CODIGO 
-                    FROM tipo_producto
-                    WHERE ESTADO = 1
-                      AND (UPPER(TRIM(NOMBRE)) = '".$producto_dom_esc."'
-                           OR UPPER(TRIM(NOMBREINGLES)) = '".$producto_dom_esc."'
-                           OR UPPER(TRIM(NOMBRE)) LIKE '".$producto_dom_esc."%'
-                           OR UPPER(TRIM(NOMBREINGLES)) LIKE '".$producto_dom_esc."%')
-                    LIMIT 1";
-                $res_match_tipo = mysqli_query($link, $sql_match_tipo);
-                if($res_match_tipo && mysqli_num_rows($res_match_tipo) > 0)
-                    {
-                    $fila_match_tipo = mysqli_fetch_assoc($res_match_tipo);
-                    $codigo_tipo     = (int)$fila_match_tipo["CODIGO"];
-                    }
-                }
-            // Si sigue en 0, default a ROSA (CODIGO = 1).
-            if($codigo_tipo == 0)
-                $codigo_tipo = 1;
-            }
+            $codigo_tipo = tipo_sugerido_factura_dsft($codigo_ff);
 
         // Pre-seleccionar el tipo en las opciones del select (igual que fincas).
         if($codigo_tipo > 0)
@@ -3649,12 +3953,14 @@ function detalle_consolidado_dsft($codigo_consolidado)
         $html .= $opciones_tipos_sel;
         $html .= '</select>';
         $html .= '<button type="button" id="id_btn_tipo_'.$codigo_ff.'" onclick="confirmar_tipo_producto('.$codigo_ff.');" style="font-size:10px; padding:2px 6px; background:'.$btn_tipo_color.'; color:#fff; border:none; border-radius:3px; cursor:pointer;">'.$btn_tipo_texto.'</button>';
+        $html .= render_quitar_confirmado_dsft("tipo", $codigo_ff, $tipo_persistido > 0);
         $html .= '<span style="color:#ccc; margin:0 4px;">|</span>';
         $html .= '<select id="id_select_finca_'.$codigo_ff.'" style="width:220px; font-size:11px;">';
         $html .= '<option value="0">-- CONFIRMAR FINCA --</option>';
         $html .= $opciones_seleccionadas;
         $html .= '</select>';
         $html .= '<button type="button" id="id_btn_finca_'.$codigo_ff.'" onclick="confirmar_finca('.$codigo_ff.');" style="font-size:11px; padding:2px 8px; background:'.$btn_color.'; color:#fff; border:none; border-radius:3px; cursor:pointer;">'.$btn_texto.'</button>';
+        $html .= render_quitar_confirmado_dsft("finca", $codigo_ff, $codigo_finca_persistido > 0);
         $html .= '</div>';
         // Icono toggle al inicio: minimiza/expande el contenido de la tarjeta.
         $html .= '<a onclick="toggle_tarjeta_factura('.$codigo_ff.');" style="cursor:pointer; color:#88010e; margin-right:6px;" title="Minimizar/Expandir"><i id="id_toggle_icon_'.$codigo_ff.'" class="icon-arrow-up"></i></a>';
@@ -4133,6 +4439,9 @@ function render_medidas_consolidado_dsft($codigo_consolidado)
 //
 // Regla: una caja SIN registro en la tabla es una caja sin entregar. El
 // registro nace la primera vez que la usuaria marca algo.
+// Una linea sin NUMEROCAJA no es caja (mismo criterio que la E del listado y
+// la entrega de todo el consolidado): nunca se crea un registro con
+// NUMEROCAJA 0. Los mensajes de error no llevan el texto de MySQL.
 // ----------------------------------------------------------------------------
 
 // Estado de entrega de TODAS las cajas de una factura en UNA sola consulta
@@ -4247,9 +4556,9 @@ function alternar_entrega_caja_dsft($codigo_ff, $numero_caja, $codigo_usuario)
     $numero_caja    = (int)$numero_caja;
     $codigo_usuario = (int)$codigo_usuario;
     if($codigo_ff <= 0)
-        return "ERROR: Factura invalida";
+        return "ERROR: Factura inválida";
     if($numero_caja <= 0)
-        return "ERROR: Caja invalida";
+        return "ERROR: Caja inválida";
 
     // Estado actual. Sin registro = sin entregar.
     $entregada = 0;
@@ -4259,7 +4568,7 @@ function alternar_entrega_caja_dsft($codigo_ff, $numero_caja, $codigo_usuario)
           AND NUMEROCAJA = ".$numero_caja;
     $res_act = mysqli_query($link, $sql_act);
     if(!$res_act)
-        return "ERROR: ".mysqli_error($link);
+        return "ERROR: No se pudo cambiar la entrega de la caja";
     if(mysqli_num_rows($res_act) > 0)
         {
         $fila_act  = mysqli_fetch_assoc($res_act);
@@ -4286,12 +4595,15 @@ function alternar_entrega_caja_dsft($codigo_ff, $numero_caja, $codigo_usuario)
         CODIGOUSUARIOMODIFICA = ".$codigo_usuario.",
         FECHAMODIFICACION     = NOW()";
     if(!mysqli_query($link, $sql))
-        return "ERROR: ".mysqli_error($link);
+        return "ERROR: No se pudo cambiar la entrega de la caja";
     return "OK";
     }
 
 // Marca como entregadas TODAS las cajas de la factura. Un solo INSERT con
 // varias filas en vez de una consulta por caja.
+// Las lineas sin NUMEROCAJA no son cajas y quedan afuera, igual que en la
+// entrega de todo el consolidado: antes el DISTINCT traia el NULL, el (int) lo
+// volvia 0 y se creaba un registro con NUMEROCAJA 0.
 function confirmar_entrega_factura_dsft($codigo_ff, $codigo_usuario)
     {
     global $link;
@@ -4300,16 +4612,17 @@ function confirmar_entrega_factura_dsft($codigo_ff, $codigo_usuario)
     $codigo_ff      = (int)$codigo_ff;
     $codigo_usuario = (int)$codigo_usuario;
     if($codigo_ff <= 0)
-        return "ERROR: Factura invalida";
+        return "ERROR: Factura inválida";
 
     $sql_cajas = "SELECT DISTINCT NUMEROCAJA AS NUMEROCAJA
         FROM detalle_factura_finca
         WHERE CODIGOFACTURAFINCA = ".$codigo_ff."
           AND ESTADO >= 0
+          AND NUMEROCAJA IS NOT NULL
         ORDER BY NUMEROCAJA";
     $res_cajas = mysqli_query($link, $sql_cajas);
     if(!$res_cajas)
-        return "ERROR: ".mysqli_error($link);
+        return "ERROR: No se pudo confirmar la entrega";
 
     $total = mysqli_num_rows($res_cajas);
     if($total == 0)
@@ -4334,7 +4647,7 @@ function confirmar_entrega_factura_dsft($codigo_ff, $codigo_usuario)
         CODIGOUSUARIOMODIFICA = ".$codigo_usuario.",
         FECHAMODIFICACION     = NOW()";
     if(!mysqli_query($link, $sql))
-        return "ERROR: ".mysqli_error($link);
+        return "ERROR: No se pudo confirmar la entrega";
     return "OK";
     }
 
@@ -4349,7 +4662,7 @@ function desconfirmar_entrega_factura_dsft($codigo_ff, $codigo_usuario)
     $codigo_ff      = (int)$codigo_ff;
     $codigo_usuario = (int)$codigo_usuario;
     if($codigo_ff <= 0)
-        return "ERROR: Factura invalida";
+        return "ERROR: Factura inválida";
 
     $sql = "UPDATE caja_factura_finca SET
         ENTREGADA             = 0,
@@ -4359,8 +4672,131 @@ function desconfirmar_entrega_factura_dsft($codigo_ff, $codigo_usuario)
         FECHAMODIFICACION     = NOW()
         WHERE CODIGOFACTURAFINCA = ".$codigo_ff;
     if(!mysqli_query($link, $sql))
-        return "ERROR: ".mysqli_error($link);
+        return "ERROR: No se pudo quitar la confirmación de entrega";
     return "OK";
+    }
+
+// ----- Entrega de TODO el consolidado (icono icon-shipping de OPC) -----
+// Mismas definiciones que la E del listado (resumen_pendientes_consolidados_dsft):
+// una caja es el par factura + NUMEROCAJA de las lineas vivas (ESTADO >= 0)
+// de las facturas del consolidado, y esta pendiente si no tiene fila en
+// caja_factura_finca o si su ENTREGADA no es 1. Los mensajes de error no
+// llevan el texto de MySQL.
+
+// Cuantas cajas tiene el consolidado, cuantas estan pendientes de entrega y de
+// cuantas facturas son las pendientes, en una consulta. La consola lo pide al
+// hacer clic en el icono, para armar el SI / NO con numeros al dia (el
+// listado puede estar desactualizado). Devuelve JSON {"CAJAS", "PENDIENTES",
+// "FACTURAS"} o {"ERROR": "..."}.
+function resumen_entrega_consolidado_dsft($codigo_consolidado)
+    {
+    global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
+    $codigo_consolidado = (int)$codigo_consolidado;
+    if($codigo_consolidado <= 0)
+        return json_encode(array("ERROR" => "Consolidado inválido"));
+
+    // IF(c.ENTREGADA = 1, NULL, factura): la caja entregada queda en NULL y no
+    // se cuenta; sin fila en caja_factura_finca la condicion da NULL y la caja
+    // cuenta como pendiente, igual que en el listado.
+    $sql = "SELECT
+        COUNT(DISTINCT d.CODIGOFACTURAFINCA, d.NUMEROCAJA) AS CAJAS,
+        COUNT(DISTINCT IF(c.ENTREGADA = 1, NULL, d.CODIGOFACTURAFINCA), d.NUMEROCAJA) AS PENDIENTES,
+        COUNT(DISTINCT IF(c.ENTREGADA = 1, NULL, d.CODIGOFACTURAFINCA)) AS FACTURAS
+        FROM detalle_factura_finca d
+        INNER JOIN factura_finca ff ON d.CODIGOFACTURAFINCA = ff.CODIGO
+        LEFT JOIN caja_factura_finca c
+               ON c.CODIGOFACTURAFINCA = d.CODIGOFACTURAFINCA
+              AND c.NUMEROCAJA = d.NUMEROCAJA
+        WHERE ff.CODIGOCONSOLIDADO = ".$codigo_consolidado."
+          AND d.ESTADO >= 0
+          AND d.NUMEROCAJA IS NOT NULL";
+    $resultado = mysqli_query($link, $sql);
+    if(!$resultado || mysqli_num_rows($resultado) == 0)
+        return json_encode(array("ERROR" => "No se pudieron contar las cajas del consolidado"));
+    $fila = mysqli_fetch_assoc($resultado);
+    return json_encode(array(
+        "CAJAS"      => (int)$fila["CAJAS"],
+        "PENDIENTES" => (int)$fila["PENDIENTES"],
+        "FACTURAS"   => (int)$fila["FACTURAS"]
+        ));
+    }
+
+// Marca como entregadas a la carguera SOLO las cajas pendientes de todas las
+// facturas del consolidado. Las que ya estaban entregadas no se tocan:
+// conservan su FECHAENTREGA y su CODIGOUSUARIOENTREGA. Dos pasos en una
+// transaccion:
+//   1) UPDATE de las cajas que ya tienen fila y no estan entregadas;
+//   2) INSERT de las cajas que todavia no tienen fila (nacen entregadas).
+// Igual que confirmar_entrega_factura_dsft: ENTREGADA = 1, FECHAENTREGA =
+// NOW() y CODIGOUSUARIOENTREGA = el usuario, mas CODIGOUSUARIOMODIFICA y
+// FECHAMODIFICACION. El usuario sale de la sesion (lo pasa el dispatcher).
+// Devuelve "OK|<cajas marcadas>" o "ERROR: ...".
+function confirmar_entrega_consolidado_dsft($codigo_consolidado, $codigo_usuario)
+    {
+    global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
+    $codigo_consolidado = (int)$codigo_consolidado;
+    $codigo_usuario     = (int)$codigo_usuario;
+    if($codigo_consolidado <= 0)
+        return "ERROR: Consolidado inválido";
+
+    // Cajas vivas del consolidado: el par factura + NUMEROCAJA, sin repetir.
+    $sql_cajas = "SELECT DISTINCT
+            d.CODIGOFACTURAFINCA AS CODIGOFACTURAFINCA,
+            d.NUMEROCAJA AS NUMEROCAJA
+        FROM detalle_factura_finca d
+        INNER JOIN factura_finca ff ON d.CODIGOFACTURAFINCA = ff.CODIGO
+        WHERE ff.CODIGOCONSOLIDADO = ".$codigo_consolidado."
+          AND d.ESTADO >= 0
+          AND d.NUMEROCAJA IS NOT NULL";
+
+    if(!mysqli_begin_transaction($link))
+        return "ERROR: No se pudo iniciar la transacción";
+
+    // 1) Cajas con fila y sin entregar.
+    $sql_actualiza = "UPDATE caja_factura_finca c
+        INNER JOIN (".$sql_cajas.") v
+                ON c.CODIGOFACTURAFINCA = v.CODIGOFACTURAFINCA
+               AND c.NUMEROCAJA = v.NUMEROCAJA
+        SET c.ENTREGADA = 1,
+            c.FECHAENTREGA = NOW(),
+            c.CODIGOUSUARIOENTREGA = ".$codigo_usuario.",
+            c.CODIGOUSUARIOMODIFICA = ".$codigo_usuario.",
+            c.FECHAMODIFICACION = NOW()
+        WHERE (c.ENTREGADA IS NULL OR c.ENTREGADA <> 1)";
+    if(!mysqli_query($link, $sql_actualiza))
+        {
+        mysqli_rollback($link);
+        return "ERROR: No se pudo confirmar la entrega";
+        }
+    $actualizadas = mysqli_affected_rows($link);
+
+    // 2) Cajas sin fila: se crea, ya entregada.
+    $sql_inserta = "INSERT INTO caja_factura_finca
+        (CODIGOFACTURAFINCA, NUMEROCAJA, ENTREGADA, FECHAENTREGA, CODIGOUSUARIOENTREGA,
+         CODIGOUSUARIOREGISTRA, FECHAREGISTRO, CODIGOUSUARIOMODIFICA, FECHAMODIFICACION)
+        SELECT
+            v.CODIGOFACTURAFINCA, v.NUMEROCAJA, 1, NOW(), ".$codigo_usuario.",
+            ".$codigo_usuario.", NOW(), ".$codigo_usuario.", NOW()
+        FROM (".$sql_cajas.") v
+        LEFT JOIN caja_factura_finca c
+               ON c.CODIGOFACTURAFINCA = v.CODIGOFACTURAFINCA
+              AND c.NUMEROCAJA = v.NUMEROCAJA
+        WHERE c.NUMEROCAJA IS NULL";
+    if(!mysqli_query($link, $sql_inserta))
+        {
+        mysqli_rollback($link);
+        return "ERROR: No se pudo confirmar la entrega";
+        }
+    $insertadas = mysqli_affected_rows($link);
+
+    if(!mysqli_commit($link))
+        {
+        mysqli_rollback($link);
+        return "ERROR: No se pudo confirmar la entrega";
+        }
+    return "OK|".($actualizadas + $insertadas);
     }
 
 // ----------------------------------------------------------------------------
@@ -4584,8 +5020,8 @@ function resumen_guias_consolidados_dsft()
 
     $resumen = array();
     $sql = "SELECT ff.CODIGOCONSOLIDADO AS CODIGOCONSOLIDADO,
-        COUNT(DISTINCT CONCAT(d.CODIGOFACTURAFINCA, '-', d.NUMEROCAJA)) AS TOTAL,
-        COUNT(DISTINCT CASE WHEN c.CODIGOGUIA > 0 THEN CONCAT(d.CODIGOFACTURAFINCA, '-', d.NUMEROCAJA) END) AS CONGUIA,
+        COUNT(DISTINCT d.CODIGOFACTURAFINCA, d.NUMEROCAJA) AS TOTAL,
+        COUNT(DISTINCT IF(c.CODIGOGUIA > 0, d.CODIGOFACTURAFINCA, NULL), d.NUMEROCAJA) AS CONGUIA,
         COUNT(DISTINCT c.CODIGOGUIA) AS GUIASDISTINTAS,
         MIN(g.NUMEROGUIA) AS UNNUMEROGUIA,
         MIN(g.FECHAVUELO) AS UNAFECHAGUIA
@@ -4644,7 +5080,8 @@ function titulo_icono_guia_dsft($conteo)
         $cuanta = ($total == 1) ? "en 1 caja" : "en las ".$total." cajas";
         return "Guía ".$numero." (".texto_fecha_vuelo_dsft($fecha).") ".$cuanta;
         }
-    return "Guía asignada en ".$con_guia." de ".$total." cajas";
+    $palabra_caja = ($total == 1) ? "caja" : "cajas";
+    return "Guía asignada en ".$con_guia." de ".$total." ".$palabra_caja;
     }
 
 // Asigna (o quita, con $codigo_guia = 0) la guia de UNA caja.
@@ -4797,6 +5234,104 @@ function asignar_guia_consolidado_cajas_dsft($codigo_consolidado, $codigo_guia, 
     if(!mysqli_query($link, $sql))
         return "ERROR: ".mysqli_error($link);
     return "OK";
+    }
+
+// Cajas que tienen cada guia dentro de una factura o de un consolidado.
+// Devuelve array(CODIGOGUIA => cajas). Solo cuenta cajas con lineas vivas, igual
+// que el resto del modulo (una regeneracion puede dejar filas de cajas que ya
+// no existen). Para el basurero de cada guia en el selector: se activa solo en
+// las guias que usa alguna caja de ese nivel, y el SI / NO dice cuantas.
+//   $nivel: "factura" ($codigo = factura) o "consolidado" ($codigo = consolidado).
+function cajas_por_guia_dsft($nivel, $codigo)
+    {
+    global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
+
+    $codigo = (int)$codigo;
+    $cajas  = array();
+    if($codigo <= 0)
+        return $cajas;
+    if($nivel == "factura")
+        $filtro_nivel = "d.CODIGOFACTURAFINCA = ".$codigo;
+    else
+        $filtro_nivel = "ff.CODIGOCONSOLIDADO = ".$codigo;
+
+    $sql = "SELECT c.CODIGOGUIA AS CODIGOGUIA,
+        COUNT(DISTINCT d.CODIGOFACTURAFINCA, d.NUMEROCAJA) AS CAJAS
+        FROM detalle_factura_finca d
+        INNER JOIN factura_finca ff ON d.CODIGOFACTURAFINCA = ff.CODIGO
+        INNER JOIN caja_factura_finca c
+                ON c.CODIGOFACTURAFINCA = d.CODIGOFACTURAFINCA
+               AND c.NUMEROCAJA = d.NUMEROCAJA
+        WHERE ".$filtro_nivel."
+          AND d.ESTADO >= 0
+          AND c.CODIGOGUIA > 0
+        GROUP BY c.CODIGOGUIA";
+    $resultado = mysqli_query($link, $sql);
+    if(!$resultado)
+        return $cajas;
+    $total = mysqli_num_rows($resultado);
+    for($i=1; $i<=$total; $i++)
+        {
+        $fila = mysqli_fetch_assoc($resultado);
+        $cajas[(int)$fila["CODIGOGUIA"]] = (int)$fila["CAJAS"];
+        }
+    return $cajas;
+    }
+
+// Quita UNA guia de las cajas de una factura o de un consolidado: deja en NULL
+// caja_factura_finca.CODIGOGUIA solo en las cajas que tienen ESA guia; las que
+// tienen otra guia, o ninguna, no se tocan. Mismas cajas que cuenta
+// cajas_por_guia_dsft (las de lineas vivas). Valida en el servidor que la guia
+// pertenezca al consolidado y graba el usuario y la fecha de la modificacion.
+// Devuelve "OK|<cajas que perdieron la guia>".
+//   $nivel: "factura" ($codigo = factura) o "consolidado" ($codigo = consolidado).
+function quitar_guia_cajas_dsft($nivel, $codigo, $codigo_guia, $codigo_usuario)
+    {
+    global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
+
+    $nivel          = trim((string)$nivel);
+    $codigo         = (int)$codigo;
+    $codigo_guia    = (int)$codigo_guia;
+    $codigo_usuario = (int)$codigo_usuario;
+    if($nivel != "factura" && $nivel != "consolidado")
+        return "ERROR: Nivel inválido";
+    if($codigo <= 0)
+        return ($nivel == "factura") ? "ERROR: Factura inválida" : "ERROR: Consolidado inválido";
+    if($codigo_guia <= 0)
+        return "ERROR: Guía inválida";
+
+    $codigo_consolidado = ($nivel == "factura") ? consolidado_de_factura_dsft($codigo) : $codigo;
+    if($codigo_consolidado <= 0)
+        return "ERROR: La factura no pertenece a un consolidado";
+    if(guia_pertenece_consolidado_dsft($codigo_consolidado, $codigo_guia) == 0)
+        return "ERROR: Esa guía no pertenece a este consolidado";
+
+    if($nivel == "factura")
+        $filtro_nivel = "d.CODIGOFACTURAFINCA = ".$codigo;
+    else
+        $filtro_nivel = "ff.CODIGOCONSOLIDADO = ".$codigo_consolidado;
+
+    // Las cajas vivas del nivel salen de un subquery derivado (no de
+    // caja_factura_finca), asi que MySQL permite usarlo en el UPDATE.
+    $sql = "UPDATE caja_factura_finca c
+        INNER JOIN (SELECT DISTINCT d.CODIGOFACTURAFINCA AS CODIGOFACTURAFINCA,
+                        d.NUMEROCAJA AS NUMEROCAJA
+                    FROM detalle_factura_finca d
+                    INNER JOIN factura_finca ff ON d.CODIGOFACTURAFINCA = ff.CODIGO
+                    WHERE ".$filtro_nivel."
+                      AND d.ESTADO >= 0) v
+                ON v.CODIGOFACTURAFINCA = c.CODIGOFACTURAFINCA
+               AND v.NUMEROCAJA = c.NUMEROCAJA
+        SET c.CODIGOGUIA = NULL,
+            c.CODIGOUSUARIOMODIFICA = ".$codigo_usuario.",
+            c.FECHAMODIFICACION = NOW()
+        WHERE c.CODIGOGUIA = ".$codigo_guia;
+    // Sin el texto de MySQL: puede traer nombres de la base.
+    if(!mysqli_query($link, $sql))
+        return "ERROR: No se pudo quitar la guía";
+    return "OK|".mysqli_affected_rows($link);
     }
 
 // Icono icon-hash de la cabecera de una factura, con su color y su title.
@@ -5496,6 +6031,80 @@ function _valida_tipo_caja($tipo_caja)
     return "";
     }
 
+// Helper interno: tipo de producto que hereda una linea nueva, para que no
+// llegue sin producto al invoice ni al Excel del consolidado (caeria en el
+// grupo "OTRO") ni deje la P del listado en rojo.
+// - Linea en una caja que ya existe ($numero_caja > 0): si las demas lineas
+//   vivas de esa caja tienen un unico CODIGOTIPOPRODUCTO > 0, ese (el tipo se
+//   pone por caja con el doble clic en PROD). Las lineas sin tipo no cuentan.
+// - Si no (caja nueva, caja sin tipo o con tipos mezclados): el confirmado en
+//   la cabecera (factura_finca.CODIGOTIPOPRODUCTO > 0).
+// - Si tampoco hay: CODIGO 0 y la linea queda sin tipo, como antes.
+// NOMBRE = tipo_producto.NOMBRE del codigo usado, igual que
+// confirmar_tipo_producto_dsft.
+function _tipo_producto_linea_nueva($codigo_ff, $numero_caja)
+    {
+    global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
+
+    $codigo_ff   = (int)$codigo_ff;
+    $numero_caja = (int)$numero_caja;
+    $tipo        = array("CODIGO" => 0, "NOMBRE" => "");
+    if($codigo_ff <= 0)
+        return $tipo;
+
+    $codigo_tipo = 0;
+    if($numero_caja > 0)
+        {
+        $sql_caja = "SELECT
+            COUNT(DISTINCT CASE WHEN CODIGOTIPOPRODUCTO > 0 THEN CODIGOTIPOPRODUCTO END) AS TIPOSDISTINTOS,
+            MAX(CASE WHEN CODIGOTIPOPRODUCTO > 0 THEN CODIGOTIPOPRODUCTO END) AS CODIGOTIPO
+            FROM detalle_factura_finca
+            WHERE CODIGOFACTURAFINCA = ".$codigo_ff."
+              AND NUMEROCAJA = ".$numero_caja."
+              AND ESTADO >= 0";
+        $resultado_caja = mysqli_query($link, $sql_caja);
+        if($resultado_caja && mysqli_num_rows($resultado_caja) > 0)
+            {
+            $fila_caja = mysqli_fetch_assoc($resultado_caja);
+            if((int)$fila_caja["TIPOSDISTINTOS"] == 1)
+                $codigo_tipo = (int)$fila_caja["CODIGOTIPO"];
+            }
+        }
+
+    if($codigo_tipo <= 0)
+        {
+        $sql_cabecera = "SELECT
+            CODIGOTIPOPRODUCTO AS CODIGOTIPOPRODUCTO
+            FROM factura_finca
+            WHERE CODIGO = ".$codigo_ff;
+        $resultado_cabecera = mysqli_query($link, $sql_cabecera);
+        if($resultado_cabecera && mysqli_num_rows($resultado_cabecera) > 0)
+            {
+            $fila_cabecera = mysqli_fetch_assoc($resultado_cabecera);
+            $codigo_tipo   = (int)$fila_cabecera["CODIGOTIPOPRODUCTO"];
+            }
+        }
+    if($codigo_tipo <= 0)
+        return $tipo;
+
+    $nombre_tipo = "";
+    $sql_nombre  = "SELECT
+        NOMBRE AS NOMBRE
+        FROM tipo_producto
+        WHERE CODIGO = ".$codigo_tipo;
+    $resultado_nombre = mysqli_query($link, $sql_nombre);
+    if($resultado_nombre && mysqli_num_rows($resultado_nombre) > 0)
+        {
+        $fila_nombre = mysqli_fetch_assoc($resultado_nombre);
+        $nombre_tipo = (string)$fila_nombre["NOMBRE"];
+        }
+
+    $tipo["CODIGO"] = $codigo_tipo;
+    $tipo["NOMBRE"] = $nombre_tipo;
+    return $tipo;
+    }
+
 // Agrega una linea adicional a una caja existente: misma NUMEROCAJA y
 // mismo TIPOCAJA. Usada por el icono "+" en la primera linea de cada caja.
 function agregar_linea_a_caja_dsft($codigo_ff, $numero_caja, $tipo_caja)
@@ -5513,9 +6122,20 @@ function agregar_linea_a_caja_dsft($codigo_ff, $numero_caja, $tipo_caja)
     $nuevo_ind     = _siguiente_indice_linea($codigo_ff);
     $tipo_caja_sql = mysqli_real_escape_string($link, $tipo_caja);
 
+    // Hereda el tipo ya confirmado de la caja o de la cabecera. Sin tipo, la
+    // linea se inserta como antes, sin PRODUCTO ni CODIGOTIPOPRODUCTO.
+    $tipo_heredado = _tipo_producto_linea_nueva($codigo_ff, $numero_caja);
+    $columnas_tipo = "";
+    $valores_tipo  = "";
+    if($tipo_heredado["CODIGO"] > 0)
+        {
+        $columnas_tipo = ", PRODUCTO, CODIGOTIPOPRODUCTO";
+        $valores_tipo  = ", '".mysqli_real_escape_string($link, $tipo_heredado["NOMBRE"])."', ".(int)$tipo_heredado["CODIGO"];
+        }
+
     $sql = "INSERT INTO detalle_factura_finca
-        (CODIGOFACTURAFINCA, NUMEROCAJA, TIPOCAJA, INDICELINEA, ESTADO, FECHAREGISTRO)
-        VALUES (".$codigo_ff.", ".$numero_caja.", '".$tipo_caja_sql."', ".$nuevo_ind.", 1, NOW())";
+        (CODIGOFACTURAFINCA, NUMEROCAJA, TIPOCAJA, INDICELINEA, ESTADO, FECHAREGISTRO".$columnas_tipo.")
+        VALUES (".$codigo_ff.", ".$numero_caja.", '".$tipo_caja_sql."', ".$nuevo_ind.", 1, NOW()".$valores_tipo.")";
     $r = mysqli_query($link, $sql);
     if(!$r)
         return "Error SQL: ".mysqli_error($link);
@@ -5550,9 +6170,20 @@ function agregar_caja_detalle_dsft($codigo_ff, $tipo_caja)
 
     $tipo_caja_sql = mysqli_real_escape_string($link, $tipo_caja);
 
+    // Caja nueva: hereda el tipo confirmado en la cabecera. Sin tipo, la linea
+    // se inserta como antes, sin PRODUCTO ni CODIGOTIPOPRODUCTO.
+    $tipo_heredado = _tipo_producto_linea_nueva($codigo_ff, 0);
+    $columnas_tipo = "";
+    $valores_tipo  = "";
+    if($tipo_heredado["CODIGO"] > 0)
+        {
+        $columnas_tipo = ", PRODUCTO, CODIGOTIPOPRODUCTO";
+        $valores_tipo  = ", '".mysqli_real_escape_string($link, $tipo_heredado["NOMBRE"])."', ".(int)$tipo_heredado["CODIGO"];
+        }
+
     $sql = "INSERT INTO detalle_factura_finca
-        (CODIGOFACTURAFINCA, NUMEROCAJA, TIPOCAJA, INDICELINEA, ESTADO, FECHAREGISTRO)
-        VALUES (".$codigo_ff.", ".$nuevo_caja.", '".$tipo_caja_sql."', ".$nuevo_ind.", 1, NOW())";
+        (CODIGOFACTURAFINCA, NUMEROCAJA, TIPOCAJA, INDICELINEA, ESTADO, FECHAREGISTRO".$columnas_tipo.")
+        VALUES (".$codigo_ff.", ".$nuevo_caja.", '".$tipo_caja_sql."', ".$nuevo_ind.", 1, NOW()".$valores_tipo.")";
     $r = mysqli_query($link, $sql);
     if(!$r)
         return "Error SQL: ".mysqli_error($link);
@@ -5623,6 +6254,235 @@ function confirmar_tipo_producto_dsft($codigo_ff, $codigo_tipo)
         return mysqli_error($link);
 
     return "OK";
+    }
+
+// ----------------------------------------------------------------------------
+// AUTO-MATCH DE FINCA Y DE TIPO (sugerencias de la cabecera de cada factura).
+// Solo pre-seleccionan: la factura queda sin confirmar hasta que se pulse
+// "Confirmar". Las usan detalle_consolidado_dsft y las funciones de quitar,
+// que devuelven la sugerencia para que la cabecera vuelva a mostrarla.
+// ----------------------------------------------------------------------------
+
+// Finca sugerida: el proveedor (codigo_tipo_proveedor = 1) cuyo nombre coincide
+// exacto, sin importar mayusculas ni espacios de los extremos, con el texto
+// FINCA que leyo la IA. 0 si no hay texto o no hay coincidencia.
+function finca_sugerida_dsft($texto_finca)
+    {
+    global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
+
+    $texto_finca = strtoupper(trim((string)$texto_finca));
+    if($texto_finca == "")
+        return 0;
+    $texto_finca = mysqli_real_escape_string($link, $texto_finca);
+
+    $sql = "SELECT codigo_proveedor AS CODIGO
+        FROM proveedor
+        WHERE codigo_tipo_proveedor = 1
+          AND UPPER(TRIM(nombre_proveedor)) = '".$texto_finca."'
+        LIMIT 1";
+    $resultado = mysqli_query($link, $sql);
+    if(!$resultado || mysqli_num_rows($resultado) == 0)
+        return 0;
+    $fila = mysqli_fetch_assoc($resultado);
+    return (int)$fila["CODIGO"];
+    }
+
+// Tipo de producto sugerido para una factura: el del producto mas frecuente de
+// su detalle, por NOMBRE o NOMBREINGLES, exacto o por prefijo (LIKE 'X%', para
+// que GYPSO encuentre GYPSOPHILA y CARNATION encuentre CLAVEL por el nombre en
+// ingles). Sin coincidencia: ROSA (CODIGO = 1), igual que siempre.
+function tipo_sugerido_factura_dsft($codigo_ff)
+    {
+    global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
+
+    $codigo_ff = (int)$codigo_ff;
+    if($codigo_ff <= 0)
+        return 1;
+
+    $sql_dominante = "SELECT PRODUCTO AS PRODUCTO,
+        COUNT(*) AS TOTAL
+        FROM detalle_factura_finca
+        WHERE CODIGOFACTURAFINCA = ".$codigo_ff."
+          AND PRODUCTO IS NOT NULL AND PRODUCTO != ''
+        GROUP BY PRODUCTO
+        ORDER BY TOTAL DESC
+        LIMIT 1";
+    $resultado_dominante = mysqli_query($link, $sql_dominante);
+    if(!$resultado_dominante || mysqli_num_rows($resultado_dominante) == 0)
+        return 1;
+    $fila_dominante = mysqli_fetch_assoc($resultado_dominante);
+    $producto = mysqli_real_escape_string($link, strtoupper(trim((string)$fila_dominante["PRODUCTO"])));
+
+    $sql_tipo = "SELECT CODIGO AS CODIGO
+        FROM tipo_producto
+        WHERE ESTADO = 1
+          AND (UPPER(TRIM(NOMBRE)) = '".$producto."'
+               OR UPPER(TRIM(NOMBREINGLES)) = '".$producto."'
+               OR UPPER(TRIM(NOMBRE)) LIKE '".$producto."%'
+               OR UPPER(TRIM(NOMBREINGLES)) LIKE '".$producto."%')
+        LIMIT 1";
+    $resultado_tipo = mysqli_query($link, $sql_tipo);
+    if(!$resultado_tipo || mysqli_num_rows($resultado_tipo) == 0)
+        return 1;
+    $fila_tipo = mysqli_fetch_assoc($resultado_tipo);
+    return (int)$fila_tipo["CODIGO"];
+    }
+
+// ----------------------------------------------------------------------------
+// QUITAR LA FINCA O EL TIPO DE PRODUCTO CONFIRMADOS de una factura (basurero
+// junto a los botones Confirmar/Cambiar de la cabecera de cada tarjeta).
+// ----------------------------------------------------------------------------
+
+// Basurero de la cabecera. Activo solo si hay algo confirmado; si no, gris y
+// sin accion. La consola lo vuelve a pintar igual (pintar_quitar_confirmado)
+// despues de confirmar o de quitar, sin recargar la tarjeta.
+//   $que: "finca" o "tipo".
+function render_quitar_confirmado_dsft($que, $codigo_ff, $activo)
+    {
+    $codigo_ff = (int)$codigo_ff;
+    if($que == "finca")
+        {
+        $funcion_js      = "quitar_finca_factura";
+        $titulo_activo   = "Quitar finca confirmada";
+        $titulo_inactivo = "No hay finca confirmada";
+        }
+    else
+        {
+        $que             = "tipo";
+        $funcion_js      = "quitar_tipo_producto";
+        $titulo_activo   = "Quitar tipo de producto";
+        $titulo_inactivo = "No hay tipo de producto confirmado";
+        }
+    $id = 'id_quitar_'.$que.'_'.$codigo_ff;
+    if($activo)
+        return '<a id="'.$id.'" onclick="'.$funcion_js.'('.$codigo_ff.');" style="cursor:pointer; color:#c62828; font-size:13px; margin-left:2px;" title="'.$titulo_activo.'"><i class="icon-remove"></i></a>';
+    return '<a id="'.$id.'" style="cursor:default; color:#bdbdbd; font-size:13px; margin-left:2px;" title="'.$titulo_inactivo.'"><i class="icon-remove"></i></a>';
+    }
+
+// Quita la finca confirmada de una factura: CODIGOFINCA vuelve a NULL y la
+// factura queda como recien leida. Graba el usuario y la fecha de la
+// modificacion. Devuelve "OK|<finca sugerida>" (la del auto-match, 0 si no hay)
+// para que la cabecera vuelva a pre-seleccionarla con el boton rojo Confirmar.
+function quitar_finca_factura_dsft($codigo_ff, $codigo_usuario)
+    {
+    global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
+
+    $codigo_ff      = (int)$codigo_ff;
+    $codigo_usuario = (int)$codigo_usuario;
+    if($codigo_ff <= 0)
+        return "ERROR: Factura inválida";
+
+    // Los mensajes de error no llevan el texto de MySQL.
+    $sql_factura = "SELECT FINCA AS FINCA
+        FROM factura_finca
+        WHERE CODIGO = ".$codigo_ff;
+    $resultado_factura = mysqli_query($link, $sql_factura);
+    if(!$resultado_factura)
+        return "ERROR: No se pudo quitar la finca";
+    if(mysqli_num_rows($resultado_factura) == 0)
+        return "ERROR: La factura no existe";
+    $fila_factura = mysqli_fetch_assoc($resultado_factura);
+
+    $sql = "UPDATE factura_finca
+        SET CODIGOFINCA = NULL,
+            CODIGOUSUARIOMODIFICA = ".$codigo_usuario.",
+            FECHAMODIFICACION = NOW()
+        WHERE CODIGO = ".$codigo_ff;
+    if(!mysqli_query($link, $sql))
+        return "ERROR: No se pudo quitar la finca";
+    return "OK|".finca_sugerida_dsft($fila_factura["FINCA"]);
+    }
+
+// Texto del SI / NO antes de quitar el tipo de producto. Lo arma el servidor
+// porque dice cuantas lineas vivas pierden su tipo.
+function render_confirma_quitar_tipo_dsft($codigo_ff)
+    {
+    global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
+
+    $codigo_ff = (int)$codigo_ff;
+    $lineas    = 0;
+    $sql = "SELECT COUNT(*) AS LINEAS
+        FROM detalle_factura_finca
+        WHERE CODIGOFACTURAFINCA = ".$codigo_ff."
+          AND ESTADO >= 0";
+    $resultado = mysqli_query($link, $sql);
+    if($resultado && mysqli_num_rows($resultado) > 0)
+        {
+        $fila   = mysqli_fetch_assoc($resultado);
+        $lineas = (int)$fila["LINEAS"];
+        }
+
+    if($lineas == 0)
+        $de_lineas = "";
+    else if($lineas == 1)
+        $de_lineas = " y de su línea";
+    else
+        $de_lineas = " y de sus <strong>".$lineas."</strong> líneas";
+    return '<p>¿Quitar el tipo de producto de esta factura'.$de_lineas.'?</p>'
+        .'<p>También se pierden los cambios hechos por caja.</p>';
+    }
+
+// Quita el tipo de producto de una factura y de todas sus lineas vivas, en una
+// transaccion: CODIGOTIPOPRODUCTO vuelve a NULL en la cabecera y en las lineas.
+// El texto PRODUCTO de cada linea queda como esta. Tambien se pierden los
+// cambios hechos por caja (doble clic en PROD), porque viven en las lineas.
+// Graba el usuario y la fecha de la modificacion. Devuelve "OK|<tipo sugerido>"
+// para que la cabecera vuelva a pre-seleccionarlo con el boton rojo Confirmar.
+function quitar_tipo_producto_factura_dsft($codigo_ff, $codigo_usuario)
+    {
+    global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
+
+    $codigo_ff      = (int)$codigo_ff;
+    $codigo_usuario = (int)$codigo_usuario;
+    if($codigo_ff <= 0)
+        return "ERROR: Factura inválida";
+
+    // Los mensajes de error no llevan el texto de MySQL.
+    $sql_existe = "SELECT CODIGO AS CODIGO
+        FROM factura_finca
+        WHERE CODIGO = ".$codigo_ff;
+    $resultado_existe = mysqli_query($link, $sql_existe);
+    if(!$resultado_existe)
+        return "ERROR: No se pudo quitar el tipo de producto";
+    if(mysqli_num_rows($resultado_existe) == 0)
+        return "ERROR: La factura no existe";
+
+    if(!mysqli_begin_transaction($link))
+        return "ERROR: No se pudo iniciar la transacción";
+
+    $sql_cabecera = "UPDATE factura_finca
+        SET CODIGOTIPOPRODUCTO = NULL,
+            CODIGOUSUARIOMODIFICA = ".$codigo_usuario.",
+            FECHAMODIFICACION = NOW()
+        WHERE CODIGO = ".$codigo_ff;
+    if(!mysqli_query($link, $sql_cabecera))
+        {
+        mysqli_rollback($link);
+        return "ERROR: No se pudo quitar el tipo de producto";
+        }
+
+    $sql_lineas = "UPDATE detalle_factura_finca
+        SET CODIGOTIPOPRODUCTO = NULL,
+            FECHAMODIFICACION = NOW()
+        WHERE CODIGOFACTURAFINCA = ".$codigo_ff."
+          AND ESTADO >= 0";
+    if(!mysqli_query($link, $sql_lineas))
+        {
+        mysqli_rollback($link);
+        return "ERROR: No se pudo quitar el tipo de producto";
+        }
+
+    if(!mysqli_commit($link))
+        {
+        mysqli_rollback($link);
+        return "ERROR: No se pudo quitar el tipo de producto";
+        }
+    return "OK|".tipo_sugerido_factura_dsft($codigo_ff);
     }
 
 // Cambia el PRODUCTO (y CODIGOTIPOPRODUCTO) de TODAS las lineas de una caja. Usado
@@ -6249,6 +7109,16 @@ function render_selector_guias_dsft($nivel, $codigo_ff, $numero_caja, $codigo_co
         }
     else
         {
+        // Cajas de ESTE nivel que tienen cada guia: el basurero de cada linea se
+        // activa solo en las guias que usa alguna caja (en una caja, solo en la
+        // guia que tiene) y el SI / NO dice cuantas cajas la pierden.
+        $cajas_nivel = array();
+        if($nivel == "factura")
+            $cajas_nivel = cajas_por_guia_dsft("factura", $codigo_ff);
+        else if($nivel == "consolidado")
+            $cajas_nivel = cajas_por_guia_dsft("consolidado", $codigo_consolidado);
+        $actual_en_lista = false;
+
         $html .= '<table style="width:100%; border-collapse:collapse; font-size:12px;">';
         for($i=0; $i<$total_g; $i++)
             {
@@ -6272,18 +7142,51 @@ function render_selector_guias_dsft($nivel, $codigo_ff, $numero_caja, $codigo_co
             $html .= '</td>';
             $html .= '<td style="padding:4px 6px; border:1px solid #e0e0e0; text-align:center; width:60px;">';
             if($es_actual)
+                {
+                $actual_en_lista = true;
                 $html .= '<span style="color:#2e7d32; font-size:11px;"><i class="icon-checkmark"></i> actual</span>';
+                }
+            $html .= '</td>';
+            // Iconos al final de la linea: asignar (la misma flecha que asigna en
+            // la consola de correos; hace lo mismo que el clic en el numero) y
+            // quitar. En una caja, quitar solo esta activo en la guia que tiene.
+            // En factura y consolidado, en las guias que usa alguna caja, y quita
+            // ESA guia nada mas (sel_guia_quitar_una pide SI / NO).
+            $html .= '<td style="padding:4px 6px; border:1px solid #e0e0e0; text-align:center; width:56px; white-space:nowrap;">';
+            $html .= '<a onclick="sel_guia_asignar('.$codigo_guia.', \''.$numero_js.'\', \''.$texto_fecha.'\');"';
+            $html .= ' style="cursor:pointer; color:#88010e; margin-right:10px;" title="Asignar esta guía"><i class="icon-forward"></i></a>';
+            if($nivel == "caja")
+                {
+                if($es_actual)
+                    $html .= '<a onclick="sel_guia_asignar(0, \'\', \'\');" style="cursor:pointer; color:#c62828;" title="Quitar esta guía"><i class="icon-remove"></i></a>';
+                else
+                    $html .= '<span style="color:#bdbdbd; cursor:default;" title="Esta caja no tiene esta guía"><i class="icon-remove"></i></span>';
+                }
+            else
+                {
+                $cajas_guia = isset($cajas_nivel[$codigo_guia]) ? (int)$cajas_nivel[$codigo_guia] : 0;
+                if($cajas_guia > 0)
+                    $html .= '<a onclick="sel_guia_quitar_una('.$codigo_guia.', \''.$numero_js.'\', '.$cajas_guia.');" style="cursor:pointer; color:#c62828;" title="Quitar esta guía"><i class="icon-remove"></i></a>';
+                else
+                    $html .= '<span style="color:#bdbdbd; cursor:default;" title="Ninguna caja de '.(($nivel == "factura") ? 'esta factura' : 'este consolidado').' tiene esta guía"><i class="icon-remove"></i></span>';
+                }
             $html .= '</td>';
             $html .= '</tr>';
             }
         $html .= '</table>';
         }
 
-    $texto_quitar = ($nivel == "caja") ? 'QUITAR GUÍA' : 'QUITAR GUÍA DE TODAS LAS CAJAS';
-    $html .= '<div style="margin-top:8px;">';
-    $html .= '<a onclick="sel_guia_asignar(0, \'\', \'\');" style="cursor:pointer; color:#c62828; font-size:12px; font-weight:bold;">';
-    $html .= '<i class="icon-remove" style="margin-right:4px;"></i>'.$texto_quitar.'</a>';
-    $html .= '</div>';
+    // Quitar todas: en factura y consolidado sigue el link de siempre. En una
+    // caja ya no hace falta (el basurero de su guia la quita); solo aparece si
+    // la caja tuviera una guia que no esta en la lista, para poder sacarla.
+    if($nivel != "caja" || ($codigo_guia_actual > 0 && !(isset($actual_en_lista) && $actual_en_lista)))
+        {
+        $texto_quitar = ($nivel == "caja") ? 'QUITAR GUÍA' : 'QUITAR GUÍA DE TODAS LAS CAJAS';
+        $html .= '<div style="margin-top:8px;">';
+        $html .= '<a onclick="sel_guia_asignar(0, \'\', \'\');" style="cursor:pointer; color:#c62828; font-size:12px; font-weight:bold;">';
+        $html .= '<i class="icon-remove" style="margin-right:4px;"></i>'.$texto_quitar.'</a>';
+        $html .= '</div>';
+        }
     $html .= '</div>';
 
     // ---------- B) TRANSFERIR: solo factura y consolidado ----------
@@ -6867,6 +7770,352 @@ function quitar_guia_consolidado_dsft($codigo_consolidado, $codigo_guia)
     return "OK";
     }
 
+// ----------------------------------------------------------------------------
+// PACKING POR GUIA (seccion al pie de los datos del consolidado)
+//
+// Reunion del 29 sep, punto 8: el packing se genera por guia y dentro del
+// consolidado. Salen solo las cajas de ESE consolidado que tienen ESA guia
+// (caja_factura_finca.CODIGOGUIA); las cajas sin guia no salen en ningun
+// packing.
+//   Etapa 1 (#070): la seccion. Etapa 2 (#071): el bus genera el Excel y el
+//   PDF (generar_packing_guia_dsft, mas abajo junto al Excel del consolidado)
+//   y cada generacion queda en packing_guia. ultimos_packings_consolidado_dsft()
+//   trae el ultimo de cada guia, celda_ultimo_packing_dsft() lo dibuja (fecha,
+//   usuario e iconos para descargar) y las guias borradas que tenian un
+//   packing aparecen en gris.
+// Caja: el mismo criterio del #064 (el par factura + NUMEROCAJA de las lineas
+// vivas, ESTADO >= 0, de las facturas del consolidado), igual que las
+// columnas E y G del listado y las cajas del dialogo GUIAS.
+// ----------------------------------------------------------------------------
+
+// Guias del consolidado con sus cajas, y las cajas que no salen en ningun
+// packing. Dos consultas: las guias (por fecha de vuelo y numero, las sin
+// fecha al final, igual que el dialogo GUIAS) y las cajas vivas agrupadas por
+// su guia. Cada caja tiene a lo sumo una fila en caja_factura_finca (UNIQUE
+// factura + caja), asi que cae en un solo grupo y COUNT(DISTINCT factura,
+// caja) no se infla; una linea sin NUMEROCAJA no es caja (COUNT(DISTINCT a, b)
+// la descarta).
+// Devuelve array(
+//   "GUIAS"   => array(1 => array("CODIGO", "NUMEROGUIA", "FECHAVUELO", "CAJAS"), 2 => ...),
+//   "CAJAS"   => total de cajas del consolidado,
+//   "SINGUIA" => cajas sin guia (sin fila en caja_factura_finca o con
+//                CODIGOGUIA vacio: las mismas que cuenta la columna G),
+//   "AJENAS"  => cajas con una guia que no es de este consolidado. No deberia
+//                pasar (las guias son propias de cada consolidado y quitar o
+//                transferir una factura limpia o reapunta sus guias), pero si
+//                pasa con datos viejos, la seccion lo avisa en vez de esconder
+//                esas cajas.
+// ) o false si falla una consulta.
+function datos_packing_guias_dsft($codigo_consolidado)
+    {
+    global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
+
+    $codigo_consolidado = (int)$codigo_consolidado;
+    $datos = array("GUIAS" => array(), "CAJAS" => 0, "SINGUIA" => 0, "AJENAS" => 0);
+    if($codigo_consolidado <= 0)
+        return $datos;
+
+    $sql_guias = "SELECT
+        g.CODIGO AS CODIGO,
+        g.NUMEROGUIA AS NUMEROGUIA,
+        g.FECHAVUELO AS FECHAVUELO
+        FROM guia_consolidado gc
+        INNER JOIN guia g ON gc.CODIGOGUIA = g.CODIGO
+        WHERE gc.CODIGOCONSOLIDADO = ".$codigo_consolidado."
+        ORDER BY g.FECHAVUELO IS NULL, g.FECHAVUELO, g.NUMEROGUIA";
+    $resultado_guias = mysqli_query($link, $sql_guias);
+    if(!$resultado_guias)
+        return false;
+
+    $sql_cajas = "SELECT
+        c.CODIGOGUIA AS CODIGOGUIA,
+        COUNT(DISTINCT d.CODIGOFACTURAFINCA, d.NUMEROCAJA) AS CAJAS
+        FROM detalle_factura_finca d
+        INNER JOIN factura_finca ff ON d.CODIGOFACTURAFINCA = ff.CODIGO
+        LEFT JOIN caja_factura_finca c
+               ON c.CODIGOFACTURAFINCA = d.CODIGOFACTURAFINCA
+              AND c.NUMEROCAJA = d.NUMEROCAJA
+        WHERE ff.CODIGOCONSOLIDADO = ".$codigo_consolidado."
+          AND d.ESTADO >= 0
+        GROUP BY c.CODIGOGUIA";
+    $resultado_cajas = mysqli_query($link, $sql_cajas);
+    if(!$resultado_cajas)
+        return false;
+
+    // Cajas por guia, en memoria. El grupo NULL (sin fila o sin guia) y el
+    // grupo 0 son cajas sin guia: con guia = CODIGOGUIA > 0, como en la G.
+    $cajas_por_guia = array();
+    $numero_grupos  = mysqli_num_rows($resultado_cajas);
+    for($i=1; $i<=$numero_grupos; $i++)
+        {
+        $fila        = mysqli_fetch_assoc($resultado_cajas);
+        $cajas       = (int)$fila["CAJAS"];
+        $codigo_guia = (int)$fila["CODIGOGUIA"];
+        $datos["CAJAS"] += $cajas;
+        if($codigo_guia > 0)
+            $cajas_por_guia[$codigo_guia] = $cajas;
+        else
+            $datos["SINGUIA"] += $cajas;
+        }
+
+    $cajas_con_guia_propia = 0;
+    $numero_guias          = mysqli_num_rows($resultado_guias);
+    for($i=1; $i<=$numero_guias; $i++)
+        {
+        $fila        = mysqli_fetch_assoc($resultado_guias);
+        $codigo_guia = (int)$fila["CODIGO"];
+        $cajas       = isset($cajas_por_guia[$codigo_guia]) ? $cajas_por_guia[$codigo_guia] : 0;
+        $cajas_con_guia_propia += $cajas;
+        $datos["GUIAS"][$i] = array(
+            "CODIGO"     => $codigo_guia,
+            "NUMEROGUIA" => (string)$fila["NUMEROGUIA"],
+            "FECHAVUELO" => (string)$fila["FECHAVUELO"],
+            "CAJAS"      => $cajas
+            );
+        }
+
+    $datos["AJENAS"] = $datos["CAJAS"] - $datos["SINGUIA"] - $cajas_con_guia_propia;
+    if($datos["AJENAS"] < 0)
+        $datos["AJENAS"] = 0;
+    return $datos;
+    }
+
+// Ultimo packing generado de cada guia del consolidado (packing_guia, #071).
+// Hay un registro por generacion: el ultimo es el CODIGO mas alto de cada
+// guia. Indexado por CODIGOGUIA; si la guia quedo en NULL, por "N" + numero.
+// No trae las columnas de archivo, solo si estan (EXCEL y PDF, 1 o 0). La
+// fecha se graba con NOW(), que en MySQL esta en UTC: se muestra en hora de
+// Ecuador restando 5 horas (Ecuador no tiene horario de verano). Cada entrada:
+// CODIGO, CODIGOGUIA, NUMEROGUIA y FECHAVUELO (copiados al generar: sirven
+// para mostrar en gris las guias ya borradas que tenian un packing, que no
+// vienen en datos_packing_guias_dsft), TOTALCAJAS, FECHA (aaaa-mm-dd hh:mm),
+// USUARIO (username), EXCEL y PDF. Si la consulta falla (por ejemplo, sin la
+// tabla todavia), la seccion queda como sin packings.
+function ultimos_packings_consolidado_dsft($codigo_consolidado)
+    {
+    global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
+
+    $codigo_consolidado = (int)$codigo_consolidado;
+    $packings           = array();
+    if($codigo_consolidado <= 0)
+        return $packings;
+
+    $sql = "SELECT
+        p.CODIGO AS CODIGO,
+        p.CODIGOGUIA AS CODIGOGUIA,
+        p.NUMEROGUIA AS NUMEROGUIA,
+        p.FECHAVUELO AS FECHAVUELO,
+        p.TOTALCAJAS AS TOTALCAJAS,
+        DATE_FORMAT(DATE_SUB(p.FECHAREGISTRO, INTERVAL 5 HOUR), '%Y-%m-%d %H:%i') AS FECHA,
+        u.username_usuario AS USUARIO,
+        IF(p.ARCHIVOXLSX IS NULL, 0, 1) AS EXCEL,
+        IF(p.ARCHIVOPDF IS NULL, 0, 1) AS PDF
+        FROM packing_guia p
+        LEFT JOIN usuario u ON p.CODIGOUSUARIOREGISTRA = u.codigo_usuario
+        WHERE p.CODIGOCONSOLIDADO = ".$codigo_consolidado."
+          AND p.ESTADO >= 0
+          AND p.CODIGO IN (SELECT MAX(p2.CODIGO)
+                           FROM packing_guia p2
+                           WHERE p2.CODIGOCONSOLIDADO = ".$codigo_consolidado."
+                             AND p2.ESTADO >= 0
+                           GROUP BY p2.CODIGOGUIA, IF(p2.CODIGOGUIA IS NULL, p2.NUMEROGUIA, ''))
+        ORDER BY p.NUMEROGUIA, p.CODIGO";
+    $resultado = mysqli_query($link, $sql);
+    if(!$resultado)
+        return $packings;
+
+    $numero_filas = mysqli_num_rows($resultado);
+    for($i=1; $i<=$numero_filas; $i++)
+        {
+        $fila        = mysqli_fetch_assoc($resultado);
+        $codigo_guia = (int)$fila["CODIGOGUIA"];
+        $clave       = ($codigo_guia > 0) ? $codigo_guia : "N".$fila["NUMEROGUIA"];
+        $packings[$clave] = array(
+            "CODIGO"     => (int)$fila["CODIGO"],
+            "CODIGOGUIA" => $codigo_guia,
+            "NUMEROGUIA" => (string)$fila["NUMEROGUIA"],
+            "FECHAVUELO" => (string)$fila["FECHAVUELO"],
+            "TOTALCAJAS" => (int)$fila["TOTALCAJAS"],
+            "FECHA"      => (string)$fila["FECHA"],
+            "USUARIO"    => (string)$fila["USUARIO"],
+            "EXCEL"      => (int)$fila["EXCEL"],
+            "PDF"        => (int)$fila["PDF"]
+            );
+        }
+    return $packings;
+    }
+
+// Celda ULTIMO PACKING de una guia. Sin packing: "Sin generar". Con packing:
+// fecha y hora (Ecuador) y usuario, con el title "N cajas", y los iconos para
+// descargar el Excel y el PDF guardados, con los colores del menu de formato.
+// Si ese archivo no esta (por ejemplo, si la conversion a PDF fallo), su icono
+// queda en gris y sin accion.
+function celda_ultimo_packing_dsft($packing)
+    {
+    if(!is_array($packing) || !isset($packing["CODIGO"]) || (int)$packing["CODIGO"] <= 0)
+        return '<span style="color:#999;">Sin generar</span>';
+
+    $codigo_packing = (int)$packing["CODIGO"];
+    $cajas          = isset($packing["TOTALCAJAS"]) ? (int)$packing["TOTALCAJAS"] : 0;
+    $titulo         = ($cajas == 1) ? "1 caja" : $cajas." cajas";
+    $fecha          = htmlspecialchars((string)(isset($packing["FECHA"]) ? $packing["FECHA"] : ""), ENT_QUOTES, "UTF-8");
+    $usuario        = trim((string)(isset($packing["USUARIO"]) ? $packing["USUARIO"] : ""));
+    $usuario        = ($usuario == "") ? "&mdash;" : htmlspecialchars($usuario, ENT_QUOTES, "UTF-8");
+
+    // Fecha y usuario pueden quedar en dos renglones: la tabla tiene que entrar
+    // en el ancho del panel de datos.
+    $html = '<span title="'.$titulo.'" style="font-size:11px;">'
+        .'<span style="white-space:nowrap;">'.$fecha.'</span> '
+        .'<span style="white-space:nowrap;">&middot; '.$usuario.'</span>'
+        .'</span>';
+    if(isset($packing["EXCEL"]) && (int)$packing["EXCEL"] == 1)
+        $html .= ' <a onclick="descargar_packing_guia('.$codigo_packing.', \'xlsx\', this);" style="cursor:pointer; color:#2e7d32;" title="Descargar el Excel"><i class="icon-file-excel"></i></a>';
+    else
+        $html .= ' <i class="icon-file-excel" style="color:#ccc;" title="Sin Excel"></i>';
+    if(isset($packing["PDF"]) && (int)$packing["PDF"] == 1)
+        $html .= ' <a onclick="descargar_packing_guia('.$codigo_packing.', \'pdf\', this);" style="cursor:pointer; color:#88010e;" title="Descargar el PDF"><i class="icon-file-pdf"></i></a>';
+    else
+        $html .= ' <i class="icon-file-pdf" style="color:#ccc;" title="Sin PDF: no se pudo generar"></i>';
+    return $html;
+    }
+
+// HTML de la seccion a partir de sus datos (datos_packing_guias_dsft) y de los
+// ultimos packings (ultimos_packings_consolidado_dsft). Va aparte de la
+// consulta para poder probar las filas de la etapa 2 sin tabla de packings.
+// Tabla con el estilo de las tablas chicas del sistema (dialogos GUIAS y
+// MEDIDAS): bordes #ddd y filas alternadas, con encabezado crimson.
+function seccion_packing_guias_dsft($codigo_consolidado, $datos, $packings)
+    {
+    $codigo_consolidado = (int)$codigo_consolidado;
+    if(!is_array($packings))
+        $packings = array();
+    $estilo_celda = 'padding:3px 6px; border:1px solid #ddd;';
+    $estilo_th    = 'padding:3px 6px; font-size:11px; text-align:left;';
+
+    $html  = '<div style="margin-top:12px; padding-top:8px; border-top:1px solid #e0e0e0;">';
+    $html .= '<div style="font-size:12px; font-weight:bold; color:#88010e; margin-bottom:6px;">PACKING POR GUÍA</div>';
+    if(!is_array($datos))
+        {
+        $html .= '<div style="font-size:12px; color:#88010e;">No se pudo cargar el packing por guía</div>';
+        $html .= '</div>';
+        return $html;
+        }
+
+    // Una fila por guia del consolidado, en el orden de datos_packing_guias_dsft.
+    $filas       = "";
+    $guias_vivas = array();
+    $total_guias = count($datos["GUIAS"]);
+    for($i=1; $i<=$total_guias; $i++)
+        {
+        $guia        = $datos["GUIAS"][$i];
+        $codigo_guia = (int)$guia["CODIGO"];
+        $numero      = htmlspecialchars((string)$guia["NUMEROGUIA"], ENT_QUOTES, "UTF-8");
+        $fecha       = trim((string)$guia["FECHAVUELO"]);
+        $cajas       = (int)$guia["CAJAS"];
+        $packing     = isset($packings[$codigo_guia]) ? $packings[$codigo_guia] : null;
+        $fondo       = ($i % 2 == 1) ? "#fff" : "#f9f9f9";
+        $guias_vivas[$codigo_guia] = 1;
+
+        $filas .= '<tr style="background:'.$fondo.';">';
+        $filas .= '<td style="'.$estilo_celda.' font-weight:bold; white-space:nowrap;">'.$numero.'</td>';
+        if($fecha == "")
+            $filas .= '<td style="'.$estilo_celda.' color:#999; white-space:nowrap;">sin fecha</td>';
+        else
+            $filas .= '<td style="'.$estilo_celda.' white-space:nowrap;">'.htmlspecialchars($fecha, ENT_QUOTES, "UTF-8").'</td>';
+        $filas .= '<td style="'.$estilo_celda.' text-align:center;'.(($cajas == 0) ? ' color:#999;' : '').'">'.$cajas.'</td>';
+        $filas .= '<td style="'.$estilo_celda.'">'.celda_ultimo_packing_dsft($packing).'</td>';
+        // Bus: naranja como estaba en el listado. Sin cajas, gris y sin accion
+        // (no habria nada que poner en el packing).
+        $filas .= '<td style="'.$estilo_celda.' text-align:center;">';
+        if($cajas > 0)
+            {
+            $filas .= '<a class="icono_packing" id="id_bus_packing_'.$codigo_guia.'"'
+                .' onclick="toggle_menu_packing(this, '.$codigo_consolidado.', '.$codigo_guia.');"'
+                .' style="cursor:pointer; color:#d4890e;" title="Generar packing de la guía '.$numero.'"><i class="icon-bus"></i></a>';
+            }
+        else
+            {
+            $filas .= '<i class="icon-bus" style="color:#ccc;" title="Esta guía no tiene cajas"></i>';
+            }
+        $filas .= '</td>';
+        $filas .= '</tr>';
+        }
+
+    // Etapa 2: guias ya borradas que tenian un packing generado. Van al final,
+    // en gris, con su ultimo packing para poder descargarlo; sin cajas y sin
+    // bus, porque la guia ya no existe. En la etapa 1 no hay packings y no
+    // aparece ninguna.
+    $codigos_packing = array_keys($packings);
+    $total_packings  = count($codigos_packing);
+    for($p=1; $p<=$total_packings; $p++)
+        {
+        $codigo_guia = (int)$codigos_packing[$p-1];
+        if(isset($guias_vivas[$codigo_guia]))
+            continue;
+        $packing = $packings[$codigos_packing[$p-1]];
+        $numero  = htmlspecialchars((string)(isset($packing["NUMEROGUIA"]) ? $packing["NUMEROGUIA"] : ""), ENT_QUOTES, "UTF-8");
+        $fecha   = trim((string)(isset($packing["FECHAVUELO"]) ? $packing["FECHAVUELO"] : ""));
+        $filas .= '<tr style="background:#f4f4f4; color:#999;" title="Guía borrada: queda su último packing">';
+        // "(borrada)" puede bajar de renglon, para que la tabla entre en el panel.
+        $filas .= '<td style="'.$estilo_celda.'"><span style="white-space:nowrap;">'.$numero.'</span> <span style="font-size:11px; white-space:nowrap;">(borrada)</span></td>';
+        $filas .= '<td style="'.$estilo_celda.' white-space:nowrap;">'.(($fecha == "") ? 'sin fecha' : htmlspecialchars($fecha, ENT_QUOTES, "UTF-8")).'</td>';
+        $filas .= '<td style="'.$estilo_celda.' text-align:center;">&mdash;</td>';
+        $filas .= '<td style="'.$estilo_celda.'">'.celda_ultimo_packing_dsft($packing).'</td>';
+        $filas .= '<td style="'.$estilo_celda.' text-align:center;"><i class="icon-bus" style="color:#ccc;" title="Guía borrada"></i></td>';
+        $filas .= '</tr>';
+        }
+
+    // Cajas que no salen en ningun packing. Los avisos van ARRIBA de la tabla,
+    // justo debajo del titulo, para que se vean siempre: con muchas guias la
+    // tabla pasa el borde del panel de datos, que tiene alto fijo y las barras
+    // de desplazamiento ocultas.
+    $sin_guia = (int)$datos["SINGUIA"];
+    if($sin_guia > 0)
+        {
+        $texto = ($sin_guia == 1) ? "1 caja sin guía: no sale en ningún packing" : $sin_guia." cajas sin guía: no salen en ningún packing";
+        $html .= '<div style="margin-bottom:6px; font-size:12px; color:#c62828;">&#9888; '.$texto.'</div>';
+        }
+    $ajenas = (int)$datos["AJENAS"];
+    if($ajenas > 0)
+        {
+        $texto = ($ajenas == 1) ? "1 caja con una guía de otro consolidado: no sale en ningún packing" : $ajenas." cajas con una guía de otro consolidado: no salen en ningún packing";
+        $html .= '<div style="margin-bottom:6px; font-size:12px; color:#c62828;">&#9888; '.$texto.'</div>';
+        }
+
+    if($filas != "")
+        {
+        $html .= '<table style="width:100%; border-collapse:collapse; font-size:12px;">';
+        $html .= '<tr style="background:#970202; color:#fff;">';
+        $html .= '<th style="'.$estilo_th.'">GUÍA</th>';
+        $html .= '<th style="'.$estilo_th.' width:76px;">VUELO</th>';
+        $html .= '<th style="'.$estilo_th.' width:46px; text-align:center;">CAJAS</th>';
+        $html .= '<th style="'.$estilo_th.'">ÚLTIMO PACKING</th>';
+        $html .= '<th style="'.$estilo_th.' width:26px;"></th>';
+        $html .= '</tr>';
+        $html .= $filas;
+        $html .= '</table>';
+        }
+    if($total_guias == 0)
+        $html .= '<div style="font-size:12px; color:#888; padding:4px 0;">Este consolidado no tiene guías. Agréguelas con el botón GUÍAS.</div>';
+    $html .= '</div>';
+    return $html;
+    }
+
+// AJAX: HTML de la seccion PACKING POR GUIA del consolidado abierto. La consola
+// la pide con cargar_packing_guias() y la oculta cuando no hay un consolidado
+// abierto y grabado.
+function render_packing_guias_dsft($codigo_consolidado)
+    {
+    $codigo_consolidado = (int)$codigo_consolidado;
+    if($codigo_consolidado <= 0)
+        return "";
+    $datos    = datos_packing_guias_dsft($codigo_consolidado);
+    $packings = ultimos_packings_consolidado_dsft($codigo_consolidado);
+    return seccion_packing_guias_dsft($codigo_consolidado, $datos, $packings);
+    }
+
 // Retorna el HTML de la lista de guias asociadas a un consolidado: badges con
 // el NUMEROGUIA y boton X para quitar.
 function lista_guias_consolidado_dsft($codigo_consolidado)
@@ -7353,17 +8602,19 @@ function elimina_tipo_cobro_dsft($codigo, $codigo_usuario)
 // desde el dispatch con exit() inmediato.
 // NOTA: PhpSpreadsheet vive en el server (SiteGround); en local no esta. Los
 // "use" no van dentro de funcion: se usan nombres de clase completos.
+// El armado esta repartido en funciones que usa tambien el packing por guia
+// (#071): datos de cabecera, columnas, cabecera de la hoja, secciones por
+// producto, cierre de la hoja (fondo blanco, rellenos y area de impresion) y
+// el PDF por Google Drive.
 // ============================================================================
-function generar_consolidado_dsft($codigo_consolidado, $formato = "xlsx")
-    { 
+
+// Cabecera del consolidado para sus Excel (consolidado y packing por guia).
+// Nombres de columna REALES: MAYUSCULAS en consolidado/marcacion; pais es
+// tabla legacy con minusculas. Devuelve la fila, o null si no existe.
+function datos_cabecera_excel_consolidado_dsft($codigo_consolidado)
+    {
     global $link;
     $codigo_consolidado = (int)$codigo_consolidado;
-    $formato            = strtolower(trim((string)$formato));
-
-    require_once __DIR__ . '/vendor/autoload.php';
-
-    // 1) Cabecera del consolidado. Nombres de columna REALES: MAYUSCULAS en
-    // consolidado/marcacion; pais es tabla legacy con minusculas.
     $sql_cons = "SELECT c.CODIGO AS CODIGO,
         c.FECHACONSOLIDADO AS FECHACONSOLIDADO,
         c.CODIGOCLIENTE AS CODIGOCLIENTE,
@@ -7375,11 +8626,407 @@ function generar_consolidado_dsft($codigo_consolidado, $formato = "xlsx")
         WHERE c.CODIGO = ".$codigo_consolidado;
     $res_cons = mysqli_query($link, $sql_cons);
     if(!$res_cons || mysqli_num_rows($res_cons) == 0)
+        return null;
+    return mysqli_fetch_assoc($res_cons);
+    }
+
+// Titulo en ingles de cada seccion, segun el nombre del producto (BD).
+function titulos_producto_excel_dsft()
+    {
+    return array(
+        'ROSA' => 'ROSES', 'CLAVEL' => 'CARNATIONS',
+        'GYPSOPHILA' => 'GYPSOPHILA', 'GYPSO' => 'GYPSOPHILA',
+        'HIDRANGEA' => 'HYDRANGEAS', 'ALSTROEMERIA' => 'ALSTROEMERIA',
+        'CARNATION' => 'CARNATIONS', 'SPRAY' => 'SPRAY ROSES',
+        'ROSA SPRAY' => 'SPRAY ROSES', 'CLAVEL SPRAY' => 'SPRAY CARNATIONS'
+        );
+    }
+
+// Anchos y letras de las columnas: A=FB, B=FARM, C=VARIETY, una por cada
+// medida desde D y, si van precios, ST PRICE y TOTAL inmediatamente despues de
+// la ultima medida (sus letras dependen de cuantas medidas haya: con 12
+// medidas eran P y Q, con 14 son R y S). ULTIMA es la ultima columna de la
+// tabla: se usa en los rangos de estilo, el fondo blanco y el area de
+// impresion. Sin precios, PRECIO y TOTAL quedan vacios.
+function columnas_excel_consolidado_dsft($sheet, $total_cms, $con_precios)
+    {
+    $indice_primera_cm = 4;
+    $columnas = array("PRECIO" => "", "TOTAL" => "", "ULTIMA" => "C");
+
+    $sheet->getColumnDimension('A')->setWidth(5);
+    $sheet->getColumnDimension('B')->setWidth(22);
+    $sheet->getColumnDimension('C')->setWidth(22);
+    $col_letra = 'D';
+    for($c=1; $c<=$total_cms; $c++)
+        {
+        $sheet->getColumnDimension($col_letra)->setWidth(7);
+        $col_letra++;
+        }
+
+    if($con_precios)
+        {
+        $columnas["PRECIO"] = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($indice_primera_cm + $total_cms);
+        $columnas["TOTAL"]  = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($indice_primera_cm + $total_cms + 1);
+        $columnas["ULTIMA"] = $columnas["TOTAL"];
+        $sheet->getColumnDimension($columnas["PRECIO"])->setWidth(9);
+        $sheet->getColumnDimension($columnas["TOTAL"])->setWidth(10);
+        }
+    else if($total_cms > 0)
+        {
+        $columnas["ULTIMA"] = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($indice_primera_cm + $total_cms - 1);
+        }
+    return $columnas;
+    }
+
+// Cabecera de la hoja (filas 1 a 7): titulos en D y valores en G, y los datos
+// de la empresa en la columna A. Despues deja Arial 10 como fuente general del
+// documento, en ese orden, igual que siempre. $cabecera: INVOICE, SHIPDATE,
+// CUSTOMER, ADRESS, LABEL, AWB y AWBTEXTO (true = el AWB va como texto
+// explicito, para que un numero de guia solo con digitos no se vea en
+// notacion cientifica).
+function cabecera_excel_consolidado_dsft($spreadsheet, $sheet, $cabecera)
+    {
+    $sheet->setCellValue('D1', 'INVOICE NUM:');
+    $sheet->setCellValue('G1', $cabecera["INVOICE"]);
+    $sheet->getStyle('D1')->getFont()->setBold(true);
+
+    $sheet->setCellValue('D2', 'SHIP DATE:');
+    $sheet->setCellValue('G2', $cabecera["SHIPDATE"]);
+    $sheet->getStyle('D2')->getFont()->setBold(true);
+
+    $sheet->setCellValue('D3', 'CUSTOMER NAME:');
+    $sheet->setCellValue('G3', $cabecera["CUSTOMER"]);
+    $sheet->getStyle('D3')->getFont()->setBold(true);
+
+    $sheet->setCellValue('D4', 'ADRESS:');
+    $sheet->setCellValue('G4', $cabecera["ADRESS"]);
+    $sheet->getStyle('D4')->getFont()->setBold(true);
+
+    $sheet->setCellValue('A5', 'DIVA FLOREX S.A.S.  RUC 1793189840001');
+    $sheet->setCellValue('D5', 'LABEL:');
+    $sheet->setCellValue('G5', $cabecera["LABEL"]);
+    $sheet->getStyle('D5')->getFont()->setBold(true);
+
+    $sheet->setCellValue('A6', 'Av. 6 de Diciembre N34-155 Dpt 84, Quito, Ecuador');
+    $sheet->setCellValue('D6', 'AWB NUMBER:');
+    if($cabecera["AWBTEXTO"])
+        $sheet->setCellValueExplicit('G6', (string)$cabecera["AWB"], \PhpOffice\PhpSpreadsheet\Cell\DataType::TYPE_STRING);
+    else
+        $sheet->setCellValue('G6', $cabecera["AWB"]);
+    $sheet->getStyle('D6')->getFont()->setBold(true);
+
+    $sheet->setCellValue('A7', 'Phone number: +593999135857, +59326010256');
+
+    // Fuente general del documento.
+    $spreadsheet->getDefaultStyle()->getFont()->setName('Arial')->setSize(10);
+    }
+
+// Secciones por producto desde $fila_actual: titulo, encabezado crimson, una
+// fila por linea y la fila TOTAL gris, con 2 filas de aire entre secciones.
+// $grupos: array(1 => array("TITULO" => ..., "LINEAS" => array(0 => linea,
+// ...)), 2 => ...). Cada linea trae FB ("" o la fraccion de full box), PIEZA
+// (1 si cuenta como caja), FINCA, VARIEDAD, LARGO, TALLOSTOTAL y, si van
+// precios, PRECIOUNITARIO y PRECIOTOTAL. Que linea lleva el FB lo decide quien
+// llama. $columnas sale de columnas_excel_consolidado_dsft: sin PRECIO no van
+// ST PRICE ni TOTAL. Devuelve la fila siguiente (FILA), el resumen de cada
+// seccion (RESUMEN: PRODUCTO, FULLES, PIEZAS, TALLOS y COSTO) y las filas con
+// relleno de color (RELLENOS), que el fondo blanco pisa y hay que volver a
+// pintar al cerrar la hoja.
+// $fb_exacto: el total de FB de cada seccion va como numero exacto (1.25). Sin
+// el, como siempre en el Excel del consolidado: con un decimal (1.3).
+function secciones_excel_consolidado_dsft($sheet, $grupos, $cms, $columnas, $fila_actual, $fb_exacto = false)
+    {
+    $indice_primera_cm = 4;
+    $total_cms         = count($cms);
+    $col_precio        = $columnas["PRECIO"];
+    $col_total         = $columnas["TOTAL"];
+    $col_ultima        = $columnas["ULTIMA"];
+    $con_precios       = ($col_precio != "");
+    $resumen_grupos    = array();
+    $filas_con_relleno = array();
+
+    $total_grupos = count($grupos);
+    for($g=1; $g<=$total_grupos; $g++)
+        {
+        $titulo       = $grupos[$g]["TITULO"];
+        $lineas       = $grupos[$g]["LINEAS"];
+        $total_lineas = count($lineas);
+
+        // Titulo del grupo.
+        $sheet->setCellValue('A'.$fila_actual, $titulo);
+        $sheet->getStyle('A'.$fila_actual)->getFont()->setBold(true)->setSize(11);
+        $fila_actual++;
+
+        // Header de columnas.
+        $headers = array('FB', 'FARM', 'VARIETY');
+        for($c=1; $c<=$total_cms; $c++)
+            $headers[] = $cms[$c-1].'cm';
+        if($con_precios)
+            {
+            $headers[] = 'ST PRICE';
+            $headers[] = 'TOTAL';
+            }
+        $col           = 'A';
+        $total_headers = count($headers);
+        for($h=1; $h<=$total_headers; $h++)
+            {
+            $sheet->setCellValue($col.$fila_actual, $headers[$h-1]);
+            $col++;
+            }
+
+        // Estilo header: fondo crimson, texto blanco, centrado, bold.
+        $sheet->getStyle('A'.$fila_actual.':'.$col_ultima.$fila_actual)->applyFromArray(
+            array(
+            'font'      => array('bold' => true, 'color' => array('rgb' => 'FFFFFF'), 'size' => 9),
+            'fill'      => array('fillType' => 'solid', 'startColor' => array('rgb' => '88010E')),
+            'alignment' => array('horizontal' => 'center')
+            ));
+        $filas_con_relleno[] = array('FILA' => $fila_actual, 'COLUMNA' => $col_ultima, 'COLOR' => '88010E');
+        $fila_actual++;
+
+        // Acumuladores de la seccion (para la fila TOTAL). Los de cm van por la
+        // posicion de la medida en $cms (0, 1, ...), como array_search.
+        $total_fb        = 0;
+        $total_cms_grupo = array();
+        for($tc=1; $tc<=$total_cms; $tc++)
+            $total_cms_grupo[$tc-1] = 0;
+        $total_costo_grupo  = 0;
+        $total_tallos_grupo = 0;
+        $total_piezas_grupo = 0;
+
+        // Datos.
+        for($l=1; $l<=$total_lineas; $l++)
+            {
+            $lin    = $lineas[$l-1];
+            $largo  = ($lin["LARGO"] !== null) ? (int)$lin["LARGO"] : null;
+            $tallos = ($lin["TALLOSTOTAL"] !== null) ? (int)$lin["TALLOSTOTAL"] : null;
+            $fb     = $lin["FB"];
+            if($lin["PIEZA"])
+                $total_piezas_grupo++;
+
+            $sheet->setCellValue('A'.$fila_actual, $fb);
+            $sheet->setCellValue('B'.$fila_actual, strtoupper((string)$lin["FINCA"]));
+            $sheet->setCellValue('C'.$fila_actual, strtoupper((string)$lin["VARIEDAD"]));
+
+            // Columnas cm (una por medida, desde D) segun el LARGO de la linea.
+            if($largo !== null && $tallos !== null)
+                {
+                $idx_cm = array_search($largo, $cms);
+                if($idx_cm !== false)
+                    {
+                    $col_cm = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($indice_primera_cm + $idx_cm);
+                    $sheet->setCellValue($col_cm.$fila_actual, $tallos);
+                    }
+                }
+
+            if($con_precios)
+                {
+                if($lin["PRECIOUNITARIO"] !== null)
+                    $sheet->setCellValue($col_precio.$fila_actual, (float)$lin["PRECIOUNITARIO"]);
+                if($lin["PRECIOTOTAL"] !== null)
+                    $sheet->setCellValue($col_total.$fila_actual, (float)$lin["PRECIOTOTAL"]);
+                // Formato numerico en ST PRICE y TOTAL (numeros crudos para que Excel sume).
+                $sheet->getStyle($col_precio.$fila_actual.':'.$col_ultima.$fila_actual)->getNumberFormat()->setFormatCode('#,##0.00');
+                }
+
+            // Acumular totales de la seccion.
+            if($fb !== "")
+                $total_fb += (float)$fb;
+            if($largo !== null && $tallos !== null)
+                {
+                $idx_cm = array_search($largo, $cms);
+                if($idx_cm !== false)
+                    $total_cms_grupo[$idx_cm] += $tallos;
+                $total_tallos_grupo += $tallos;
+                }
+            if($con_precios && $lin["PRECIOTOTAL"] !== null)
+                $total_costo_grupo += (float)$lin["PRECIOTOTAL"];
+
+            // Bordes finos + alineacion + tamano.
+            $sheet->getStyle('A'.$fila_actual.':'.$col_ultima.$fila_actual)->applyFromArray(
+                array('borders' => array('allBorders' => array(
+                    'borderStyle' => 'thin', 'color' => array('rgb' => 'CCCCCC')
+                    ))));
+            $sheet->getStyle('A'.$fila_actual)->getAlignment()->setHorizontal('center');
+            $sheet->getStyle('D'.$fila_actual.':'.$col_ultima.$fila_actual)->getAlignment()->setHorizontal('right');
+            $sheet->getStyle('A'.$fila_actual.':'.$col_ultima.$fila_actual)->getFont()->setSize(9);
+
+            $fila_actual++;
+            }
+
+        // Fila TOTAL de la seccion.
+        $sheet->setCellValue('A'.$fila_actual, 'TOTAL');
+        if($fb_exacto)
+            $sheet->setCellValue('B'.$fila_actual, $total_fb);
+        else
+            $sheet->setCellValue('B'.$fila_actual, number_format($total_fb, 1));
+        for($tc=1; $tc<=$total_cms; $tc++)
+            {
+            $col_cm = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($indice_primera_cm + $tc - 1);
+            if($total_cms_grupo[$tc-1] > 0)
+                $sheet->setCellValue($col_cm.$fila_actual, $total_cms_grupo[$tc-1]);
+            }
+        if($con_precios)
+            {
+            $sheet->setCellValue($col_total.$fila_actual, $total_costo_grupo);
+            $sheet->getStyle($col_total.$fila_actual)->getNumberFormat()->setFormatCode('#,##0.00');
+            }
+
+        // Estilo: bold, borde superior medio, fondo gris claro.
+        $sheet->getStyle('A'.$fila_actual.':'.$col_ultima.$fila_actual)->applyFromArray(
+            array(
+            'font'    => array('bold' => true, 'size' => 9),
+            'borders' => array('top' => array(
+                'borderStyle' => 'medium',
+                'color'       => array('rgb' => '333333')
+                )),
+            'fill'    => array('fillType' => 'solid',
+                'startColor' => array('rgb' => 'F0F0F0'))
+            ));
+        $filas_con_relleno[] = array('FILA' => $fila_actual, 'COLUMNA' => $col_ultima, 'COLOR' => 'F0F0F0');
+
+        // Totales de la seccion para el resumen de quien llama.
+        $resumen_grupos[] = array(
+            'PRODUCTO' => $titulo,
+            'FULLES'   => $total_fb,
+            'PIEZAS'   => $total_piezas_grupo,
+            'TALLOS'   => $total_tallos_grupo,
+            'COSTO'    => $total_costo_grupo
+            );
+
+        $fila_actual++;
+
+        // Espacio entre secciones.
+        $fila_actual += 2;
+        }
+
+    return array("FILA" => $fila_actual, "RESUMEN" => $resumen_grupos, "RELLENOS" => $filas_con_relleno);
+    }
+
+// Cierre de la hoja: borra las filas vacias despues del contenido (si no,
+// Google Drive genera paginas en blanco al exportar a PDF), pinta el fondo
+// blanco SOLO en el rango con datos (no en toda la hoja), vuelve a pintar las
+// filas de color, que el blanco pisa (el texto y los bordes sobreviven porque
+// el fill solo toca el relleno), y fija el area de impresion a un ancho de
+// pagina.
+function cerrar_hoja_excel_dsft($sheet, $col_ultima, $ultima_fila, $filas_con_relleno)
+    {
+    $max_fila_hoja = $sheet->getHighestRow();
+    if($max_fila_hoja > $ultima_fila)
+        {
+        $sheet->removeRow($ultima_fila + 1, $max_fila_hoja - $ultima_fila);
+        }
+
+    $sheet->getStyle('A1:'.$col_ultima.$ultima_fila)->getFill()
+        ->setFillType(\PhpOffice\PhpSpreadsheet\Style\Fill::FILL_SOLID)
+        ->getStartColor()->setRGB('FFFFFF');
+
+    // Este bloque tiene que correr SIEMPRE DESPUES del fondo blanco.
+    $total_con_relleno = count($filas_con_relleno);
+    for($fr=1; $fr<=$total_con_relleno; $fr++)
+        {
+        $relleno = $filas_con_relleno[$fr-1];
+        $sheet->getStyle('A'.$relleno['FILA'].':'.$relleno['COLUMNA'].$relleno['FILA'])->getFill()
+            ->setFillType(\PhpOffice\PhpSpreadsheet\Style\Fill::FILL_SOLID)
+            ->getStartColor()->setRGB($relleno['COLOR']);
+        }
+
+    // Forzar dimensiones de impresion.
+    $sheet->getPageSetup()->setPrintArea('A1:'.$col_ultima.$ultima_fila);
+    $sheet->getPageSetup()->setFitToWidth(1);
+    $sheet->getPageSetup()->setFitToHeight(0);
+    }
+
+// PDF de un .xlsx por Google Drive: lo sube convertido a Google Sheet, lo
+// exporta como PDF y lo borra de Drive (tambien si algo falla a mitad de
+// camino). Es el camino del PDF del consolidado y del packing por guia. El
+// .xlsx local no se toca: lo borra quien llama.
+// Devuelve array("OK" => true, "PDF" => binario) o array("OK" => false,
+// "ERROR" => texto de la excepcion). Ese texto no es para la usuaria: el
+// consolidado lo muestra como siempre y el packing da un aviso propio.
+function pdf_desde_xlsx_drive_dsft($ruta_xlsx, $nombre_drive)
+    {
+    $ruta_secreto = '/home/u154-6g3keph3vtcn/credenciales_correos/client_secret.json';
+    $ruta_token   = '/home/u154-6g3keph3vtcn/credenciales_correos/token.json';
+    $drive        = null;
+    $file_id      = null;
+    try
+        {
+        if(!file_exists($ruta_secreto) || !file_exists($ruta_token))
+            throw new \Exception("No se encontraron las credenciales de Google Drive");
+
+        // Cliente Google con el token existente.
+        $client = new \Google\Client();
+        $client->setAuthConfig($ruta_secreto);
+        $token_json = file_get_contents($ruta_token);
+        $token_data = json_decode($token_json, true);
+        $client->setAccessToken($token_data);
+
+        // Refrescar el token si expiro (preservando el refresh_token).
+        if($client->isAccessTokenExpired())
+            {
+            $client->fetchAccessTokenWithRefreshToken($client->getRefreshToken());
+            $new_token = $client->getAccessToken();
+            $new_token['refresh_token'] = $token_data['refresh_token'];
+            file_put_contents($ruta_token, json_encode($new_token));
+            }
+
+        $drive = new \Google\Service\Drive($client);
+
+        // Subir el xlsx a Drive convirtiendolo a Google Sheet.
+        $file_metadata = new \Google\Service\Drive\DriveFile();
+        $file_metadata->setName($nombre_drive);
+        $file_metadata->setMimeType('application/vnd.google-apps.spreadsheet');
+
+        $contenido_xlsx = file_get_contents($ruta_xlsx);
+        $uploaded = $drive->files->create($file_metadata, array(
+            'data'       => $contenido_xlsx,
+            'mimeType'   => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            'uploadType' => 'multipart',
+            'fields'     => 'id'
+            ));
+        $file_id = $uploaded->id;
+
+        // Exportar como PDF y borrar el archivo temporal de Drive.
+        $pdf_content = $drive->files->export($file_id, 'application/pdf', array(
+            'alt' => 'media'
+            ));
+        $pdf_body = $pdf_content->getBody()->getContents();
+        $drive->files->delete($file_id);
+        return array("OK" => true, "PDF" => $pdf_body, "ERROR" => "");
+        }
+    catch(\Throwable $e)
+        {
+        // Intentar borrar de Drive si alcanzo a subirse.
+        if($drive !== null && $file_id !== null)
+            {
+            try
+                {
+                $drive->files->delete($file_id);
+                }
+            catch(\Throwable $e2)
+                {
+                }
+            }
+        return array("OK" => false, "PDF" => "", "ERROR" => $e->getMessage());
+        }
+    }
+
+function generar_consolidado_dsft($codigo_consolidado, $formato = "xlsx")
+    {
+    global $link;
+    $codigo_consolidado = (int)$codigo_consolidado;
+    $formato            = strtolower(trim((string)$formato));
+
+    require_once __DIR__ . '/vendor/autoload.php';
+
+    // 1) Cabecera del consolidado.
+    $cons = datos_cabecera_excel_consolidado_dsft($codigo_consolidado);
+    if($cons === null)
         {
         echo "Consolidado no encontrado";
         return;
         }
-    $cons = mysqli_fetch_assoc($res_cons);
 
     // Guias (AWBs) del consolidado.
     $sql_guias = "SELECT g.NUMEROGUIA AS NUMEROGUIA
@@ -7434,6 +9081,40 @@ function generar_consolidado_dsft($codigo_consolidado, $formato = "xlsx")
         $grupos[$prod][] = $fila;
         }
 
+    // Secciones para secciones_excel_consolidado_dsft, con el titulo en ingles
+    // y el FB de cada linea como siempre en este Excel: dentro de cada seccion,
+    // la primera linea de cada NUMEROCAJA lleva la fraccion de full box segun su
+    // tipo de caja y cuenta como pieza.
+    $titulos_producto = titulos_producto_excel_dsft();
+    $grupos_excel     = array();
+    $keys_grupos      = array_keys($grupos);
+    $total_grupos     = count($keys_grupos);
+    for($g=1; $g<=$total_grupos; $g++)
+        {
+        $nombre_grupo  = $keys_grupos[$g-1];
+        $lineas        = $grupos[$nombre_grupo];
+        $total_lineas  = count($lineas);
+        $caja_anterior = -1;
+        for($l=1; $l<=$total_lineas; $l++)
+            {
+            $num_caja = (int)$lineas[$l-1]["NUMEROCAJA"];
+            $lineas[$l-1]["FB"]    = "";
+            $lineas[$l-1]["PIEZA"] = 0;
+            if($num_caja != $caja_anterior)
+                {
+                $fraccion = _fb_por_tipo_caja_fc($lineas[$l-1]["TIPOCAJA"]);
+                if($fraccion > 0)
+                    $lineas[$l-1]["FB"] = $fraccion;
+                $lineas[$l-1]["PIEZA"] = 1;
+                $caja_anterior = $num_caja;
+                }
+            }
+        $grupos_excel[$g] = array(
+            "TITULO" => isset($titulos_producto[$nombre_grupo]) ? $titulos_producto[$nombre_grupo] : strtoupper($nombre_grupo),
+            "LINEAS" => $lineas
+            );
+        }
+
     // 3) Construir el Excel.
     $spreadsheet = new \PhpOffice\PhpSpreadsheet\Spreadsheet();
     $sheet       = $spreadsheet->getActiveSheet();
@@ -7444,247 +9125,25 @@ function generar_consolidado_dsft($codigo_consolidado, $formato = "xlsx")
 
     $sheet->setTitle('Consolidado');
 
-    $cms       = lista_cms_dsft($codigo_consolidado);
-    $total_cms = count($cms);
-
-    // Las columnas de cm arrancan en D, una por medida. ST PRICE y TOTAL van
-    // inmediatamente despues de la ultima medida, asi que sus letras dependen
-    // de cuantas medidas tenga el consolidado: con 12 medidas eran P y Q,
-    // con 14 son R y S. $col_ultima es la ultima columna de la tabla y se usa
-    // en los rangos de estilo, el fondo blanco y el area de impresion.
-    $indice_primera_cm = 4;
-    $col_precio = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($indice_primera_cm + $total_cms);
-    $col_total  = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($indice_primera_cm + $total_cms + 1);
-    $col_ultima = $col_total;
-
-    // Anchos de columna: A=FB, B=FARM, C=VARIETY, una por cada medida desde D,
-    // y al final ST PRICE y TOTAL.
-    $sheet->getColumnDimension('A')->setWidth(5);
-    $sheet->getColumnDimension('B')->setWidth(22);
-    $sheet->getColumnDimension('C')->setWidth(22);
-    $col_letra = 'D';
-    for($c=0; $c<$total_cms; $c++)
-        {
-        $sheet->getColumnDimension($col_letra)->setWidth(7);
-        $col_letra++;
-        }
-    $sheet->getColumnDimension($col_precio)->setWidth(9);
-    $sheet->getColumnDimension($col_total)->setWidth(10);
+    $cms      = lista_cms_dsft($codigo_consolidado);
+    $columnas = columnas_excel_consolidado_dsft($sheet, count($cms), true);
 
     // --- HEADER (filas 1-7) ---
-    $sheet->setCellValue('D1', 'INVOICE NUM:');
-    $sheet->setCellValue('G1', $codigo_consolidado);
-    $sheet->getStyle('D1')->getFont()->setBold(true);
-
-    $sheet->setCellValue('D2', 'SHIP DATE:');
-    $sheet->setCellValue('G2', $cons["FECHACONSOLIDADO"]);
-    $sheet->getStyle('D2')->getFont()->setBold(true);
-
-    $sheet->setCellValue('D3', 'CUSTOMER NAME:');
-    $sheet->setCellValue('G3', strtoupper((string)$cons["MARCACION"]));
-    $sheet->getStyle('D3')->getFont()->setBold(true);
-
-    $sheet->setCellValue('D4', 'ADRESS:');
-    $sheet->setCellValue('G4', strtoupper((string)$cons["PAIS"]));
-    $sheet->getStyle('D4')->getFont()->setBold(true);
-
-    $sheet->setCellValue('A5', 'DIVA FLOREX S.A.S.  RUC 1793189840001');
-    $sheet->setCellValue('D5', 'LABEL:');
-    $sheet->setCellValue('G5', strtoupper((string)$cons["MARCACION"]));
-    $sheet->getStyle('D5')->getFont()->setBold(true);
-
-    $sheet->setCellValue('A6', 'Av. 6 de Diciembre N34-155 Dpt 84, Quito, Ecuador');
-    $sheet->setCellValue('D6', 'AWB NUMBER:');
-    $sheet->setCellValue('G6', $awb_str);
-    $sheet->getStyle('D6')->getFont()->setBold(true);
-
-    $sheet->setCellValue('A7', 'Phone number: +593999135857, +59326010256');
-
-    // Fuente general del documento.
-    $spreadsheet->getDefaultStyle()->getFont()->setName('Arial')->setSize(10);
-
-    $fila_actual = 9;
-
-    // Mapeo de PRODUCTO (BD) -> titulo en ingles para la seccion.
-    $titulos_producto = array(
-        'ROSA' => 'ROSES', 'CLAVEL' => 'CARNATIONS',
-        'GYPSOPHILA' => 'GYPSOPHILA', 'GYPSO' => 'GYPSOPHILA',
-        'HIDRANGEA' => 'HYDRANGEAS', 'ALSTROEMERIA' => 'ALSTROEMERIA',
-        'CARNATION' => 'CARNATIONS', 'SPRAY' => 'SPRAY ROSES',
-        'ROSA SPRAY' => 'SPRAY ROSES', 'CLAVEL SPRAY' => 'SPRAY CARNATIONS'
-        );
+    cabecera_excel_consolidado_dsft($spreadsheet, $sheet, array(
+        "INVOICE"  => $codigo_consolidado,
+        "SHIPDATE" => $cons["FECHACONSOLIDADO"],
+        "CUSTOMER" => strtoupper((string)$cons["MARCACION"]),
+        "ADRESS"   => strtoupper((string)$cons["PAIS"]),
+        "LABEL"    => strtoupper((string)$cons["MARCACION"]),
+        "AWB"      => $awb_str,
+        "AWBTEXTO" => false
+        ));
 
     // --- SECCIONES POR PRODUCTO ---
-    $keys_grupos    = array_keys($grupos);
-    $total_grupos   = count($keys_grupos);
-    $resumen_grupos = array();
-
-    // Filas con relleno de color. El fondo blanco que se aplica al final sobre
-    // todo el rango con datos pisa cualquier relleno, asi que cada fila de color
-    // se registra aca (fila + ultima columna + color) y el relleno se vuelve a
-    // aplicar DESPUES del fondo blanco. El texto y los bordes sobreviven al
-    // fondo blanco porque el fill solo pisa el relleno. Mismo mecanismo que
-    // generar_excel_factura_cliente_dsft.
-    $filas_con_relleno = array();
-    for($g=0; $g<$total_grupos; $g++)
-        {
-        $nombre_grupo = $keys_grupos[$g];
-        $lineas       = $grupos[$nombre_grupo];
-        $total_lineas = count($lineas);
-
-        // Titulo del grupo.
-        $titulo = isset($titulos_producto[$nombre_grupo]) ? $titulos_producto[$nombre_grupo] : strtoupper($nombre_grupo);
-        $sheet->setCellValue('A'.$fila_actual, $titulo);
-        $sheet->getStyle('A'.$fila_actual)->getFont()->setBold(true)->setSize(11);
-        $fila_actual++;
-
-        // Header de columnas.
-        $headers = array('FB', 'FARM', 'VARIETY');
-        for($c=0; $c<$total_cms; $c++)
-            $headers[] = $cms[$c].'cm';
-        $headers[] = 'ST PRICE';
-        $headers[] = 'TOTAL';
-
-        $col           = 'A';
-        $total_headers = count($headers);
-        for($h=0; $h<$total_headers; $h++)
-            {
-            $sheet->setCellValue($col.$fila_actual, $headers[$h]);
-            $col++;
-            }
-
-        // Estilo header: fondo crimson, texto blanco, centrado, bold.
-        $sheet->getStyle('A'.$fila_actual.':'.$col_ultima.$fila_actual)->applyFromArray(
-            array(
-            'font'      => array('bold' => true, 'color' => array('rgb' => 'FFFFFF'), 'size' => 9),
-            'fill'      => array('fillType' => 'solid', 'startColor' => array('rgb' => '88010E')),
-            'alignment' => array('horizontal' => 'center')
-            ));
-        $filas_con_relleno[] = array('FILA' => $fila_actual, 'COLUMNA' => $col_ultima, 'COLOR' => '88010E');
-        $fila_actual++;
-
-        // Acumuladores de la seccion (para la fila TOTAL).
-        $total_fb           = 0;
-        $total_cms_grupo    = array();
-        for($tc=0; $tc<$total_cms; $tc++)
-            $total_cms_grupo[$tc] = 0;
-        $total_costo_grupo  = 0;
-        $total_tallos_grupo = 0;
-        $total_piezas_grupo = 0;
-
-        // Datos.
-        $caja_anterior = -1;
-        for($l=0; $l<$total_lineas; $l++)
-            {
-            $lin       = $lineas[$l];
-            $num_caja  = (int)$lin["NUMEROCAJA"];
-            $tipo_caja = strtoupper(trim((string)$lin["TIPOCAJA"]));
-            $largo     = ($lin["LARGO"] !== null) ? (int)$lin["LARGO"] : null;
-            $tallos    = ($lin["TALLOSTOTAL"] !== null) ? (int)$lin["TALLOSTOTAL"] : null;
-
-            // FB: solo en la primera linea de cada caja (fraccion segun tipo).
-            $fb = "";
-            if($num_caja != $caja_anterior)
-                {
-                if($tipo_caja == "FB")
-                    $fb = 1;
-                else if($tipo_caja == "HB")
-                    $fb = 0.5;
-                else if($tipo_caja == "QB")
-                    $fb = 0.25;
-                else if($tipo_caja == "OB" || $tipo_caja == "EB")
-                    $fb = 0.125;
-                $caja_anterior = $num_caja;
-                $total_piezas_grupo++;
-                }
-
-            $sheet->setCellValue('A'.$fila_actual, $fb);
-            $sheet->setCellValue('B'.$fila_actual, strtoupper((string)$lin["FINCA"]));
-            $sheet->setCellValue('C'.$fila_actual, strtoupper((string)$lin["VARIEDAD"]));
-
-            // Columnas cm (una por medida, desde D) segun el LARGO de la linea.
-            if($largo !== null && $tallos !== null)
-                {
-                $idx_cm = array_search($largo, $cms);
-                if($idx_cm !== false)
-                    {
-                    $col_cm = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($indice_primera_cm + $idx_cm);
-                    $sheet->setCellValue($col_cm.$fila_actual, $tallos);
-                    }
-                }
-
-            if($lin["PRECIOUNITARIO"] !== null)
-                $sheet->setCellValue($col_precio.$fila_actual, (float)$lin["PRECIOUNITARIO"]);
-            if($lin["PRECIOTOTAL"] !== null)
-                $sheet->setCellValue($col_total.$fila_actual, (float)$lin["PRECIOTOTAL"]);
-
-            // Formato numerico en ST PRICE y TOTAL (numeros crudos para que Excel sume).
-            $sheet->getStyle($col_precio.$fila_actual.':'.$col_ultima.$fila_actual)->getNumberFormat()->setFormatCode('#,##0.00');
-
-            // Acumular totales de la seccion.
-            if($fb !== "")
-                $total_fb += (float)$fb;
-            if($largo !== null && $tallos !== null)
-                {
-                $idx_cm = array_search($largo, $cms);
-                if($idx_cm !== false)
-                    $total_cms_grupo[$idx_cm] += $tallos;
-                $total_tallos_grupo += $tallos;
-                }
-            if($lin["PRECIOTOTAL"] !== null)
-                $total_costo_grupo += (float)$lin["PRECIOTOTAL"];
-
-            // Bordes finos + alineacion + tamano.
-            $sheet->getStyle('A'.$fila_actual.':'.$col_ultima.$fila_actual)->applyFromArray(
-                array('borders' => array('allBorders' => array(
-                    'borderStyle' => 'thin', 'color' => array('rgb' => 'CCCCCC')
-                    ))));  
-            $sheet->getStyle('A'.$fila_actual)->getAlignment()->setHorizontal('center');
-            $sheet->getStyle('D'.$fila_actual.':'.$col_ultima.$fila_actual)->getAlignment()->setHorizontal('right');
-            $sheet->getStyle('A'.$fila_actual.':'.$col_ultima.$fila_actual)->getFont()->setSize(9);
-
-            $fila_actual++;
-            }
-
-        // Fila TOTAL de la seccion.
-        $sheet->setCellValue('A'.$fila_actual, 'TOTAL');
-        $sheet->setCellValue('B'.$fila_actual, number_format($total_fb, 1));
-        for($tc=0; $tc<$total_cms; $tc++)
-            {
-            $col_cm = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($indice_primera_cm + $tc);
-            if($total_cms_grupo[$tc] > 0)
-                $sheet->setCellValue($col_cm.$fila_actual, $total_cms_grupo[$tc]);
-            }
-        $sheet->setCellValue($col_total.$fila_actual, $total_costo_grupo);
-        $sheet->getStyle($col_total.$fila_actual)->getNumberFormat()->setFormatCode('#,##0.00');
-
-        // Estilo: bold, borde superior medio, fondo gris claro.
-        $sheet->getStyle('A'.$fila_actual.':'.$col_ultima.$fila_actual)->applyFromArray(
-            array(
-            'font'    => array('bold' => true, 'size' => 9),
-            'borders' => array('top' => array(
-                'borderStyle' => 'medium',
-                'color'       => array('rgb' => '333333')
-                )),
-            'fill'    => array('fillType' => 'solid',
-                'startColor' => array('rgb' => 'F0F0F0'))
-            ));
-        $filas_con_relleno[] = array('FILA' => $fila_actual, 'COLUMNA' => $col_ultima, 'COLOR' => 'F0F0F0');
-
-        // Guardar totales de la seccion para la tabla resumen.
-        $resumen_grupos[] = array(
-            'PRODUCTO' => $titulo,
-            'FULLES'   => $total_fb,
-            'PIEZAS'   => $total_piezas_grupo,
-            'TALLOS'   => $total_tallos_grupo,
-            'COSTO'    => $total_costo_grupo
-            );
-
-        $fila_actual++;
-
-        // Espacio entre secciones.
-        $fila_actual += 2;
-        }
+    $secciones         = secciones_excel_consolidado_dsft($sheet, $grupos_excel, $cms, $columnas, 9);
+    $fila_actual       = $secciones["FILA"];
+    $resumen_grupos    = $secciones["RESUMEN"];
+    $filas_con_relleno = $secciones["RELLENOS"];
 
     // --- TABLA RESUMEN (al final, tras 2 filas en blanco) ---
     $fila_actual += 3;
@@ -7776,38 +9235,9 @@ function generar_consolidado_dsft($codigo_consolidado, $formato = "xlsx")
     $sheet->getStyle('D'.$fila_actual.':K'.$fila_actual)->getAlignment()->setHorizontal('right');
     $filas_con_relleno[] = array('FILA' => $fila_actual, 'COLUMNA' => 'K', 'COLOR' => 'F0F0F0');
 
-    // Eliminar filas vacias despues del contenido para que Google Drive no
-    // genere paginas en blanco al exportar a PDF. La super total es la ultima
-    // fila con datos ($fila_actual, no se incremento despues).
-    $ultima_fila = $fila_actual;
-    $max_fila_hoja = $sheet->getHighestRow();
-    if($max_fila_hoja > $ultima_fila)
-        {
-        $sheet->removeRow($ultima_fila + 1, $max_fila_hoja - $ultima_fila);
-        }
-
-    // Fondo blanco SOLO en el rango con datos (no en toda la hoja).
-    $sheet->getStyle('A1:'.$col_ultima.$ultima_fila)->getFill()
-        ->setFillType(\PhpOffice\PhpSpreadsheet\Style\Fill::FILL_SOLID)
-        ->getStartColor()->setRGB('FFFFFF');
-
-    // Re-aplicar el relleno de las filas de color: el fondo blanco de arriba
-    // las pisa a todas, asi que este bloque tiene que correr SIEMPRE DESPUES.
-    // Encabezados de seccion y de la tabla resumen = crimson; totales de
-    // seccion y gran total = gris claro.
-    $total_con_relleno = count($filas_con_relleno);
-    for($fr=0; $fr<$total_con_relleno; $fr++)
-        {
-        $relleno = $filas_con_relleno[$fr];
-        $sheet->getStyle('A'.$relleno['FILA'].':'.$relleno['COLUMNA'].$relleno['FILA'])->getFill()
-            ->setFillType(\PhpOffice\PhpSpreadsheet\Style\Fill::FILL_SOLID)
-            ->getStartColor()->setRGB($relleno['COLOR']);
-        }
-
-    // Forzar dimensiones de impresion.
-    $sheet->getPageSetup()->setPrintArea('A1:'.$col_ultima.$ultima_fila);
-    $sheet->getPageSetup()->setFitToWidth(1);
-    $sheet->getPageSetup()->setFitToHeight(0);
+    // Filas vacias, fondo blanco, rellenos y area de impresion. La super total
+    // es la ultima fila con datos ($fila_actual, no se incremento despues).
+    cerrar_hoja_excel_dsft($sheet, $columnas["ULTIMA"], $fila_actual, $filas_con_relleno);
 
     // 4) Salida segun formato. Limpiar TODO buffer previo para no corromper el
     // binario (xlsx/pdf) con whitespace/warnings de los includes.
@@ -7827,53 +9257,14 @@ function generar_consolidado_dsft($codigo_consolidado, $formato = "xlsx")
             $writer   = new \PhpOffice\PhpSpreadsheet\Writer\Xlsx($spreadsheet);
             $writer->save($tmp_xlsx);
 
-            // 2) Cliente Google con el token existente.
-            $client = new \Google\Client();
-            $client->setAuthConfig('/home/u154-6g3keph3vtcn/credenciales_correos/client_secret.json');
-            $token_json = file_get_contents('/home/u154-6g3keph3vtcn/credenciales_correos/token.json');
-            $token_data = json_decode($token_json, true);
-            $client->setAccessToken($token_data);
-
-            // Refrescar el token si expiro (preservando el refresh_token).
-            if($client->isAccessTokenExpired())
-                {
-                $client->fetchAccessTokenWithRefreshToken($client->getRefreshToken());
-                $new_token = $client->getAccessToken();
-                $new_token['refresh_token'] = $token_data['refresh_token'];
-                file_put_contents('/home/u154-6g3keph3vtcn/credenciales_correos/token.json',
-                    json_encode($new_token));
-                }
-
-            $drive = new \Google\Service\Drive($client);
-
-            // 3) Subir el xlsx a Drive convirtiendolo a Google Sheet.
-            $file_metadata = new \Google\Service\Drive\DriveFile();
-            $file_metadata->setName('consolidado_temp_'.$codigo_consolidado.'.xlsx');
-            $file_metadata->setMimeType('application/vnd.google-apps.spreadsheet');
-
-            $contenido_xlsx = file_get_contents($tmp_xlsx);
-            $uploaded = $drive->files->create($file_metadata, array(
-                'data'       => $contenido_xlsx,
-                'mimeType'   => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-                'uploadType' => 'multipart',
-                'fields'     => 'id'
-                ));
-
-            $file_id = $uploaded->id;
-
-            // 4) Exportar como PDF.
-            $pdf_content = $drive->files->export($file_id, 'application/pdf', array(
-                'alt' => 'media'
-                ));
-            $pdf_body = $pdf_content->getBody()->getContents();
-
-            // 5) Borrar el archivo temporal de Drive.
-            $drive->files->delete($file_id);
-
-            // 6) Borrar el xlsx temporal local.
+            // 2) Convertirlo a PDF por Google Drive y borrar el xlsx temporal.
+            $conversion = pdf_desde_xlsx_drive_dsft($tmp_xlsx, 'consolidado_temp_'.$codigo_consolidado.'.xlsx');
             unlink($tmp_xlsx);
+            if(!$conversion["OK"])
+                throw new \Exception($conversion["ERROR"]);
+            $pdf_body = $conversion["PDF"];
 
-            // 7) Servir el PDF.
+            // 3) Servir el PDF.
             while(ob_get_level() > 0)
                 ob_end_clean();
 
@@ -7892,17 +9283,6 @@ function generar_consolidado_dsft($codigo_consolidado, $formato = "xlsx")
             echo "Error generando PDF: ".$e->getMessage();
             if(isset($tmp_xlsx) && file_exists($tmp_xlsx))
                 unlink($tmp_xlsx);
-            // Intentar borrar de Drive si alcanzo a subirse.
-            if(isset($drive) && isset($file_id))
-                {
-                try
-                    {
-                    $drive->files->delete($file_id);
-                    }
-                catch(\Exception $e2)
-                    {
-                    }
-                }
             exit;
             }
         }
@@ -7919,6 +9299,516 @@ function generar_consolidado_dsft($codigo_consolidado, $formato = "xlsx")
     exit;
     }
 
+// ============================================================================
+// PACKING POR GUIA: EXCEL, PDF Y DESCARGA (#071)
+// Es el Excel del consolidado sin las columnas de precio ni el resumen de
+// costos, solo con las cajas del consolidado que tienen la guia elegida
+// (caja_factura_finca.CODIGOGUIA; cajas del #064: lineas vivas con NUMEROCAJA).
+// Formato del ejemplo "1835444 RYADOM PACK": logo, cabecera con la fecha de
+// vuelo y el AWB de la guia, secciones por tipo de producto, totales (TOTAL
+// FULL, tallos de cada producto, TOTAL STEMS y TOTAL WEIGHT en blanco, que se
+// llena a mano) y datos bancarios. Cada generacion queda en packing_guia con el
+// Excel, el PDF y los totales de ese momento.
+// Anotado, no cambiar sin consultar: INVOICE NUM es por ahora el codigo del
+// consolidado y TOTAL WEIGHT va vacio.
+// ============================================================================
+
+// Logo de la empresa en A1 (queda dentro del .xlsx). PNG nativo 420x156: con
+// proporcion activada y fijando solo el ancho, el alto se ajusta solo, como en
+// el logo del invoice. Con 204px de ancho mide unos 76px de alto: entra en las
+// filas 1 a 4, arriba de los datos de la empresa (desde A5) y a la izquierda
+// de la cabecera (desde D).
+function logo_excel_dsft($sheet, $ancho)
+    {
+    $ruta_logo = __DIR__ . '/images/logo_diva_esp.png';
+    if(!file_exists($ruta_logo))
+        return;
+    $logo = new \PhpOffice\PhpSpreadsheet\Worksheet\Drawing();
+    $logo->setName('Logo');
+    $logo->setDescription('Logo DIVA');
+    $logo->setPath($ruta_logo);
+    $logo->setCoordinates('A1');
+    $logo->setOffsetX(4);
+    $logo->setOffsetY(2);
+    $logo->setResizeProportional(true);
+    $logo->setWidth($ancho);
+    $logo->setWorksheet($sheet);
+    }
+
+// Nombre de archivo sin caracteres raros: letras sin tilde, numeros, espacios,
+// puntos, guiones y guiones bajos; los espacios repetidos quedan en uno.
+function nombre_archivo_seguro_dsft($texto)
+    {
+    $texto = strtr((string)$texto, array(
+        'á' => 'a', 'é' => 'e', 'í' => 'i', 'ó' => 'o', 'ú' => 'u', 'ü' => 'u', 'ñ' => 'n',
+        'Á' => 'A', 'É' => 'E', 'Í' => 'I', 'Ó' => 'O', 'Ú' => 'U', 'Ü' => 'U', 'Ñ' => 'N'
+        ));
+    $texto = preg_replace('/[^A-Za-z0-9 ._\-]/', '', $texto);
+    $texto = preg_replace('/\s+/', ' ', $texto);
+    return trim($texto);
+    }
+
+// Datos del packing de una guia: cabecera del consolidado, la guia, las
+// secciones y los totales. Las secciones van por TIPO de producto confirmado,
+// en el orden de tipo_producto.CAMPOE1; las lineas sin tipo (o con un tipo que
+// ya no existe) van al final, en OTRO, que es lo que avisa el SI / NO. Cada
+// caja (factura + NUMEROCAJA) lleva su fraccion de full box UNA sola vez, en
+// su primera linea: si una caja tiene lineas de dos tipos, el FB queda en la
+// primera seccion donde aparece y TOTAL FULL no la cuenta dos veces.
+// Devuelve array(CABECERA, NUMEROGUIA, FECHAVUELO (la de la guia o, si no
+// tiene, la del consolidado), GRUPOS, TOTALCAJAS, DATOSBANCARIOS) o
+// array("ERROR" => ...).
+function datos_packing_excel_dsft($codigo_consolidado, $codigo_guia)
+    {
+    global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
+
+    $codigo_consolidado = (int)$codigo_consolidado;
+    $codigo_guia        = (int)$codigo_guia;
+
+    $cabecera = datos_cabecera_excel_consolidado_dsft($codigo_consolidado);
+    if($cabecera === null)
+        return array("ERROR" => "Consolidado inválido");
+
+    $sql_guia = "SELECT
+        NUMEROGUIA AS NUMEROGUIA,
+        FECHAVUELO AS FECHAVUELO
+        FROM guia
+        WHERE CODIGO = ".$codigo_guia;
+    $resultado_guia = mysqli_query($link, $sql_guia);
+    if(!$resultado_guia || mysqli_num_rows($resultado_guia) == 0)
+        return array("ERROR" => "Guía inválida");
+    $guia        = mysqli_fetch_assoc($resultado_guia);
+    $fecha_vuelo = trim((string)$guia["FECHAVUELO"]);
+    if($fecha_vuelo == "")
+        $fecha_vuelo = (string)$cabecera["FECHACONSOLIDADO"];
+
+    // Datos bancarios del cliente del consolidado, como en el invoice.
+    $datos_bancarios = "";
+    if((int)$cabecera["CODIGOCLIENTE"] > 0)
+        {
+        $sql_banco = "SELECT
+            DATOSBANCARIOS AS DATOSBANCARIOS
+            FROM cliente
+            WHERE CODIGO = ".(int)$cabecera["CODIGOCLIENTE"];
+        $resultado_banco = mysqli_query($link, $sql_banco);
+        if($resultado_banco && mysqli_num_rows($resultado_banco) > 0)
+            {
+            $fila_banco      = mysqli_fetch_assoc($resultado_banco);
+            $datos_bancarios = trim((string)$fila_banco["DATOSBANCARIOS"]);
+            }
+        }
+
+    // Lineas vivas de las cajas del consolidado que tienen esta guia. El JOIN a
+    // caja_factura_finca deja afuera las cajas sin guia y las lineas sin
+    // NUMEROCAJA (no son cajas). Cada caja queda junta: finca, factura, caja.
+    $sql_lineas = "SELECT
+        d.CODIGOFACTURAFINCA AS CODIGOFACTURAFINCA,
+        d.NUMEROCAJA AS NUMEROCAJA,
+        d.TIPOCAJA AS TIPOCAJA,
+        d.VARIEDAD AS VARIEDAD,
+        d.LARGO AS LARGO,
+        d.TALLOSTOTAL AS TALLOSTOTAL,
+        COALESCE(d.CODIGOTIPOPRODUCTO, 0) AS CODIGOTIPOPRODUCTO,
+        ff.FINCA AS FINCA
+        FROM detalle_factura_finca d
+        INNER JOIN factura_finca ff ON d.CODIGOFACTURAFINCA = ff.CODIGO
+        INNER JOIN caja_factura_finca c
+                ON c.CODIGOFACTURAFINCA = d.CODIGOFACTURAFINCA
+               AND c.NUMEROCAJA = d.NUMEROCAJA
+        WHERE ff.CODIGOCONSOLIDADO = ".$codigo_consolidado."
+          AND d.ESTADO >= 0
+          AND c.CODIGOGUIA = ".$codigo_guia."
+        ORDER BY ff.FINCA, d.CODIGOFACTURAFINCA, d.NUMEROCAJA, d.INDICELINEA, d.CODIGO";
+    $resultado_lineas = mysqli_query($link, $sql_lineas);
+    if(!$resultado_lineas)
+        return array("ERROR" => "No se pudo leer el detalle del packing");
+
+    // Tipos de producto: nombre (para el titulo) y orden de las secciones.
+    $tipos     = array();
+    $sql_tipos = "SELECT
+        CODIGO AS CODIGO,
+        NOMBRE AS NOMBRE,
+        CAMPOE1 AS ORDEN
+        FROM tipo_producto";
+    $resultado_tipos = mysqli_query($link, $sql_tipos);
+    if($resultado_tipos)
+        {
+        $total_tipos = mysqli_num_rows($resultado_tipos);
+        for($t=1; $t<=$total_tipos; $t++)
+            {
+            $fila_tipo = mysqli_fetch_assoc($resultado_tipos);
+            $tipos[(int)$fila_tipo["CODIGO"]] = array(
+                "NOMBRE" => strtoupper(trim((string)$fila_tipo["NOMBRE"])),
+                "ORDEN"  => (int)$fila_tipo["ORDEN"]
+                );
+            }
+        }
+
+    // Lineas por tipo; 0 = OTRO.
+    $por_tipo     = array();
+    $total_lineas = mysqli_num_rows($resultado_lineas);
+    for($l=1; $l<=$total_lineas; $l++)
+        {
+        $linea = mysqli_fetch_assoc($resultado_lineas);
+        $tipo  = (int)$linea["CODIGOTIPOPRODUCTO"];
+        if(!isset($tipos[$tipo]))
+            $tipo = 0;
+        if(!isset($por_tipo[$tipo]))
+            $por_tipo[$tipo] = array();
+        $por_tipo[$tipo][] = $linea;
+        }
+
+    // Orden de las secciones: CAMPOE1 y nombre del tipo; OTRO siempre al final.
+    $codigos_tipo = array_keys($por_tipo);
+    usort($codigos_tipo, function($a, $b) use ($tipos)
+        {
+        if($a == 0)
+            return 1;
+        if($b == 0)
+            return -1;
+        if($tipos[$a]["ORDEN"] != $tipos[$b]["ORDEN"])
+            return ($tipos[$a]["ORDEN"] < $tipos[$b]["ORDEN"]) ? -1 : 1;
+        return strcmp($tipos[$a]["NOMBRE"], $tipos[$b]["NOMBRE"]);
+        });
+
+    // Secciones con el titulo en ingles y el FB de cada caja una sola vez.
+    $titulos       = titulos_producto_excel_dsft();
+    $grupos        = array();
+    $cajas_vistas  = array();
+    $total_codigos = count($codigos_tipo);
+    for($g=1; $g<=$total_codigos; $g++)
+        {
+        $tipo         = $codigos_tipo[$g-1];
+        $lineas       = $por_tipo[$tipo];
+        $total_lineas = count($lineas);
+        for($l=1; $l<=$total_lineas; $l++)
+            {
+            $clave = $lineas[$l-1]["CODIGOFACTURAFINCA"]."-".$lineas[$l-1]["NUMEROCAJA"];
+            $lineas[$l-1]["FB"]    = "";
+            $lineas[$l-1]["PIEZA"] = 0;
+            if(!isset($cajas_vistas[$clave]))
+                {
+                $cajas_vistas[$clave] = 1;
+                $fraccion = _fb_por_tipo_caja_fc($lineas[$l-1]["TIPOCAJA"]);
+                if($fraccion > 0)
+                    $lineas[$l-1]["FB"] = $fraccion;
+                $lineas[$l-1]["PIEZA"] = 1;
+                }
+            }
+        $titulo = "OTRO";
+        if($tipo > 0 && $tipos[$tipo]["NOMBRE"] != "")
+            $titulo = isset($titulos[$tipos[$tipo]["NOMBRE"]]) ? $titulos[$tipos[$tipo]["NOMBRE"]] : $tipos[$tipo]["NOMBRE"];
+        $grupos[$g] = array("TITULO" => $titulo, "LINEAS" => $lineas);
+        }
+
+    return array(
+        "CABECERA"       => $cabecera,
+        "NUMEROGUIA"     => (string)$guia["NUMEROGUIA"],
+        "FECHAVUELO"     => $fecha_vuelo,
+        "GRUPOS"         => $grupos,
+        "TOTALCAJAS"     => count($cajas_vistas),
+        "DATOSBANCARIOS" => $datos_bancarios
+        );
+    }
+
+// Arma el Excel del packing con los datos de datos_packing_excel_dsft. Reusa
+// las columnas, la cabecera, las secciones y el cierre del Excel del
+// consolidado, sin las columnas de precio. Devuelve array("SPREADSHEET",
+// "TOTALFULL", "TOTALTALLOS").
+function armar_excel_packing_dsft($codigo_consolidado, $datos)
+    {
+    require_once __DIR__ . '/vendor/autoload.php';
+    $cabecera = $datos["CABECERA"];
+
+    $spreadsheet = new \PhpOffice\PhpSpreadsheet\Spreadsheet();
+    $sheet       = $spreadsheet->getActiveSheet();
+    $sheet->setTitle('Packing');
+
+    $cms      = lista_cms_dsft($codigo_consolidado);
+    $columnas = columnas_excel_consolidado_dsft($sheet, count($cms), false);
+    logo_excel_dsft($sheet, 204);
+    cabecera_excel_consolidado_dsft($spreadsheet, $sheet, array(
+        "INVOICE"  => (int)$cabecera["CODIGO"],
+        "SHIPDATE" => $datos["FECHAVUELO"],
+        "CUSTOMER" => strtoupper((string)$cabecera["MARCACION"]),
+        "ADRESS"   => strtoupper((string)$cabecera["PAIS"]),
+        "LABEL"    => strtoupper((string)$cabecera["MARCACION"]),
+        "AWB"      => $datos["NUMEROGUIA"],
+        "AWBTEXTO" => true
+        ));
+
+    // El total de FB de cada seccion va exacto, para que cuadre con TOTAL FULL.
+    $secciones   = secciones_excel_consolidado_dsft($sheet, $datos["GRUPOS"], $cms, $columnas, 9, true);
+    $fila_actual = $secciones["FILA"];
+    $rellenos    = $secciones["RELLENOS"];
+    $resumen     = $secciones["RESUMEN"];
+
+    // --- TOTALES: TOTAL FULL, tallos de cada producto, TOTAL STEMS y TOTAL
+    // WEIGHT (vacio: se llena a mano). La etiqueta va en B:C unidas, para que
+    // entren los nombres largos, y el valor en D, como numero.
+    $total_full    = 0;
+    $total_tallos  = 0;
+    $total_resumen = count($resumen);
+    for($r=1; $r<=$total_resumen; $r++)
+        {
+        $total_full   += $resumen[$r-1]["FULLES"];
+        $total_tallos += $resumen[$r-1]["TALLOS"];
+        }
+
+    $sheet->mergeCells('B'.$fila_actual.':C'.$fila_actual);
+    $sheet->setCellValue('B'.$fila_actual, 'TOTAL FULL:');
+    $sheet->setCellValue('D'.$fila_actual, $total_full);
+    $sheet->getStyle('D'.$fila_actual)->getNumberFormat()->setFormatCode('0.00');
+    $sheet->getStyle('B'.$fila_actual.':D'.$fila_actual)->getFont()->setBold(true);
+    $fila_actual++;
+    for($r=1; $r<=$total_resumen; $r++)
+        {
+        $sheet->mergeCells('B'.$fila_actual.':C'.$fila_actual);
+        $sheet->setCellValue('B'.$fila_actual, '- TOTAL '.$resumen[$r-1]["PRODUCTO"].' STEMS:');
+        $sheet->setCellValue('D'.$fila_actual, $resumen[$r-1]["TALLOS"]);
+        $sheet->getStyle('D'.$fila_actual)->getNumberFormat()->setFormatCode('#,##0');
+        $sheet->getStyle('D'.$fila_actual)->getFont()->setBold(true);
+        $fila_actual++;
+        }
+    $sheet->mergeCells('B'.$fila_actual.':C'.$fila_actual);
+    $sheet->setCellValue('B'.$fila_actual, 'TOTAL STEMS:');
+    $sheet->setCellValue('D'.$fila_actual, $total_tallos);
+    $sheet->getStyle('D'.$fila_actual)->getNumberFormat()->setFormatCode('#,##0');
+    $sheet->getStyle('B'.$fila_actual.':D'.$fila_actual)->applyFromArray(
+        array(
+        'font'    => array('bold' => true),
+        'borders' => array('top' => array('borderStyle' => 'medium', 'color' => array('rgb' => '333333')))
+        ));
+    $fila_actual++;
+    $sheet->mergeCells('B'.$fila_actual.':C'.$fila_actual);
+    $sheet->setCellValue('B'.$fila_actual, 'TOTAL WEIGHT:');
+    $sheet->getStyle('B'.$fila_actual.':D'.$fila_actual)->getFont()->setBold(true);
+    $ultima_fila = $fila_actual;
+    $fila_actual++;
+
+    // --- DATOS BANCARIOS (cliente.DATOSBANCARIOS, una linea por renglon), como
+    // en el invoice. Van como texto: una linea que empiece con "=" no tiene que
+    // tomarse como formula. Sin datos, no va el bloque.
+    if($datos["DATOSBANCARIOS"] != "")
+        {
+        $fila_actual++;
+        $sheet->setCellValue('A'.$fila_actual, 'BANK INFORMATION');
+        $sheet->getStyle('A'.$fila_actual)->getFont()->setBold(true)->setSize(10);
+        $ultima_fila = $fila_actual;
+        $fila_actual++;
+        $bancos       = preg_split('/\r\n|\r|\n/', $datos["DATOSBANCARIOS"]);
+        $total_bancos = count($bancos);
+        for($b=1; $b<=$total_bancos; $b++)
+            {
+            $sheet->setCellValueExplicit('A'.$fila_actual, $bancos[$b-1], \PhpOffice\PhpSpreadsheet\Cell\DataType::TYPE_STRING);
+            $sheet->getStyle('A'.$fila_actual)->getFont()->setSize(9);
+            $ultima_fila = $fila_actual;
+            $fila_actual++;
+            }
+        }
+
+    // Ultima columna de la hoja: la de la tabla, pero al menos la J, para que
+    // entren los valores de la cabecera (columna G) aunque haya pocas medidas.
+    $col_hoja = $columnas["ULTIMA"];
+    if(\PhpOffice\PhpSpreadsheet\Cell\Coordinate::columnIndexFromString($col_hoja) < 10)
+        $col_hoja = 'J';
+    cerrar_hoja_excel_dsft($sheet, $col_hoja, $ultima_fila, $rellenos);
+
+    return array("SPREADSHEET" => $spreadsheet, "TOTALFULL" => $total_full, "TOTALTALLOS" => $total_tallos);
+    }
+
+// AJAX: numeros para el SI / NO antes de generar el packing de una guia: sus
+// cajas en este consolidado (criterio del #064), las lineas sin tipo de
+// producto (salen en OTRO) y las cajas sin entregar a la carguera. Se piden al
+// hacer clic, para que esten al dia. Devuelve JSON {"NUMEROGUIA", "CAJAS",
+// "LINEASSINTIPO", "SINENTREGAR"} o {"ERROR"}.
+function resumen_packing_guia_dsft($codigo_consolidado, $codigo_guia)
+    {
+    global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
+
+    $codigo_consolidado = (int)$codigo_consolidado;
+    $codigo_guia        = (int)$codigo_guia;
+    if($codigo_consolidado <= 0)
+        return json_encode(array("ERROR" => "Consolidado inválido"));
+    if(guia_pertenece_consolidado_dsft($codigo_consolidado, $codigo_guia) == 0)
+        return json_encode(array("ERROR" => "Esa guía no pertenece a este consolidado"));
+
+    // Cada caja tiene una sola fila en caja_factura_finca, asi que el JOIN no
+    // infla los conteos; las lineas se cuentan por su CODIGO.
+    $sql = "SELECT
+        COUNT(DISTINCT d.CODIGOFACTURAFINCA, d.NUMEROCAJA) AS CAJAS,
+        COUNT(DISTINCT CASE WHEN COALESCE(d.CODIGOTIPOPRODUCTO, 0) = 0 THEN d.CODIGO END) AS LINEASSINTIPO,
+        COUNT(DISTINCT IF(c.ENTREGADA = 1, NULL, d.CODIGOFACTURAFINCA), d.NUMEROCAJA) AS SINENTREGAR
+        FROM detalle_factura_finca d
+        INNER JOIN factura_finca ff ON d.CODIGOFACTURAFINCA = ff.CODIGO
+        INNER JOIN caja_factura_finca c
+                ON c.CODIGOFACTURAFINCA = d.CODIGOFACTURAFINCA
+               AND c.NUMEROCAJA = d.NUMEROCAJA
+        WHERE ff.CODIGOCONSOLIDADO = ".$codigo_consolidado."
+          AND d.ESTADO >= 0
+          AND c.CODIGOGUIA = ".$codigo_guia;
+    $resultado = mysqli_query($link, $sql);
+    if(!$resultado)
+        return json_encode(array("ERROR" => "No se pudieron contar las cajas de la guía"));
+    $fila = mysqli_fetch_assoc($resultado);
+    return json_encode(array(
+        "NUMEROGUIA"    => numero_guia_dsft($codigo_guia),
+        "CAJAS"         => (int)$fila["CAJAS"],
+        "LINEASSINTIPO" => (int)$fila["LINEASSINTIPO"],
+        "SINENTREGAR"   => (int)$fila["SINENTREGAR"]
+        ));
+    }
+
+// AJAX: genera el packing de una guia y lo guarda en packing_guia, un registro
+// por generacion, con el Excel, el PDF (por Google Drive, el mismo camino del
+// PDF del consolidado) y los totales y los datos de la guia de ese momento. Si
+// el PDF falla se guarda igual el Excel, sin PDF, y la respuesta lo dice. La
+// descarga va aparte (descargar_packing_guia_dsft): una ventana abierta
+// despues de esperar la generacion la bloquearia el navegador. El usuario sale
+// de la sesion (dispatch). Devuelve JSON {"OK": 1, "CODIGO", "PDF" (1 o 0),
+// "CAJAS", "NOMBRE"} o {"ERROR"}. Los errores no llevan texto de MySQL.
+function generar_packing_guia_dsft($codigo_consolidado, $codigo_guia, $codigo_usuario)
+    {
+    global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
+
+    $codigo_consolidado = (int)$codigo_consolidado;
+    $codigo_guia        = (int)$codigo_guia;
+    $codigo_usuario     = (int)$codigo_usuario;
+    if($codigo_consolidado <= 0)
+        return json_encode(array("ERROR" => "Consolidado inválido"));
+    if(guia_pertenece_consolidado_dsft($codigo_consolidado, $codigo_guia) == 0)
+        return json_encode(array("ERROR" => "Esa guía no pertenece a este consolidado"));
+
+    require_once __DIR__ . '/vendor/autoload.php';
+    $datos = datos_packing_excel_dsft($codigo_consolidado, $codigo_guia);
+    if(isset($datos["ERROR"]))
+        return json_encode(array("ERROR" => $datos["ERROR"]));
+    if($datos["TOTALCAJAS"] == 0)
+        return json_encode(array("ERROR" => "Esta guía no tiene cajas"));
+
+    $armado = armar_excel_packing_dsft($codigo_consolidado, $datos);
+    $nombre = nombre_archivo_seguro_dsft($codigo_consolidado.' '.$datos["CABECERA"]["MARCACION"].' PACK '.$datos["NUMEROGUIA"]);
+
+    // El Excel va a un temporal: el PDF se arma desde el archivo.
+    $ruta_xlsx = sys_get_temp_dir().'/packing_'.$codigo_consolidado.'_'.$codigo_guia.'_'.uniqid().'.xlsx';
+    try
+        {
+        $writer = new \PhpOffice\PhpSpreadsheet\Writer\Xlsx($armado["SPREADSHEET"]);
+        $writer->save($ruta_xlsx);
+        }
+    catch(\Throwable $e)
+        {
+        if(file_exists($ruta_xlsx))
+            unlink($ruta_xlsx);
+        return json_encode(array("ERROR" => "No se pudo armar el Excel del packing"));
+        }
+    $xlsx       = file_get_contents($ruta_xlsx);
+    $conversion = pdf_desde_xlsx_drive_dsft($ruta_xlsx, 'packing_temp_'.$codigo_consolidado.'_'.$codigo_guia.'.xlsx');
+    unlink($ruta_xlsx);
+    $pdf = ($conversion["OK"] && $conversion["PDF"] != "") ? $conversion["PDF"] : null;
+
+    // Un registro por generacion. Los archivos van con send_long_data, como en
+    // archivo_correo; sin PDF, la columna queda en NULL y se anota el motivo.
+    $observaciones = ($pdf === null) ? "No se pudo generar el PDF" : null;
+    $numero_guia   = $datos["NUMEROGUIA"];
+    $fecha_vuelo   = $datos["FECHAVUELO"];
+    $total_cajas   = (int)$datos["TOTALCAJAS"];
+    $total_full    = (float)$armado["TOTALFULL"];
+    $total_tallos  = (int)$armado["TOTALTALLOS"];
+    $blob_xlsx     = NULL;
+    $blob_pdf      = NULL;
+    $sql = "INSERT INTO packing_guia
+        (ESTADO, CODIGOCONSOLIDADO, CODIGOGUIA, NUMEROGUIA, FECHAVUELO, TOTALCAJAS, TOTALFULL, TOTALTALLOS,
+         NOMBREARCHIVO, ARCHIVOXLSX, ARCHIVOPDF, OBSERVACIONES, CODIGOUSUARIOREGISTRA, FECHAREGISTRO)
+        VALUES
+        (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ".(($pdf === null) ? "NULL" : "?").", ?, ?, NOW())";
+    $stmt = mysqli_prepare($link, $sql);
+    if($stmt === false)
+        return json_encode(array("ERROR" => "No se pudo guardar el packing"));
+    if($pdf === null)
+        {
+        mysqli_stmt_bind_param($stmt, "iissidisbsi", $codigo_consolidado, $codigo_guia, $numero_guia, $fecha_vuelo,
+            $total_cajas, $total_full, $total_tallos, $nombre, $blob_xlsx, $observaciones, $codigo_usuario);
+        mysqli_stmt_send_long_data($stmt, 8, $xlsx);
+        }
+    else
+        {
+        mysqli_stmt_bind_param($stmt, "iissidisbbsi", $codigo_consolidado, $codigo_guia, $numero_guia, $fecha_vuelo,
+            $total_cajas, $total_full, $total_tallos, $nombre, $blob_xlsx, $blob_pdf, $observaciones, $codigo_usuario);
+        mysqli_stmt_send_long_data($stmt, 8, $xlsx);
+        mysqli_stmt_send_long_data($stmt, 9, $pdf);
+        }
+    $ejecutado = mysqli_stmt_execute($stmt);
+    $codigo_nuevo = (int)mysqli_stmt_insert_id($stmt);
+    mysqli_stmt_close($stmt);
+    if(!$ejecutado || $codigo_nuevo <= 0)
+        return json_encode(array("ERROR" => "No se pudo guardar el packing"));
+
+    return json_encode(array(
+        "OK"     => 1,
+        "CODIGO" => $codigo_nuevo,
+        "PDF"    => ($pdf === null) ? 0 : 1,
+        "CAJAS"  => $total_cajas,
+        "NOMBRE" => $nombre
+        ));
+    }
+
+// Descarga de un packing guardado (iconos de ULTIMO PACKING y descarga despues
+// de generar): devuelve el archivo tal cual se guardo, con su nombre. Es la
+// unica consulta que lee las columnas de archivo. La protege la sesion del
+// dispatch. Escribe los headers y el archivo; no devuelve nada.
+function descargar_packing_guia_dsft($codigo_packing, $formato)
+    {
+    global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
+
+    $codigo_packing = (int)$codigo_packing;
+    $formato        = (strtolower(trim((string)$formato)) == "pdf") ? "pdf" : "xlsx";
+    $columna        = ($formato == "pdf") ? "ARCHIVOPDF" : "ARCHIVOXLSX";
+
+    $archivo = null;
+    $nombre  = "";
+    if($codigo_packing > 0)
+        {
+        $sql = "SELECT
+            NOMBREARCHIVO AS NOMBREARCHIVO,
+            ".$columna." AS ARCHIVO
+            FROM packing_guia
+            WHERE CODIGO = ".$codigo_packing."
+              AND ESTADO >= 0";
+        $resultado = mysqli_query($link, $sql);
+        if($resultado && mysqli_num_rows($resultado) > 0)
+            {
+            $fila    = mysqli_fetch_assoc($resultado);
+            $archivo = $fila["ARCHIVO"];
+            $nombre  = (string)$fila["NOMBREARCHIVO"];
+            }
+        }
+
+    // Limpiar TODO buffer previo para no corromper el binario.
+    while(ob_get_level() > 0)
+        ob_end_clean();
+
+    if($archivo === null || $archivo === "")
+        {
+        header('Content-Type: text/plain; charset=utf-8');
+        echo "El packing no tiene ese archivo";
+        return;
+        }
+    if($nombre == "")
+        $nombre = "packing_".$codigo_packing;
+    if($formato == "pdf")
+        header('Content-Type: application/pdf');
+    else
+        header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    header('Content-Disposition: attachment; filename="'.$nombre.'.'.$formato.'"');
+    header('Content-Length: '.strlen($archivo));
+    header('Cache-Control: max-age=0');
+    echo $archivo;
+    }
 
 // ============================================================================
 // MODULO INVOICE CLIENTE (factura_cliente). El invoice es una COPIA del

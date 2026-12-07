@@ -2,7 +2,7 @@
 //  js_sesion_dsft.js
 //  Aviso unico de "Sesion expirada" para todas las consolas. Lo cargan
 //  css_v4.php y css.php, despues de jQuery (y de jQuery UI en css_v4.php).
-//
+// 
 //  Desde el #063, funciones_ajax.php responde 401 cuando la sesion vencio.
 //  Sin este aviso la consola no mostraba nada y, si estaba el "cargando"
 //  (#id_espera, que tapa toda la pantalla), quedaba tapada y parecia colgada.
@@ -22,52 +22,48 @@
 // ============================================================================
 var global_sesion_expirada_dsft = false;
 
-function ir_al_login_dsft()
-    {
+function ir_al_login_dsft() {
     window.location.href = "login.php";
-    }
+}
 
-function sesion_expirada_dsft()
-    {
-    if(global_sesion_expirada_dsft)
+function sesion_expirada_dsft() {
+    if (global_sesion_expirada_dsft)
         return;
     global_sesion_expirada_dsft = true;
 
-    var texto  = "Sesión expirada. Vuelva a ingresar.";
+    var texto = "Sesión expirada. Vuelva a ingresar.";
     var titulo = "Sesión expirada";
 
     // El "cargando" tapa toda la pantalla: ocultarlo si esta.
     var espera = document.getElementById("id_espera");
-    if(espera)
+    if (espera)
         espera.style.display = "none";
 
     // Colores del sistema aunque la consola no tenga el CSS de myTitleClass.
     var estilo = document.createElement("style");
     estilo.appendChild(document.createTextNode(
-        ".dialogo_sesion_dsft .ui-dialog-titlebar { background: #88010e; color: #ffffff; }"
-        + " .dialogo_sesion_dsft .ui-button.cancelButton { background: #88010e; color: #ffffff; }"));
+        ".dialogo_sesion_dsft .ui-dialog-titlebar { background: #88010e; color: #ffffff; }" +
+        " .dialogo_sesion_dsft .ui-button.cancelButton { background: #88010e; color: #ffffff; }"));
     document.getElementsByTagName("head")[0].appendChild(estilo);
 
-    if(window.jQuery && jQuery.fn && typeof jQuery.fn.dialog == "function")
-        {
+    if (window.jQuery && jQuery.fn && typeof jQuery.fn.dialog == "function") {
         var dialogo = jQuery('<div id="id_dialogo_sesion_dsft"></div>').attr("title", titulo).text(texto).appendTo("body");
-        dialogo.dialog(
-            {
+        dialogo.dialog({
             modal: true,
             width: 380,
             dialogClass: "myTitleClass dialogo_sesion_dsft",
-            buttons: [ { text: "ACEPTAR", "class": "cancelButton", click: function() { ir_al_login_dsft(); } } ],
+            buttons: [{ text: "ACEPTAR", "class": "cancelButton", click: function() { ir_al_login_dsft(); } }],
             close: function() { ir_al_login_dsft(); }
-            });
+        });
         // Por encima de todo: "cargando" (1000) y cuadros de progreso (1001).
         // dienersoft_comun.css fija .ui-dialog con z-index 1000 !important:
         // solo un !important en el propio elemento le gana.
         dialogo.dialog("widget")[0].style.setProperty("z-index", "20001", "important");
         var capa = jQuery(".ui-widget-overlay").last()[0];
-        if(capa)
+        if (capa)
             capa.style.setProperty("z-index", "20000", "important");
         return;
-        }
+    }
 
     // Sin jQuery UI: aviso equivalente, con el mismo aspecto.
     var fondo = document.createElement("div");
@@ -89,7 +85,7 @@ function sesion_expirada_dsft()
     pie.style.cssText = "padding:0 12px 12px 12px; text-align:right;";
 
     var boton = document.createElement("button");
-    boton.type      = "button";
+    boton.type = "button";
     boton.className = "cancelButton";
     boton.style.cssText = "background:#88010e; color:#ffffff; border:none; padding:6px 18px; cursor:pointer; font-weight:bold;";
     boton.appendChild(document.createTextNode("ACEPTAR"));
@@ -102,14 +98,12 @@ function sesion_expirada_dsft()
     fondo.appendChild(caja);
     document.body.appendChild(fondo);
     boton.focus();
-    }
+}
 
 // Manejador global: toda llamada AJAX de jQuery que reciba 401.
-if(window.jQuery)
-    {
-    jQuery(document).on("ajaxError", function(evento, jqxhr)
-        {
-        if(jqxhr && jqxhr.status == 401)
+if (window.jQuery) {
+    jQuery(document).on("ajaxError", function(evento, jqxhr) {
+        if (jqxhr && jqxhr.status == 401)
             sesion_expirada_dsft();
-        });
-    }
+    });
+}

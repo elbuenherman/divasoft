@@ -1,5 +1,5 @@
 <?php
-/* 
+/*  
    ============================================================================
    css_v4.php
    ----------------------------------------------------------------------------
@@ -72,7 +72,8 @@ $url = "";
     <!-- ===== JavaScript local del sistema (sin cambios) ===== -->
     <!-- <script src="<?php echo $url;?>js/docs.js"></script> -->
     <script src="<?php echo $url;?>js/github.info.js"></script>
-    <script language="javascript" src="<?php echo $url;?>ajax/ajax.js"></script>
+    <!-- ?v=: que el navegador no use la copia vieja de ajax.js, sin el aviso de sesion del #065 -->
+    <script language="javascript" src="<?php echo $url;?>ajax/ajax.js?v=20261205"></script>
     <link rel="stylesheet" href="<?php echo $url;?>flatpickr/material_red.css">
     <link rel="stylesheet" href="<?php echo $url;?>css/dienersoft_flatpickr.css">
     <link rel="stylesheet" href="<?php echo $url;?>css/dienersoft_comun.css">

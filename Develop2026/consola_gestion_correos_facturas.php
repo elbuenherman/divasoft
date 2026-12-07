@@ -29,7 +29,7 @@ $fecha_hora_hoy = date("Y-m-d H:i:s");
 <link href="css/select2.min.css" rel="stylesheet" />
 <script src="js/select2.min.js"></script>
 <!-- JS compartido: aviso breve y selector de guias (asignar y transferir). -->
-<script src="js_comun_dsft.js?v=20261004"></script>
+<script src="js_comun_dsft.js?v=20261206b"></script>
 <style>
 body.metro {
     background-color: #edededff !important;
@@ -431,7 +431,7 @@ function extraer_correos()
                 }
             ]
         }); 
-    } 
+    }       
 
 function ejecutar_extraccion_correos(fecha_desde, fecha_hasta)
     {

@@ -1,4 +1,4 @@
-<?php
+<?php 
 // ============================================================================
 //  upload.php
 //  Sube una imagen a files/ desde las consolas de productos, de categorias de

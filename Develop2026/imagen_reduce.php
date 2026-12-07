@@ -1,4 +1,4 @@
-<?php
+<?php 
 // Sesion obligatoria (#065): lo usa la utilidad de imagenes como <img>, asi
 // que el navegador manda la cookie de sesion. Ver sesion_requerida_dsft.php.
 require(__DIR__."/sesion_requerida_dsft.php");

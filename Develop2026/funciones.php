@@ -1289,7 +1289,7 @@ function verifica_permisos_url($nombre_hoja,$codigo_usuario)
     $sql_busca_permiso = "SELECT * FROM usuario_permiso WHERE codigo_usuario = '".$codigo_usuario."' AND codigo_permiso = '".$codigo_permiso."'";
     $resultado_sql_permiso= mysqli_query($link, $sql_busca_permiso);
     $numero_registros_permiso = mysqli_num_rows($resultado_sql_permiso);
-    if($numero_registros_permiso==0)  header("location:home.php");
+    if($numero_registros_permiso==0) { header("location:home.php"); exit; }
     return 0;
     }
 //// CATEGORIAS PRODUCTO FACTURACION

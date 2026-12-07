@@ -1,13 +1,14 @@
 // ============================================================================
 //  js_comun_dsft.js  -  JS compartido por las consolas (estilo v3).
-// 
-//  Vive aca lo que usan VARIAS pantallas: el aviso breve y el selector de guias
-//  (asignar y transferir), para no duplicarlo en cada consola.
-//
+//   
+//  Vive aca lo que usan VARIAS pantallas: el aviso breve, el selector de guias
+//  (asignar y transferir) y la ayuda del boton "?", para no duplicarlo en cada
+//  consola.
+//    
 //  Lo que depende de cada pantalla NO se asume: despues de asignar o transferir
 //  se llama a sel_guia_refrescar(), que delega en sel_guia_refrescar_consola()
 //  si la consola la definio. Cada consola decide que redibujar.
-//
+// 
 //  Requiere, ya cargados por la consola: jQuery, jQuery UI, Flatpickr, Select2,
 //  messageBox() y la variable global_codigo_usuario.
 // ============================================================================
@@ -325,6 +326,78 @@ function sel_guia_guardar_masivo(d, codigo_guia, numero_guia) {
     });
 }
 
+// ----- Quitar UNA guia (basurero de su linea), en factura o consolidado -----
+// Solo pierden la guia las cajas que tienen ESA guia; las demas no se tocan.
+// En el nivel caja el basurero llama a sel_guia_asignar(0), como QUITAR GUÍA.
+//   cajas: cuantas cajas del nivel la tienen (lo calcula el servidor al
+//   dibujar el selector), para el texto del SI / NO.
+function sel_guia_quitar_una(codigo_guia, numero_guia, cajas) {
+    $("#id_dialog_selector_guias").dialog("close");
+
+    // El destino se congela aca, igual que en sel_guia_asignar.
+    var d = {
+        nivel: sel_nivel,
+        codigo_ff: sel_codigo_ff,
+        numero_caja: sel_numero_caja,
+        consolidado: sel_consolidado,
+        origen: sel_origen
+    };
+    if (d.nivel != "factura" && d.nivel != "consolidado")
+        return;
+
+    var numero = $("<span>").text(numero_guia).html();
+    var texto = (cajas == 1) ?
+        "¿Quitar la guía <strong>" + numero + "</strong> de la única caja que la tiene?" :
+        "¿Quitar la guía <strong>" + numero + "</strong> de las <strong>" + cajas + "</strong> cajas que la tienen?";
+    $("#id_dialog_confirma_factura").html("<p>" + texto + "</p>");
+    $("#id_dialog_confirma_factura").dialog({
+        modal: true,
+        width: 430,
+        dialogClass: 'myTitleClass',
+        buttons: [{
+                text: "SI",
+                class: 'cancelButton',
+                click: function() {
+                    $(this).dialog("close");
+                    sel_guia_ejecutar_quitar_una(d, codigo_guia, numero_guia);
+                }
+            },
+            {
+                text: "NO",
+                click: function() { $(this).dialog("close"); }
+            }
+        ]
+    });
+}
+
+function sel_guia_ejecutar_quitar_una(d, codigo_guia, numero_guia) {
+    var codigo = (d.nivel == "factura") ? d.codigo_ff : d.consolidado;
+    var url = "funciones_ajax.php?funcion=quitar_guia_cajas_dsft" +
+        "&parametro1=" + d.nivel +
+        "&parametro2=" + codigo +
+        "&parametro3=" + codigo_guia;
+    $("#id_espera").show();
+    $.get(url, function(data) {
+        $("#id_espera").hide();
+        if (data.substring(0, 2) != "OK") {
+            messageBox(data);
+            return;
+        }
+        var partes = data.split("|");
+        var cajas = (partes.length > 1) ? parseInt(partes[1]) : 0;
+        if (isNaN(cajas))
+            cajas = 0;
+        aviso_breve("Guía " + numero_guia + " quitada de " + ((cajas == 1) ? "1 caja" : cajas + " cajas"), d.origen);
+        // Mismo refresco que al asignar: grid o detalle, icon-hash y columna G.
+        sel_guia_refrescar({
+            accion: "asignar",
+            nivel: d.nivel,
+            codigo_ff: d.codigo_ff,
+            consolidado: d.consolidado
+        });
+    });
+}
+
 // ----- B) TRANSFERIR a otro consolidado -----
 // Clic en el encabezado de un consolidado: hay que elegir que pasa con las guias.
 function sel_guia_transferir_a(codigo_destino) {
@@ -452,4 +525,34 @@ function sel_guia_ejecutar_transferencia(d, codigo_destino, modo, codigo_guia) {
             destino: codigo_destino
         });
     });
+}
+
+// ===== AYUDA DE LAS CONSOLAS (boton "?") =====
+// Abre como dialogo el contenido fijo de un div oculto de la consola. El texto
+// vive en la consola que lo usa (un solo lugar); aca solo se muestra, igual en
+// todas las pantallas. No toca nada de la pantalla: solo abre el div.
+// Si la ayuda no entra en la ventana, el contenido hace scroll dentro del
+// dialogo. moveToTop la deja encima de cualquier otro dialogo abierto.
+//   id_contenido: id del div oculto con la ayuda (sin #).
+//   titulo: titulo del dialogo.
+function abrir_ayuda_dsft(id_contenido, titulo) {
+    var contenido = $("#" + id_contenido);
+    if (contenido.length == 0)
+        return;
+    var alto_maximo = $(window).height() - 60;
+    if (alto_maximo < 250)
+        alto_maximo = 250;
+    contenido.dialog({
+        modal: true,
+        width: 560,
+        maxHeight: alto_maximo,
+        title: titulo,
+        dialogClass: 'myTitleClass',
+        buttons: [{
+            text: "CERRAR",
+            class: 'cancelButton',
+            click: function() { $(this).dialog("close"); }
+        }]
+    });
+    contenido.dialog("moveToTop");
 }

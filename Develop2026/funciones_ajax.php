@@ -4,9 +4,9 @@
 // No hay funciones que se llamen legitimamente sin sesion (todas las llamadas
 // salen de consolas con sesion iniciada).
 require(__DIR__."/sesion_requerida_dsft.php");
-include("variables_globales.php");
-include("funciones.php"); 
-include("funciones_v2.php");
+include("variables_globales.php");       
+include("funciones.php");   
+include("funciones_v2.php");  
 // ini_set('display_errors', 1); 
 // error_reporting(E_ALL); 
 // Dispatch POST con archivo: detectado antes del flujo normal porque
@@ -424,6 +424,14 @@ if($funcion == 'trazabilidad_marcacion_dsft')
 // CONSOLIDADOS (consola nueva _dsft)
 if($funcion == 'lista_consolidados_dsft')
     echo lista_consolidados_dsft($parametro1, $parametro2, $parametro3, $parametro4);
+// Las 4 celdas de pendientes (P, F, E, G) de un consolidado, en JSON (refresco
+// sin recargar el listado).
+if($funcion == 'render_pendientes_consolidado_dsft')
+    echo render_pendientes_consolidado_dsft($parametro1);
+// Facturas del consolidado con algo pendiente (P, F, E o G), en JSON: boton
+// PENDIENTES del detalle.
+if($funcion == 'facturas_pendientes_consolidado_dsft')
+    echo facturas_pendientes_consolidado_dsft($parametro1);
 if($funcion == 'devuelve_consolidado_dsft')
     echo devuelve_consolidado_dsft($parametro1);
 if($funcion == 'graba_consolidado_dsft') 
@@ -452,6 +460,14 @@ if($funcion == 'confirmar_finca_factura_dsft')
     echo confirmar_finca_factura_dsft($parametro1, $parametro2);
 if($funcion == 'confirmar_tipo_producto_dsft')
     echo confirmar_tipo_producto_dsft($parametro1, $parametro2);
+// Quitar la finca o el tipo de producto confirmados de una factura. El usuario
+// que modifica sale de la sesion, no de un parametro.
+if($funcion == 'quitar_finca_factura_dsft')
+    echo quitar_finca_factura_dsft($parametro1, (int)$_SESSION['s_codigo']);
+if($funcion == 'render_confirma_quitar_tipo_dsft')
+    echo render_confirma_quitar_tipo_dsft($parametro1);
+if($funcion == 'quitar_tipo_producto_factura_dsft')
+    echo quitar_tipo_producto_factura_dsft($parametro1, (int)$_SESSION['s_codigo']);
 // Descarga del consolidado (xlsx o pdf): NO hace echo, manda headers binarios
 // y termina con exit.
 if($funcion == 'generar_consolidado_dsft')
@@ -479,6 +495,21 @@ if($funcion == 'editar_guia_dsft')
     echo editar_guia_dsft($parametro1, $parametro2, $parametro3, $parametro4, $parametro5);
 if($funcion == 'quitar_guia_consolidado_dsft')
     echo quitar_guia_consolidado_dsft($parametro1, $parametro2);
+// Seccion PACKING POR GUIA de los datos del consolidado (#070).
+if($funcion == 'render_packing_guias_dsft')
+    echo render_packing_guias_dsft($parametro1);
+// Packing por guia (#071): numeros para el SI / NO, generacion (Excel + PDF,
+// guardados en packing_guia; el usuario sale de la sesion) y descarga de un
+// packing guardado (NO hace echo: manda headers y el archivo, y termina).
+if($funcion == 'resumen_packing_guia_dsft')
+    echo resumen_packing_guia_dsft($parametro1, $parametro2);
+if($funcion == 'generar_packing_guia_dsft')
+    echo generar_packing_guia_dsft($parametro1, $parametro2, (int)$_SESSION['s_codigo']);
+if($funcion == 'descargar_packing_guia_dsft')
+    {
+    descargar_packing_guia_dsft($parametro1, $parametro2);
+    exit;
+    }
 if($funcion == 'lista_guias_consolidado_dsft')
     echo lista_guias_consolidado_dsft($parametro1);
 
@@ -516,6 +547,10 @@ if($funcion == 'asignar_guia_factura_dsft')
     echo asignar_guia_factura_dsft($parametro1, $parametro2, $parametro3);
 if($funcion == 'asignar_guia_consolidado_cajas_dsft')
     echo asignar_guia_consolidado_cajas_dsft($parametro1, $parametro2, $parametro3);
+// Quitar UNA guia de las cajas de una factura o de un consolidado (basurero de
+// cada guia en el selector). El usuario sale de la sesion.
+if($funcion == 'quitar_guia_cajas_dsft')
+    echo quitar_guia_cajas_dsft($parametro1, $parametro2, $parametro3, (int)$_SESSION['s_codigo']);
 
 // Confirmacion de entrega por caja (a la carguera).
 if($funcion == 'alternar_entrega_caja_dsft')
@@ -526,6 +561,13 @@ if($funcion == 'desconfirmar_entrega_factura_dsft')
     echo desconfirmar_entrega_factura_dsft($parametro1, $parametro2);
 if($funcion == 'render_contador_entregas_dsft')
     echo render_contador_entregas_dsft($parametro1);
+// Entrega a la carguera de todas las cajas pendientes de un consolidado (icono
+// de OPC del listado): primero los numeros para el SI / NO y despues la
+// confirmacion. El usuario sale de la sesion, no de un parametro.
+if($funcion == 'resumen_entrega_consolidado_dsft')
+    echo resumen_entrega_consolidado_dsft($parametro1);
+if($funcion == 'confirmar_entrega_consolidado_dsft')
+    echo confirmar_entrega_consolidado_dsft($parametro1, (int)$_SESSION['s_codigo']);
 
 // Medidas (columnas cm) del consolidado.
 if($funcion == 'render_medidas_consolidado_dsft')
