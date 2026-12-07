@@ -1236,7 +1236,7 @@ function extraer_correos_facturas($fecha_desde, $fecha_hasta, $segundos_maximos 
          
         $service = new Google\Service\Gmail($client);
         $tz = new DateTimeZone('America/Guayaquil');
-  
+     
         // Los totales ya estan inicializados a 0 al inicio de la funcion (para
         // que esten disponibles en el catch).
         $corte_por_tiempo = false;
@@ -3546,32 +3546,31 @@ function render_pendientes_consolidado_dsft($codigo_consolidado)
     return json_encode(celdas_pendientes_dsft($conteo));
     }
 
-// AJAX: las facturas del consolidado que tienen algo pendiente, para el boton
-// PENDIENTES del detalle (expandir_facturas_pendientes() en la consola).
-// Mismas definiciones que las celdas P, F, E y G del listado
-// (resumen_pendientes_consolidados_dsft), pero por factura:
+// Pendientes de cada factura de un consolidado, con las mismas definiciones
+// que las celdas P, F, E y G del listado (resumen_pendientes_consolidados_dsft),
+// pero por factura:
 //   P = alguna linea viva sin tipo de producto;
 //   F = finca sin confirmar;
 //   E = alguna caja sin entregar a la carguera;
 //   G = alguna caja sin guia.
-// Se calcula en cada clic, para que siempre este al dia. Es una sola consulta
-// agrupada por factura: el LEFT JOIN a las lineas vivas deja tambien las
-// facturas sin lineas (cuentan para F). Igual que en el listado, las lineas se
-// cuentan con COUNT(DISTINCT CODIGO) y las cajas con COUNT(DISTINCT
-// factura-caja), asi el JOIN a caja_factura_finca no infla nada; una caja sin
-// fila en caja_factura_finca cuenta como no entregada y sin guia. SINFINCA va
-// con MAX() aunque es el mismo valor en todo el grupo, para que la consulta
-// sirva con ONLY_FULL_GROUP_BY.
-// Devuelve JSON {"FACTURAS": [{"CODIGO": 12, "PENDIENTES": "FE"}, ...]} solo
-// con las facturas que tienen algo pendiente (y las letras de lo que les
-// falta), o {"ERROR": "..."} si el consolidado no es valido o falla la consulta.
-function facturas_pendientes_consolidado_dsft($codigo_consolidado)
+// Es una sola consulta agrupada por factura para todo el consolidado (nunca
+// una por tarjeta): el LEFT JOIN a las lineas vivas deja tambien las facturas
+// sin lineas (cuentan para F). Igual que en el listado, las lineas se cuentan
+// con COUNT(DISTINCT CODIGO) y las cajas con COUNT(DISTINCT factura-caja), asi
+// el JOIN a caja_factura_finca no infla nada; una caja sin fila en
+// caja_factura_finca cuenta como no entregada y sin guia. SINFINCA va con
+// MAX() aunque es el mismo valor en todo el grupo, para que la consulta sirva
+// con ONLY_FULL_GROUP_BY.
+// Devuelve, por codigo de factura (todas las del consolidado): PENDIENTES (las
+// letras de lo que falta, "" si nada) y TITULO (el title del nombre en la
+// cabecera de la tarjeta: "Pendiente: producto (3 lineas), finca, entrega (2
+// cajas), guia (2 cajas)" o "Todo listo"; en la tarjeta va debajo del nombre
+// completo de la factura). false si falla la consulta.
+function pendientes_por_factura_dsft($codigo_consolidado)
     {
     global $link;
     mysqli_report(MYSQLI_REPORT_OFF);
     $codigo_consolidado = (int)$codigo_consolidado;
-    if($codigo_consolidado <= 0)
-        return json_encode(array("ERROR" => "Consolidado inválido"));
 
     $sql = "SELECT
         ff.CODIGO AS CODIGO,
@@ -3591,27 +3590,80 @@ function facturas_pendientes_consolidado_dsft($codigo_consolidado)
         GROUP BY ff.CODIGO";
     $resultado = mysqli_query($link, $sql);
     if(!$resultado)
-        return json_encode(array("ERROR" => "No se pudieron calcular los pendientes"));
+        return false;
 
-    $facturas     = array();
+    $pendientes   = array();
     $numero_filas = mysqli_num_rows($resultado);
     for($i=1; $i<=$numero_filas; $i++)
         {
-        $fila       = mysqli_fetch_assoc($resultado);
-        $cajas      = (int)$fila["CAJAS"];
-        $pendientes = "";
-        if((int)$fila["LINEASSINPRODUCTO"] > 0)
-            $pendientes .= "P";
+        $fila            = mysqli_fetch_assoc($resultado);
+        $lineas_sin_tipo = (int)$fila["LINEASSINPRODUCTO"];
+        $cajas           = (int)$fila["CAJAS"];
+        $sin_entregar    = $cajas - (int)$fila["ENTREGADAS"];
+        $sin_guia        = $cajas - (int)$fila["CONGUIA"];
+        $letras          = "";
+        $partes          = array();
+        if($lineas_sin_tipo > 0)
+            {
+            $letras  .= "P";
+            $partes[] = "producto (".(($lineas_sin_tipo == 1) ? "1 línea" : $lineas_sin_tipo." líneas").")";
+            }
         if((int)$fila["SINFINCA"] > 0)
-            $pendientes .= "F";
-        if((int)$fila["ENTREGADAS"] < $cajas)
-            $pendientes .= "E";
-        if((int)$fila["CONGUIA"] < $cajas)
-            $pendientes .= "G";
-        if($pendientes != "")
-            $facturas[] = array("CODIGO" => (int)$fila["CODIGO"], "PENDIENTES" => $pendientes);
+            {
+            $letras  .= "F";
+            $partes[] = "finca";
+            }
+        if($sin_entregar > 0)
+            {
+            $letras  .= "E";
+            $partes[] = "entrega (".(($sin_entregar == 1) ? "1 caja" : $sin_entregar." cajas").")";
+            }
+        if($sin_guia > 0)
+            {
+            $letras  .= "G";
+            $partes[] = "guía (".(($sin_guia == 1) ? "1 caja" : $sin_guia." cajas").")";
+            }
+        $pendientes[(int)$fila["CODIGO"]] = array(
+            "PENDIENTES" => $letras,
+            "TITULO"     => ($letras == "") ? "Todo listo" : "Pendiente: ".implode(", ", $partes)
+            );
         }
-    return json_encode(array("FACTURAS" => $facturas));
+    return $pendientes;
+    }
+
+// AJAX: los pendientes de las facturas del consolidado (pendientes_por_factura_dsft),
+// en una sola llamada para todo el consolidado. Lo usan el boton PENDIENTES del
+// detalle (expandir_facturas_pendientes() en la consola) y el repintado del
+// nombre de cada tarjeta, rojo o verde (actualizar_estado_tarjetas()). Se
+// calcula en cada llamada, para que siempre este al dia.
+// Devuelve JSON {"FACTURAS": [{"CODIGO": 12, "PENDIENTES": "FE", "TITULO":
+// "Pendiente: ..."}, ...], "LISTAS": [{"CODIGO": 13, "TITULO": "Todo listo"},
+// ...]}: en FACTURAS las que tienen algo pendiente (con las letras de lo que
+// les falta) y en LISTAS las que no. {"ERROR": "..."} si el consolidado no es
+// valido o falla la consulta.
+function facturas_pendientes_consolidado_dsft($codigo_consolidado)
+    {
+    $codigo_consolidado = (int)$codigo_consolidado;
+    if($codigo_consolidado <= 0)
+        return json_encode(array("ERROR" => "Consolidado inválido"));
+
+    $pendientes = pendientes_por_factura_dsft($codigo_consolidado);
+    if($pendientes === false)
+        return json_encode(array("ERROR" => "No se pudieron calcular los pendientes"));
+
+    $facturas       = array();
+    $listas         = array();
+    $codigos        = array_keys($pendientes);
+    $total_facturas = count($codigos);
+    for($i=1; $i<=$total_facturas; $i++)
+        {
+        $codigo = $codigos[$i-1];
+        if($pendientes[$codigo]["PENDIENTES"] != "")
+            $facturas[] = array("CODIGO" => $codigo, "PENDIENTES" => $pendientes[$codigo]["PENDIENTES"], "TITULO" => $pendientes[$codigo]["TITULO"]);
+        else
+            $listas[] = array("CODIGO" => $codigo, "TITULO" => $pendientes[$codigo]["TITULO"]);
+        }
+    return json_encode(array("FACTURAS" => $facturas, "LISTAS" => $listas));
     }
 
 // Devuelve un consolidado como JSON para llenar el formulario.
@@ -3842,6 +3894,10 @@ function detalle_consolidado_dsft($codigo_consolidado)
     $total_ff = mysqli_num_rows($res_ff);
     $html     = "";
 
+    // Pendientes de todas las facturas, en una sola consulta: pintan el nombre
+    // de cada tarjeta en rojo o verde (ver la cabecera mas abajo).
+    $pendientes = pendientes_por_factura_dsft($codigo_consolidado);
+
     // Linea sobre las tarjetas: cuantas facturas hay y, pegados al texto, tres
     // botones (funciones de la consola):
     //   PENDIENTES: expande solo las facturas con algo pendiente y contrae las
@@ -3942,46 +3998,83 @@ function detalle_consolidado_dsft($codigo_consolidado)
             $btn_tipo_color = "#88010e";
             }
 
-        // LINEA 1: titulo factura + iconos PDF/regenerar + select de finca a la derecha.
         // Descripcion compacta para el dialog de "Quitar factura".
         $descripcion_factura = addslashes($nfac.' - '.$finca);
 
-        $html .= '<div style="background:#f2f2f2; padding:8px 12px; margin-top:10px; border:1px solid #ccc; border-radius:4px 4px 0 0; font-weight:bold; font-size:13px; color:#88010e; overflow:hidden;">';
-        $html .= '<div style="float:right; display:flex; align-items:center; gap:4px;">';
+        // Nombre en rojo (el de siempre) si la factura tiene algo pendiente y
+        // en verde si esta todo listo. El title lleva el nombre completo (en
+        // pantalla puede quedar acortado con "...") y, debajo, que falta. Sin
+        // dato (la consulta fallo): rojo y solo el nombre. La consola lo
+        // repinta sin recargar (actualizar_estado_tarjetas) con el nombre que
+        // queda en data-nombre.
+        $nombre_completo = "FACTURA ".(string)$ff["NUMEROFACTURA"]." - ".(string)$ff["FINCA"];
+        $color_nombre    = "#88010e";
+        $titulo_nombre   = $nombre_completo;
+        if(is_array($pendientes) && isset($pendientes[$codigo_ff]))
+            {
+            if($pendientes[$codigo_ff]["PENDIENTES"] == "")
+                $color_nombre = "#2e7d32";
+            $titulo_nombre = $nombre_completo."\n".$pendientes[$codigo_ff]["TITULO"];
+            }
+
+        // CABECERA de la tarjeta, en dos lineas que quedan a la vista aunque la
+        // tarjeta este contraida (estan fuera de id_contenido_factura_):
+        //   linea 1: flecha, codigo, "FACTURA <numero> - <finca>", contador de
+        //            entregas e iconos (PDF, regenerar, los dos camiones, # y
+        //            basurero), sin partirse: si no entra, el nombre se acorta
+        //            con "..." y los iconos quedan juntos;
+        //   linea 2: confirmar tipo de producto y finca, cada uno con su
+        //            etiqueta, su select, el boton Confirmar/Cambiar y el
+        //            basurero.
+        $html .= '<div style="background:#f2f2f2; padding:6px 12px; margin-top:10px; border:1px solid #ccc; border-radius:4px 4px 0 0; font-weight:bold; font-size:13px; color:#88010e;">';
+        // LINEA 1.
+        $html .= '<div style="display:flex; align-items:center; white-space:nowrap;">';
+        // Icono toggle al inicio: minimiza/expande el contenido de la tarjeta.
+        $html .= '<a onclick="toggle_tarjeta_factura('.$codigo_ff.');" style="cursor:pointer; color:#88010e; margin-right:6px; flex-shrink:0;" title="Minimizar/Expandir"><i id="id_toggle_icon_'.$codigo_ff.'" class="icon-arrow-up"></i></a>';
+        $html .= '<span style="color:#333; flex-shrink:0;">'.$codigo_ff.'</span>';
+        $html .= '<span style="color:#333; flex-shrink:0; margin:0 4px;">-</span>';
+        $html .= '<span id="id_nombre_factura_'.$codigo_ff.'" style="color:'.$color_nombre.'; overflow:hidden; text-overflow:ellipsis; min-width:0;"'
+            .' data-nombre="'.htmlspecialchars($nombre_completo, ENT_QUOTES, "UTF-8").'"'
+            .' title="'.htmlspecialchars($titulo_nombre, ENT_QUOTES, "UTF-8").'">FACTURA <strong>'.$nfac.' - '.$finca.'</strong></span>';
+        $html .= '<span style="display:flex; align-items:center; flex-shrink:0;">';
+        // Contador de cajas entregadas. Vive FUERA del grid, asi que el JS lo
+        // refresca aparte cada vez que recarga el grid de esta factura.
+        $html .= '<span id="id_entregadas_'.$codigo_ff.'" style="font-weight:normal; font-size:11px; margin-left:8px;">'.render_contador_entregas_dsft($codigo_ff).'</span>';
+        if($es_pdf && $codigo_adj > 0)
+            $html .= '<a onclick="ver_pdf_consolidado('.$codigo_adj.', \''.$nombre_adj.'\', '.$codigo_ff.');" style="cursor:pointer; margin-left:10px;" title="Ver PDF original"><i class="icon-file-pdf" style="color:#88010e;"></i></a>';
+        // Icono regenerar: solo si hay adjunto asociado.
+        if($codigo_adj > 0)
+            $html .= '<a onclick="regenerar_factura('.$codigo_ff.', '.$codigo_adj.', \''.$nombre_adj.'\');" style="cursor:pointer; color:#d4890e; margin-left:8px;" title="Regenerar factura (volver a procesar con IA)"><i class="icon-loop"></i></a>';
+        // Entrega de la factura COMPLETA: confirmar / desconfirmar todas las
+        // cajas de una vez. Las dos piden confirmacion SI / NO en el JS.
+        $html .= '<a onclick="confirmar_entrega_factura('.$codigo_ff.', this);" style="cursor:pointer; color:#2e7d32; margin-left:8px;" title="Confirmar entrega de todas las cajas"><i class="icon-shipping"></i></a>';
+        $html .= '<a onclick="desconfirmar_entrega_factura('.$codigo_ff.', this);" style="cursor:pointer; color:#c62828; margin-left:6px;" title="Desconfirmar todas las cajas"><i class="icon-shipping"></i></a>';
+        // Guia (AWB) de toda la factura. Va en su propio span porque el JS lo
+        // refresca aparte: vive fuera del grid, igual que el contador.
+        $html .= '<span id="id_guia_factura_'.$codigo_ff.'" style="margin-left:4px;">'.render_icono_guia_factura_dsft($codigo_ff, $codigo_consolidado).'</span>';
+        // Icono quitar: desasocia la factura del consolidado (no la borra).
+        $html .= '<a onclick="quitar_factura_consolidado('.$codigo_ff.', \''.$descripcion_factura.'\');" style="cursor:pointer; color:#88010e; margin-left:8px;" title="Quitar factura de este consolidado"><i class="icon-remove"></i></a>';
+        $html .= '</span>';
+        $html .= '</div>';
+        // LINEA 2: confirmar tipo de producto y finca.
+        $html .= '<div style="display:flex; align-items:center; flex-wrap:wrap; gap:4px 16px; margin-top:5px; margin-left:20px; font-weight:normal; font-size:11px; color:#555;">';
+        $html .= '<span style="display:inline-flex; align-items:center; gap:4px; white-space:nowrap;">Producto:';
         $html .= '<select id="id_select_tipo_'.$codigo_ff.'" style="width:150px; font-size:11px;">';
         $html .= '<option value="0">-- TIPO --</option>';
         $html .= $opciones_tipos_sel;
         $html .= '</select>';
         $html .= '<button type="button" id="id_btn_tipo_'.$codigo_ff.'" onclick="confirmar_tipo_producto('.$codigo_ff.');" style="font-size:10px; padding:2px 6px; background:'.$btn_tipo_color.'; color:#fff; border:none; border-radius:3px; cursor:pointer;">'.$btn_tipo_texto.'</button>';
         $html .= render_quitar_confirmado_dsft("tipo", $codigo_ff, $tipo_persistido > 0);
-        $html .= '<span style="color:#ccc; margin:0 4px;">|</span>';
+        $html .= '</span>';
+        $html .= '<span style="display:inline-flex; align-items:center; gap:4px; white-space:nowrap;">Finca:';
         $html .= '<select id="id_select_finca_'.$codigo_ff.'" style="width:220px; font-size:11px;">';
         $html .= '<option value="0">-- CONFIRMAR FINCA --</option>';
         $html .= $opciones_seleccionadas;
         $html .= '</select>';
         $html .= '<button type="button" id="id_btn_finca_'.$codigo_ff.'" onclick="confirmar_finca('.$codigo_ff.');" style="font-size:11px; padding:2px 8px; background:'.$btn_color.'; color:#fff; border:none; border-radius:3px; cursor:pointer;">'.$btn_texto.'</button>';
         $html .= render_quitar_confirmado_dsft("finca", $codigo_ff, $codigo_finca_persistido > 0);
+        $html .= '</span>';
         $html .= '</div>';
-        // Icono toggle al inicio: minimiza/expande el contenido de la tarjeta.
-        $html .= '<a onclick="toggle_tarjeta_factura('.$codigo_ff.');" style="cursor:pointer; color:#88010e; margin-right:6px;" title="Minimizar/Expandir"><i id="id_toggle_icon_'.$codigo_ff.'" class="icon-arrow-up"></i></a>';
-        $html .= '<span style="color:#333;">'.$codigo_ff.'</span> - FACTURA <strong>'.$nfac.' - '.$finca.'</strong>';
-        // Contador de cajas entregadas. Vive FUERA del grid, asi que el JS lo
-        // refresca aparte cada vez que recarga el grid de esta factura.
-        $html .= ' <span id="id_entregadas_'.$codigo_ff.'" style="font-weight:normal; font-size:11px; margin-left:8px;">'.render_contador_entregas_dsft($codigo_ff).'</span>';
-        if($es_pdf && $codigo_adj > 0)
-            $html .= ' <a onclick="ver_pdf_consolidado('.$codigo_adj.', \''.$nombre_adj.'\', '.$codigo_ff.');" style="cursor:pointer; margin-left:10px;" title="Ver PDF original"><i class="icon-file-pdf" style="color:#88010e;"></i></a>';
-        // Icono regenerar: solo si hay adjunto asociado.
-        if($codigo_adj > 0)
-            $html .= ' <a onclick="regenerar_factura('.$codigo_ff.', '.$codigo_adj.', \''.$nombre_adj.'\');" style="cursor:pointer; color:#d4890e; margin-left:8px;" title="Regenerar factura (volver a procesar con IA)"><i class="icon-loop"></i></a>';
-        // Entrega de la factura COMPLETA: confirmar / desconfirmar todas las
-        // cajas de una vez. Las dos piden confirmacion SI / NO en el JS.
-        $html .= ' <a onclick="confirmar_entrega_factura('.$codigo_ff.', this);" style="cursor:pointer; color:#2e7d32; margin-left:8px;" title="Confirmar entrega de todas las cajas"><i class="icon-shipping"></i></a>';
-        $html .= ' <a onclick="desconfirmar_entrega_factura('.$codigo_ff.', this);" style="cursor:pointer; color:#c62828; margin-left:6px;" title="Desconfirmar todas las cajas"><i class="icon-shipping"></i></a>';
-        // Guia (AWB) de toda la factura. Va en su propio span porque el JS lo
-        // refresca aparte: vive fuera del grid, igual que el contador.
-        $html .= ' <span id="id_guia_factura_'.$codigo_ff.'">'.render_icono_guia_factura_dsft($codigo_ff, $codigo_consolidado).'</span>';
-        // Icono quitar: desasocia la factura del consolidado (no la borra).
-        $html .= ' <a onclick="quitar_factura_consolidado('.$codigo_ff.', \''.$descripcion_factura.'\');" style="cursor:pointer; color:#88010e; margin-left:8px;" title="Quitar factura de este consolidado"><i class="icon-remove"></i></a>';
         $html .= '</div>';
 
         // Contenido colapsable: metadata + flex grid/PDF. Los totales quedan FUERA.
@@ -7948,9 +8041,10 @@ function ultimos_packings_consolidado_dsft($codigo_consolidado)
     }
 
 // Celda ULTIMO PACKING de una guia. Sin packing: "Sin generar". Con packing:
-// fecha y hora (Ecuador) y usuario, con el title "N cajas", y los iconos para
-// descargar el Excel y el PDF guardados, con los colores del menu de formato.
-// Si ese archivo no esta (por ejemplo, si la conversion a PDF fallo), su icono
+// fecha y hora (Ecuador) y usuario, con el title "N cajas", y los iconos del
+// Excel guardado (se descarga) y del PDF guardado (se abre en una pestana
+// nueva: enlace con target _blank), con los colores del menu de formato. Si
+// ese archivo no esta (por ejemplo, si la conversion a PDF fallo), su icono
 // queda en gris y sin accion.
 function celda_ultimo_packing_dsft($packing)
     {
@@ -7975,7 +8069,7 @@ function celda_ultimo_packing_dsft($packing)
     else
         $html .= ' <i class="icon-file-excel" style="color:#ccc;" title="Sin Excel"></i>';
     if(isset($packing["PDF"]) && (int)$packing["PDF"] == 1)
-        $html .= ' <a onclick="descargar_packing_guia('.$codigo_packing.', \'pdf\', this);" style="cursor:pointer; color:#88010e;" title="Descargar el PDF"><i class="icon-file-pdf"></i></a>';
+        $html .= ' <a href="funciones_ajax.php?funcion=descargar_packing_guia_dsft&amp;parametro1='.$codigo_packing.'&amp;parametro2=pdf" target="_blank" style="color:#88010e;" title="Abrir el PDF"><i class="icon-file-pdf"></i></a>';
     else
         $html .= ' <i class="icon-file-pdf" style="color:#ccc;" title="Sin PDF: no se pudo generar"></i>';
     return $html;
@@ -8732,9 +8826,9 @@ function cabecera_excel_consolidado_dsft($spreadsheet, $sheet, $cabecera)
 // seccion (RESUMEN: PRODUCTO, FULLES, PIEZAS, TALLOS y COSTO) y las filas con
 // relleno de color (RELLENOS), que el fondo blanco pisa y hay que volver a
 // pintar al cerrar la hoja.
-// $fb_exacto: el total de FB de cada seccion va como numero exacto (1.25). Sin
-// el, como siempre en el Excel del consolidado: con un decimal (1.3).
-function secciones_excel_consolidado_dsft($sheet, $grupos, $cms, $columnas, $fila_actual, $fb_exacto = false)
+// El total de FB de cada seccion va como numero exacto, mostrado con 2
+// decimales (1.25, 2.00): asi suma igual que las lineas.
+function secciones_excel_consolidado_dsft($sheet, $grupos, $cms, $columnas, $fila_actual)
     {
     $indice_primera_cm = 4;
     $total_cms         = count($cms);
@@ -8856,10 +8950,8 @@ function secciones_excel_consolidado_dsft($sheet, $grupos, $cms, $columnas, $fil
 
         // Fila TOTAL de la seccion.
         $sheet->setCellValue('A'.$fila_actual, 'TOTAL');
-        if($fb_exacto)
-            $sheet->setCellValue('B'.$fila_actual, $total_fb);
-        else
-            $sheet->setCellValue('B'.$fila_actual, number_format($total_fb, 1));
+        $sheet->setCellValue('B'.$fila_actual, $total_fb);
+        $sheet->getStyle('B'.$fila_actual)->getNumberFormat()->setFormatCode('0.00');
         for($tc=1; $tc<=$total_cms; $tc++)
             {
             $col_cm = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($indice_primera_cm + $tc - 1);
@@ -9064,7 +9156,7 @@ function generar_consolidado_dsft($codigo_consolidado, $formato = "xlsx")
         INNER JOIN factura_finca ff ON d.CODIGOFACTURAFINCA = ff.CODIGO
         WHERE ff.CODIGOCONSOLIDADO = ".$codigo_consolidado."
           AND d.ESTADO >= 0
-        ORDER BY ORDENGRUPO, d.PRODUCTO, ff.FINCA, d.NUMEROCAJA, d.INDICELINEA";
+        ORDER BY ORDENGRUPO, d.PRODUCTO, ff.FINCA, d.CODIGOFACTURAFINCA, d.NUMEROCAJA, d.INDICELINEA, d.CODIGO";
     $res_det   = mysqli_query($link, $sql_det);
     $total_det = ($res_det) ? mysqli_num_rows($res_det) : 0;
 
@@ -9082,11 +9174,18 @@ function generar_consolidado_dsft($codigo_consolidado, $formato = "xlsx")
         }
 
     // Secciones para secciones_excel_consolidado_dsft, con el titulo en ingles
-    // y el FB de cada linea como siempre en este Excel: dentro de cada seccion,
-    // la primera linea de cada NUMEROCAJA lleva la fraccion de full box segun su
-    // tipo de caja y cuenta como pieza.
+    // y el FB de cada linea, como en el packing: la primera linea de cada caja
+    // lleva la fraccion de full box segun su tipo de caja y cuenta como pieza,
+    // una sola vez en todo el Excel. Una caja mixta (lineas de dos productos)
+    // lleva su FB en la primera seccion donde aparece, en el orden en que se
+    // muestran. La caja es la factura + el numero de caja: dos facturas de la
+    // misma finca (o dos fincas seguidas) pueden traer el mismo numero de caja,
+    // y cada una lleva su FB. La consulta ordena por factura dentro de la
+    // finca, para que sus lineas no se mezclen. Las lineas sin numero de caja
+    // de una factura cuentan como una caja.
     $titulos_producto = titulos_producto_excel_dsft();
     $grupos_excel     = array();
+    $cajas_vistas     = array();
     $keys_grupos      = array_keys($grupos);
     $total_grupos     = count($keys_grupos);
     for($g=1; $g<=$total_grupos; $g++)
@@ -9094,19 +9193,18 @@ function generar_consolidado_dsft($codigo_consolidado, $formato = "xlsx")
         $nombre_grupo  = $keys_grupos[$g-1];
         $lineas        = $grupos[$nombre_grupo];
         $total_lineas  = count($lineas);
-        $caja_anterior = -1;
         for($l=1; $l<=$total_lineas; $l++)
             {
-            $num_caja = (int)$lineas[$l-1]["NUMEROCAJA"];
+            $clave_caja = (int)$lineas[$l-1]["CODIGOFACTURAFINCA"]."-".(int)$lineas[$l-1]["NUMEROCAJA"];
             $lineas[$l-1]["FB"]    = "";
             $lineas[$l-1]["PIEZA"] = 0;
-            if($num_caja != $caja_anterior)
+            if(!isset($cajas_vistas[$clave_caja]))
                 {
                 $fraccion = _fb_por_tipo_caja_fc($lineas[$l-1]["TIPOCAJA"]);
                 if($fraccion > 0)
                     $lineas[$l-1]["FB"] = $fraccion;
                 $lineas[$l-1]["PIEZA"] = 1;
-                $caja_anterior = $num_caja;
+                $cajas_vistas[$clave_caja] = 1;
                 }
             }
         $grupos_excel[$g] = array(
@@ -9182,7 +9280,8 @@ function generar_consolidado_dsft($codigo_consolidado, $formato = "xlsx")
         $sheet->mergeCells('A'.$fila_actual.':C'.$fila_actual);
         $sheet->setCellValue('A'.$fila_actual, $rg['PRODUCTO']);
         $sheet->mergeCells('D'.$fila_actual.':E'.$fila_actual);
-        $sheet->setCellValue('D'.$fila_actual, number_format($rg['FULLES'], 1));
+        $sheet->setCellValue('D'.$fila_actual, $rg['FULLES']);
+        $sheet->getStyle('D'.$fila_actual)->getNumberFormat()->setFormatCode('0.00');
         $sheet->mergeCells('F'.$fila_actual.':G'.$fila_actual);
         $sheet->setCellValue('F'.$fila_actual, $rg['PIEZAS']);
         $sheet->mergeCells('H'.$fila_actual.':I'.$fila_actual);
@@ -9214,7 +9313,8 @@ function generar_consolidado_dsft($codigo_consolidado, $formato = "xlsx")
     $sheet->mergeCells('A'.$fila_actual.':C'.$fila_actual);
     $sheet->setCellValue('A'.$fila_actual, 'TOTAL');
     $sheet->mergeCells('D'.$fila_actual.':E'.$fila_actual);
-    $sheet->setCellValue('D'.$fila_actual, number_format($super_fulles, 1));
+    $sheet->setCellValue('D'.$fila_actual, $super_fulles);
+    $sheet->getStyle('D'.$fila_actual)->getNumberFormat()->setFormatCode('0.00');
     $sheet->mergeCells('F'.$fila_actual.':G'.$fila_actual);
     $sheet->setCellValue('F'.$fila_actual, $super_piezas);
     $sheet->mergeCells('H'.$fila_actual.':I'.$fila_actual);
@@ -9538,8 +9638,9 @@ function armar_excel_packing_dsft($codigo_consolidado, $datos)
         "AWBTEXTO" => true
         ));
 
-    // El total de FB de cada seccion va exacto, para que cuadre con TOTAL FULL.
-    $secciones   = secciones_excel_consolidado_dsft($sheet, $datos["GRUPOS"], $cms, $columnas, 9, true);
+    // El total de FB de cada seccion va exacto (con 2 decimales a la vista),
+    // para que cuadre con TOTAL FULL.
+    $secciones   = secciones_excel_consolidado_dsft($sheet, $datos["GRUPOS"], $cms, $columnas, 9);
     $fila_actual = $secciones["FILA"];
     $rellenos    = $secciones["RELLENOS"];
     $resumen     = $secciones["RESUMEN"];
@@ -9756,10 +9857,12 @@ function generar_packing_guia_dsft($codigo_consolidado, $codigo_guia, $codigo_us
         ));
     }
 
-// Descarga de un packing guardado (iconos de ULTIMO PACKING y descarga despues
-// de generar): devuelve el archivo tal cual se guardo, con su nombre. Es la
-// unica consulta que lee las columnas de archivo. La protege la sesion del
-// dispatch. Escribe los headers y el archivo; no devuelve nada.
+// Archivo de un packing guardado (iconos de ULTIMO PACKING y entrega despues
+// de generar): devuelve el archivo tal cual se guardo, con su nombre. El PDF va
+// "inline", para verlo en una pestana nueva del navegador; el Excel, como
+// adjunto, se descarga. Es la unica consulta que lee las columnas de archivo.
+// La protege la sesion del dispatch. Escribe los headers y el archivo; no
+// devuelve nada.
 function descargar_packing_guia_dsft($codigo_packing, $formato)
     {
     global $link;
@@ -9801,10 +9904,15 @@ function descargar_packing_guia_dsft($codigo_packing, $formato)
     if($nombre == "")
         $nombre = "packing_".$codigo_packing;
     if($formato == "pdf")
+        {
         header('Content-Type: application/pdf');
+        header('Content-Disposition: inline; filename="'.$nombre.'.pdf"');
+        }
     else
+        {
         header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-    header('Content-Disposition: attachment; filename="'.$nombre.'.'.$formato.'"');
+        header('Content-Disposition: attachment; filename="'.$nombre.'.xlsx"');
+        }
     header('Content-Length: '.strlen($archivo));
     header('Cache-Control: max-age=0');
     echo $archivo;
@@ -10060,22 +10168,36 @@ function crear_factura_cliente_nueva_dsft($codigo_consolidado, $codigo_usuario =
     $codigo_factura_cliente = (int)mysqli_insert_id($link);
 
     // 5) Copiar todas las lineas del consolidado a detalle_factura_cliente.
-    $sql_det = "SELECT d.CODIGOTIPOPRODUCTO AS CODIGOTIPOPRODUCTO,
+    // Mismo orden que el Excel del consolidado: secciones por ORDENGRUPO
+    // (tipo_producto.CAMPOE1, 99 si el PRODUCTO no matchea ningun tipo) y
+    // PRODUCTO, y las cajas de cada factura juntas (factura dentro de la
+    // finca): dos facturas de la misma finca pueden traer el mismo numero de
+    // caja.
+    $sql_det = "SELECT d.CODIGOFACTURAFINCA AS CODIGOFACTURAFINCA,
+        d.CODIGOTIPOPRODUCTO AS CODIGOTIPOPRODUCTO,
         d.PRODUCTO AS PRODUCTO, d.VARIEDAD AS VARIEDAD, d.LARGO AS LARGO,
         d.GRADO AS GRADO, d.TALLOSTOTAL AS TALLOSTOTAL,
         d.PRECIOUNITARIO AS PRECIOUNITARIO, d.PRECIOTOTAL AS PRECIOTOTAL,
         d.NUMEROCAJA AS NUMEROCAJA, d.TIPOCAJA AS TIPOCAJA, d.INDICELINEA AS INDICELINEA,
-        ff.FINCA AS FINCA
+        ff.FINCA AS FINCA,
+        COALESCE((
+            SELECT MIN(tp.CAMPOE1)
+            FROM tipo_producto tp
+            WHERE UPPER(TRIM(tp.NOMBRE)) = UPPER(TRIM(d.PRODUCTO))
+               OR UPPER(TRIM(tp.NOMBREINGLES)) = UPPER(TRIM(d.PRODUCTO))
+               OR UPPER(TRIM(tp.NOMBRE)) LIKE CONCAT(UPPER(TRIM(d.PRODUCTO)), '%')
+               OR UPPER(TRIM(tp.NOMBREINGLES)) LIKE CONCAT(UPPER(TRIM(d.PRODUCTO)), '%')
+        ), 99) AS ORDENGRUPO
         FROM detalle_factura_finca d
         INNER JOIN factura_finca ff ON d.CODIGOFACTURAFINCA = ff.CODIGO
         WHERE ff.CODIGOCONSOLIDADO = ".$codigo_consolidado."
           AND d.ESTADO >= 0
-        ORDER BY d.PRODUCTO, ff.FINCA, d.NUMEROCAJA, d.INDICELINEA";
+        ORDER BY ORDENGRUPO, d.PRODUCTO, ff.FINCA, d.CODIGOFACTURAFINCA, d.NUMEROCAJA, d.INDICELINEA, d.CODIGO";
     $res_det   = mysqli_query($link, $sql_det);
     $total_det = ($res_det) ? mysqli_num_rows($res_det) : 0;
 
     $indice_global = 0;
-    $caja_key_ant  = "";
+    $cajas_vistas  = array();
     for($i=1; $i<=$total_det; $i++)
         {
         $d = mysqli_fetch_assoc($res_det);
@@ -10093,13 +10215,18 @@ function crear_factura_cliente_nueva_dsft($codigo_consolidado, $codigo_usuario =
         $num_caja    = (int)$d["NUMEROCAJA"];
         $tipo_caja   = mysqli_real_escape_string($link, strtoupper(trim((string)$d["TIPOCAJA"])));
 
-        // FB solo en la primera linea de cada caja (clave FINCA|NUMEROCAJA) para
-        // no sobrecontar las cajas con varias lineas de detalle.
-        $caja_key = $finca."|".$num_caja;
-        if($caja_key != $caja_key_ant)
+        // FB solo en la primera linea de cada caja, una sola vez en todo el
+        // invoice, para no sobrecontar las cajas con varias lineas de detalle
+        // ni las cajas mixtas (lineas de dos productos: el FB queda en la
+        // primera seccion donde aparece). Igual que el Excel del consolidado y
+        // el packing: la caja es la factura + el numero de caja (no la finca +
+        // el numero, que confunde dos facturas de la misma finca con el mismo
+        // numero de caja).
+        $clave_caja = (int)$d["CODIGOFACTURAFINCA"]."-".$num_caja;
+        if(!isset($cajas_vistas[$clave_caja]))
             {
-            $fb           = _fb_por_tipo_caja_fc($d["TIPOCAJA"]);
-            $caja_key_ant = $caja_key;
+            $fb = _fb_por_tipo_caja_fc($d["TIPOCAJA"]);
+            $cajas_vistas[$clave_caja] = 1;
             }
         else
             {
@@ -10999,8 +11126,10 @@ function generar_excel_factura_cliente_dsft($codigo_factura_cliente, $formato = 
             }
 
         // Fila TOTAL de la seccion: la SUMA de FB va en la columna A (FB), sin la
-        // palabra "TOTAL". Las demas columnas mantienen sus sumas.
+        // palabra "TOTAL", con 2 decimales como en la vista del invoice. Las
+        // demas columnas mantienen sus sumas.
         $sheet->setCellValue('A'.$fila_actual, ($total_fb > 0) ? $total_fb : "");
+        $sheet->getStyle('A'.$fila_actual)->getNumberFormat()->setFormatCode('0.00');
         for($tc=0; $tc<$total_cms; $tc++)
             {
             $col_cm = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($indice_primera_cm + $tc);

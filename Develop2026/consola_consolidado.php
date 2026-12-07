@@ -167,9 +167,9 @@ textarea, input[type="text"] {
     padding: 8px 5px;        
     text-align: center;
     border-right: 1px solid white;
-    user-select: none;
+    user-select: none; 
     background-color: rgb(154, 22, 22);
-    color: white;    
+    color: white;      
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -498,11 +498,14 @@ function clic_fila_consolidado(evento, codigo)
 // esa fila no esta en pantalla (filtro de fechas), no hace nada. Las celdas se
 // buscan de nuevo al llegar la respuesta, por si el listado se redibujo antes.
 // El servidor devuelve, por letra, el contenido y el title de cada celda.
+// Tambien repinta el nombre de las tarjetas de factura del detalle (rojo o
+// verde), aunque la fila no este en pantalla.
 function actualizar_pendientes_consolidado(codigo_consolidado)
     {
     codigo_consolidado = parseInt(codigo_consolidado);
     if(!(codigo_consolidado > 0))
         return;
+    actualizar_estado_tarjetas(codigo_consolidado);
     if($("#id_pend_p_" + codigo_consolidado).length == 0)
         return;
     var url = "funciones_ajax.php?funcion=render_pendientes_consolidado_dsft"
@@ -522,6 +525,57 @@ function actualizar_pendientes_consolidado(codigo_consolidado)
                 .html(celdas[letra].HTML)
                 .attr("title", celdas[letra].TITULO);
             }
+        });
+    }
+
+// ===== Nombre de cada tarjeta de factura en rojo o verde =====
+// En la cabecera de cada tarjeta, "FACTURA <numero> - <finca>" va en rojo si
+// la factura tiene algo pendiente (P, F, E o G, por factura: las mismas
+// definiciones del boton PENDIENTES) y en verde si esta todo listo; el title
+// lleva el nombre completo y, debajo, que falta. El servidor lo dibuja al
+// armar el detalle (detalle_consolidado_dsft) y aca se repinta sin recargar.
+
+// Pinta el color y el title de las tarjetas con la respuesta de
+// facturas_pendientes_consolidado_dsft: FACTURAS (con algo pendiente) y LISTAS
+// (todo listo). Las facturas que no estan en pantalla se ignoran.
+function pintar_estado_tarjetas(datos)
+    {
+    if(!datos || !datos.FACTURAS)
+        return;
+    for(var i=1; i<=datos.FACTURAS.length; i++)
+        pintar_nombre_tarjeta(datos.FACTURAS[i-1].CODIGO, "#88010e", datos.FACTURAS[i-1].TITULO);
+    var listas = datos.LISTAS || [];
+    for(var j=1; j<=listas.length; j++)
+        pintar_nombre_tarjeta(listas[j-1].CODIGO, "#2e7d32", listas[j-1].TITULO);
+    }
+
+// El nombre de una tarjeta: color y title con el nombre completo (data-nombre,
+// lo deja el servidor) y, debajo, que falta. Igual que detalle_consolidado_dsft.
+function pintar_nombre_tarjeta(codigo_ff, color, pendientes)
+    {
+    var nombre = $("#id_nombre_factura_" + codigo_ff);
+    if(nombre.length == 0)
+        return;
+    nombre.css("color", color);
+    nombre.attr("title", nombre.attr("data-nombre") + "\n" + pendientes);
+    }
+
+// Repinta las tarjetas del consolidado que esta en el detalle, con una sola
+// llamada para todas. Si es otro consolidado o el detalle no tiene tarjetas, no
+// hace nada; si mientras tanto se abrio otro consolidado, la respuesta se
+// descarta.
+function actualizar_estado_tarjetas(codigo_consolidado)
+    {
+    codigo_consolidado = parseInt(codigo_consolidado);
+    if(!(codigo_consolidado > 0) || codigo_consolidado != global_codigo_detalle || codigos_tarjetas_factura().length == 0)
+        return;
+    var url = "funciones_ajax.php?funcion=facturas_pendientes_consolidado_dsft"
+        + "&parametro1=" + codigo_consolidado;
+    $.get(url, function(data)
+        {
+        if(codigo_consolidado != global_codigo_detalle || !data || data.charAt(0) != "{")
+            return;
+        pintar_estado_tarjetas(JSON.parse(data));
         });
     }
 
@@ -1991,7 +2045,9 @@ function toggle_menu_packing(elemento, codigo_consolidado, codigo_guia)
 // Opcion Excel o PDF del menu del bus (#071). Primero el SI / NO con los numeros
 // al dia, que se piden al servidor al hacer clic: cajas de ESTE consolidado con
 // ESA guia y lo que tengan pendiente (lineas sin tipo de producto, que salen en
-// OTRO, y cajas sin entregar a la carguera). Con SI se genera.
+// OTRO, y cajas sin entregar a la carguera). Con SI se genera. Si se eligio
+// PDF, la pestana donde se va a ver se abre en ese mismo clic de SI: abierta
+// despues de esperar la generacion, el navegador la bloquearia.
 function generar_packing_guia(codigo_consolidado, codigo_guia, formato)
     {
     var bus = $("#id_bus_packing_" + codigo_guia)[0];
@@ -2058,8 +2114,11 @@ function generar_packing_guia(codigo_consolidado, codigo_guia, formato)
                     class: 'cancelButton',
                     click: function()
                         {
+                        var pestana = null;
+                        if(formato == "pdf")
+                            pestana = abrir_pestana_espera_packing();
                         $(this).dialog("close");
-                        ejecutar_packing_guia(codigo_consolidado, codigo_guia, formato);
+                        ejecutar_packing_guia(codigo_consolidado, codigo_guia, formato, pestana);
                         }
                     },
                     {
@@ -2072,17 +2131,19 @@ function generar_packing_guia(codigo_consolidado, codigo_guia, formato)
     }
 
 // Genera el packing en el servidor (Excel + PDF por Google Drive, guardados en
-// packing_guia) y despues entrega el formato elegido con una descarga, no con
-// una ventana nueva: el navegador bloquea una ventana que se abre despues de
-// esperar. Si el PDF no se pudo generar, el Excel queda guardado igual y se
-// avisa. Al final se redibuja la seccion: ULTIMO PACKING muestra el nuevo.
-function ejecutar_packing_guia(codigo_consolidado, codigo_guia, formato)
+// packing_guia) y despues entrega el formato elegido: el Excel con una
+// descarga; el PDF, en la pestana que se abrio en el clic de SI (pestana),
+// que mientras tanto dice "Generando packing…". Si algo falla, esa pestana se
+// cierra y se avisa en la consola. Si el PDF no se pudo generar, el Excel
+// queda guardado igual y se avisa. Al final se redibuja la seccion: ULTIMO
+// PACKING muestra el nuevo.
+function ejecutar_packing_guia(codigo_consolidado, codigo_guia, formato, pestana)
     {
     $("#id_espera").show();
     var url = "funciones_ajax.php?funcion=generar_packing_guia_dsft"
         + "&parametro1=" + codigo_consolidado
         + "&parametro2=" + codigo_guia;
-    $.get(url, function(data)
+    var obj_ajax = $.get(url, function(data)
         {
         $("#id_espera").hide();
         var datos = null;
@@ -2097,6 +2158,7 @@ function ejecutar_packing_guia(codigo_consolidado, codigo_guia, formato)
         cargar_packing_guias();
         if(!datos || datos.ERROR)
             {
+            cerrar_pestana_packing(pestana);
             messageBox(datos ? datos.ERROR : "No se pudo generar el packing");
             return;
             }
@@ -2105,6 +2167,7 @@ function ejecutar_packing_guia(codigo_consolidado, codigo_guia, formato)
             {
             if(formato == "pdf")
                 {
+                cerrar_pestana_packing(pestana);
                 messageBox("El packing se generó, pero no se pudo convertir a PDF. Quedó guardado el Excel: puede descargarlo desde ÚLTIMO PACKING.");
                 return;
                 }
@@ -2112,13 +2175,79 @@ function ejecutar_packing_guia(codigo_consolidado, codigo_guia, formato)
             messageBox("Se descargó el Excel del packing. No se pudo convertir a PDF: quedó guardado solo el Excel.");
             return;
             }
+        if(formato == "pdf")
+            {
+            // El navegador no dejo abrir la pestana: el PDF quedo guardado y se
+            // abre desde ULTIMO PACKING. Si la cerro la usuaria mientras
+            // esperaba, solo se avisa que se genero.
+            if(!pestana)
+                {
+                messageBox("El packing se generó, pero el navegador no dejó abrir la pestaña del PDF. Puede abrirlo desde ÚLTIMO PACKING.");
+                return;
+                }
+            if(!pestana.closed)
+                pestana.location.href = url_packing_guia(datos.CODIGO, "pdf");
+            aviso_breve("Packing generado", bus);
+            return;
+            }
         descargar_packing_guia(datos.CODIGO, formato, bus);
         aviso_breve("Packing generado", bus);
         });
+    // Sin respuesta util del servidor: no dejar la pestana esperando. Con 401
+    // (sesion vencida) avisa el manejador global de js_sesion_dsft.js.
+    obj_ajax.fail(function(jqxhr)
+        {
+        $("#id_espera").hide();
+        cerrar_pestana_packing(pestana);
+        if(jqxhr.status != 401)
+            messageBox("No se pudo generar el packing");
+        });
     }
 
-// Descarga de un packing guardado: iconos de ULTIMO PACKING (los dibuja
-// celda_ultimo_packing_dsft) y descarga despues de generar. Va por un iframe
+// Pestana para ver el PDF del packing que se esta generando: se abre en blanco
+// con el texto "Generando packing…" y ejecutar_packing_guia la lleva al PDF
+// cuando esta listo. Devuelve la pestana, o null si el navegador no la dejo
+// abrir.
+function abrir_pestana_espera_packing()
+    {
+    var pestana = window.open("", "_blank");
+    if(!pestana)
+        return null;
+    try
+        {
+        pestana.document.write('<!DOCTYPE html><html><head><meta charset="utf-8">'
+            + '<title>Generando packing…</title></head>'
+            + '<body style="margin: 0; background-color: #ededed; font-family: Arial, sans-serif;">'
+            + '<p style="margin-top: 80px; text-align: center; font-size: 16px; font-weight: bold; color: #88010e;">Generando packing…</p>'
+            + '</body></html>');
+        pestana.document.close();
+        }
+    catch(e)
+        {
+        // Sin el texto la pestana igual sirve: solo queda en blanco.
+        }
+    return pestana;
+    }
+
+// Cierra la pestana de espera del PDF, si se abrio y sigue abierta.
+function cerrar_pestana_packing(pestana)
+    {
+    if(pestana && !pestana.closed)
+        pestana.close();
+    }
+
+// URL de un archivo guardado de un packing. El servidor manda el PDF para
+// verlo en el navegador y el Excel como adjunto, que se descarga.
+function url_packing_guia(codigo_packing, formato)
+    {
+    return "funciones_ajax.php?funcion=descargar_packing_guia_dsft"
+        + "&parametro1=" + codigo_packing
+        + "&parametro2=" + formato;
+    }
+
+// Descarga del Excel de un packing guardado: icono de Excel de ULTIMO PACKING
+// (lo dibuja celda_ultimo_packing_dsft; el de PDF es un enlace que abre una
+// pestana nueva) y entrega despues de generar en Excel. Va por un iframe
 // oculto: el servidor manda el archivo como adjunto y la pagina no se mueve.
 // El parametro extra evita que el navegador reuse una descarga anterior.
 function descargar_packing_guia(codigo_packing, formato, elemento)
@@ -2126,9 +2255,7 @@ function descargar_packing_guia(codigo_packing, formato, elemento)
     var marco = $("#id_marco_descargas");
     if(marco.length == 0)
         marco = $('<iframe id="id_marco_descargas" style="display: none;"></iframe>').appendTo("body");
-    marco.attr("src", "funciones_ajax.php?funcion=descargar_packing_guia_dsft"
-        + "&parametro1=" + codigo_packing
-        + "&parametro2=" + formato
+    marco.attr("src", url_packing_guia(codigo_packing, formato)
         + "&t=" + (new Date()).getTime());
     }
 
@@ -2797,7 +2924,8 @@ function contraer_todas_facturas()
 // factura), asi esta al dia aunque algo haya cambiado desde que se abrio el
 // detalle. Si ninguna factura en pantalla tiene pendientes, quedan todas
 // contraidas y se avisa junto al boton. Si mientras tanto se abrio otro
-// consolidado, la respuesta se descarta.
+// consolidado, la respuesta se descarta. Con la misma respuesta repinta el
+// nombre de las tarjetas (rojo o verde).
 function expandir_facturas_pendientes(codigo_consolidado)
     {
     codigo_consolidado = parseInt(codigo_consolidado);
@@ -2822,6 +2950,7 @@ function expandir_facturas_pendientes(codigo_consolidado)
             messageBox(datos.ERROR);
             return;
             }
+        pintar_estado_tarjetas(datos);
         var con_pendientes = [];
         for(var i=1; i<=datos.FACTURAS.length; i++)
             con_pendientes.push(String(datos.FACTURAS[i-1].CODIGO));
@@ -3790,7 +3919,7 @@ $(document).ready(function()
         <ul>
             <li>Clic en cualquier parte de una fila abre ese consolidado: sus datos a la derecha y sus facturas abajo. Los íconos de OPC hacen cada uno lo suyo.</li>
             <li>Clic otra vez en la fila abierta: contrae o expande todas sus facturas.</li>
-            <li>En el detalle: <strong>PENDIENTES</strong> expande solo las facturas con algo pendiente; <strong>EXPANDIR</strong> y <strong>CONTRAER</strong>, todas.</li>
+            <li>En el detalle: <strong>PENDIENTES</strong> expande solo las facturas con algo pendiente; <strong>EXPANDIR</strong> y <strong>CONTRAER</strong>, todas. El nombre de cada factura sale en rojo si le falta algo y en verde si está todo listo; al pasar el mouse se ve qué falta.</li>
             <li>La fila abierta queda marcada.</li>
         </ul>
     </div>
