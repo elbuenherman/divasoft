@@ -161,7 +161,7 @@ textarea, input[type="text"] {
     position: sticky;  
     top: 0;
     z-index: 5;   
-    }    
+    }     
 .grid_consolidados thead th {
     font-size: 11px;
     padding: 8px 5px;        
