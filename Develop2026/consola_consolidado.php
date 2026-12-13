@@ -9,6 +9,8 @@ $usuario_web = $_SESSION['s_codigo'];
    
 $fecha_hoy      = date("Y-m-d");
 $fecha_hora_hoy = date("Y-m-d H:i:s");
+// Titulo de la pestana: css_v4.php lo define recien despues del <title>.
+$titulo_hoja    = "DIVASOFT";
 
 // Conectar a la BD para cargar los catalogos inline en los Select2.
 $link = mysqli_connect($ip_bd, $usuario_bd, $password_bd, $instancia_bd);
@@ -124,7 +126,7 @@ if($res_tipos_js)
 <link href="css/select2.min.css" rel="stylesheet" />
 <script src="js/select2.min.js"></script>
 <!-- JS compartido con otras consolas: aviso breve y selector de guias. -->
-<script src="js_comun_dsft.js?v=20261206b"></script>
+<script src="js_comun_dsft.js?v=20261212"></script>
 <style>
 body.metro {
     background-color: #edededff !important;
@@ -166,7 +168,7 @@ textarea, input[type="text"] {
     font-size: 11px;
     padding: 8px 5px;        
     text-align: center;
-    border-right: 1px solid white;
+    border-right: 1px solid white;  
     user-select: none; 
     background-color: rgb(154, 22, 22);
     color: white;      
@@ -426,9 +428,10 @@ function messageBox(texto)
     $("#dialog").html(texto);
     $("#dialog").dialog("open");
     // Si ya habia otro dialogo abierto (GUIAS, MEDIDAS, entrega...), el aviso
-    // nace con un z-index menor y queda DETRAS. moveToTop lo sube por encima
-    // del que este activo. Se arregla aca, en la raiz, para todo el sistema.
-    $("#dialog").dialog("moveToTop");
+    // quedaba DETRAS: dienersoft_comun.css fija el mismo z-index a todos y
+    // moveToTop no le gana. poner_dialogo_encima_dsft (js_comun_dsft.js) lo
+    // sube por encima del que este a la vista (#073).
+    poner_dialogo_encima_dsft("#dialog");
     }
 
 // jQuery UI calcula la posicion de un dialogo UNA sola vez, al abrirlo. Si justo
@@ -497,9 +500,10 @@ function clic_fila_consolidado(evento, codigo)
 // cajas, lineas o facturas del consolidado, sin recargar todo el listado. Si
 // esa fila no esta en pantalla (filtro de fechas), no hace nada. Las celdas se
 // buscan de nuevo al llegar la respuesta, por si el listado se redibujo antes.
-// El servidor devuelve, por letra, el contenido y el title de cada celda.
-// Tambien repinta el nombre de las tarjetas de factura del detalle (rojo o
-// verde), aunque la fila no este en pantalla.
+// El servidor devuelve, por letra, el contenido y el title de cada celda, y en
+// GUIA el color y el title del icono # de OPC de la misma fila, que se repinta
+// junto con la G. Tambien repinta el nombre de las tarjetas de factura del
+// detalle (rojo o verde), aunque la fila no este en pantalla.
 function actualizar_pendientes_consolidado(codigo_consolidado)
     {
     codigo_consolidado = parseInt(codigo_consolidado);
@@ -524,6 +528,12 @@ function actualizar_pendientes_consolidado(codigo_consolidado)
             $("#id_pend_" + letra.toLowerCase() + "_" + codigo_consolidado)
                 .html(celdas[letra].HTML)
                 .attr("title", celdas[letra].TITULO);
+            }
+        if(celdas.GUIA)
+            {
+            $("#id_guia_consolidado_" + codigo_consolidado)
+                .css("color", celdas.GUIA.COLOR)
+                .attr("title", celdas.GUIA.TITULO);
             }
         });
     }
@@ -893,13 +903,15 @@ function agregar_guia_dialogo()
     }
 
 // Edicion en un mini dialogo con numero + fecha.
+// Se abre encima del dialogo GUIAS (poner_dialogo_encima_dsft): antes quedaba
+// detras y la pantalla parecia trabada. Los valores van escapados (#073).
 function editar_guia_dialogo(codigo_guia, numero, fecha)
     {
     $("#id_dialog_confirma_factura").html(
         '<div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">'
-        + '<input type="text" id="id_guia_numero_edit" maxlength="15" value="' + numero + '"'
+        + '<input type="text" id="id_guia_numero_edit" maxlength="15" value="' + escapar_html_dsft(numero) + '"'
         + ' style="width:150px; font-size:12px;" />'
-        + '<input type="text" id="id_guia_fecha_edit" placeholder="Sin fecha" readonly value="' + fecha + '"'
+        + '<input type="text" id="id_guia_fecha_edit" placeholder="Sin fecha" readonly value="' + escapar_html_dsft(fecha) + '"'
         + ' style="width:120px; font-size:12px; background:#fff; cursor:pointer;" />'
         + '<a onclick="$(\'#id_guia_fecha_edit\').val(\'\');" style="cursor:pointer; color:#88010e;"'
         + ' title="Dejar sin fecha"><i class="icon-remove"></i></a>'
@@ -909,6 +921,7 @@ function editar_guia_dialogo(codigo_guia, numero, fecha)
         modal: true,
         width: 400,
         dialogClass: 'myTitleClass',
+        open: function() { poner_dialogo_encima_dsft(this); },
         buttons:
             [
                 {
@@ -954,17 +967,43 @@ function editar_guia_dialogo(codigo_guia, numero, fecha)
         });
     }
 
+// Pregunta SI / NO antes de quitar la guia del consolidado (#073; antes no
+// preguntaba). El dialogo se abre encima del de GUIAS.
 function quitar_guia_dialogo(codigo_guia, numero)
     {
-    var url = "funciones_ajax.php?funcion=quitar_guia_consolidado_dsft"
-        + "&parametro1=" + global_codigo_seleccionado
-        + "&parametro2=" + codigo_guia;
-    $.get(url, function(data)
+    $("#id_dialog_confirma_factura").html("<p>&iquest;Quitar la gu&iacute;a <strong>"
+        + escapar_html_dsft(numero) + "</strong> de este consolidado?</p>");
+    $("#id_dialog_confirma_factura").dialog(
         {
-        if(data == "OK")
-            refrescar_por_cambio_de_guias();
-        else
-            messageBox(data);
+        modal: true,
+        width: 400,
+        dialogClass: 'myTitleClass',
+        open: function() { poner_dialogo_encima_dsft(this); },
+        buttons:
+            [
+                {
+                text: "SI",
+                class: 'cancelButton',
+                click: function()
+                    {
+                    $(this).dialog("close");
+                    var url = "funciones_ajax.php?funcion=quitar_guia_consolidado_dsft"
+                        + "&parametro1=" + global_codigo_seleccionado
+                        + "&parametro2=" + codigo_guia;
+                    $.get(url, function(data)
+                        {
+                        if(data == "OK")
+                            refrescar_por_cambio_de_guias();
+                        else
+                            messageBox(escapar_html_dsft(data));
+                        });
+                    }
+                },
+                {
+                text: "NO",
+                click: function() { $(this).dialog("close"); }
+                }
+            ]
         });
     }
 
@@ -1036,17 +1075,31 @@ function sel_guia_refrescar_consola(info)
 // sea FUERA del grid, asi que se refresca aparte.
 
 // Lee "Entregadas X/Y" del contador de la tarjeta. El servidor es el que
-// manda: si este numero quedara viejo, solo afecta el texto del dialogo.
+// manda: si este numero quedara viejo, solo afecta el texto del dialogo. Y
+// incluye la caja sin numero (#073); numeradas (las cajas que se pueden
+// entregar) y lineas_sin_caja salen de los data-* del contador.
 function numeros_entregas(codigo_ff)
     {
-    var texto  = $("#id_entregadas_" + codigo_ff).text();
-    var partes = texto.replace(/[^0-9\/]/g, "").split("/");
+    var contador = $("#id_entregadas_" + codigo_ff);
+    var texto    = contador.text();
+    var partes   = texto.replace(/[^0-9\/]/g, "").split("/");
     var x = parseInt(partes[0]);
     var y = parseInt(partes[1]);
+    var etiqueta  = contador.children("span").first();
+    var numeradas = parseInt(etiqueta.attr("data-numeradas"));
+    var sin_caja  = parseInt(etiqueta.attr("data-lineas-sin-caja"));
     return {
-        entregadas: isNaN(x) ? 0 : x,
-        total:      isNaN(y) ? 0 : y
+        entregadas:      isNaN(x) ? 0 : x,
+        total:           isNaN(y) ? 0 : y,
+        numeradas:       isNaN(numeradas) ? (isNaN(y) ? 0 : y) : numeradas,
+        lineas_sin_caja: isNaN(sin_caja) ? 0 : sin_caja
         };
+    }
+
+// "1 línea" / "3 líneas", igual que texto_lineas_dsft en el servidor.
+function texto_lineas(cantidad)
+    {
+    return (cantidad == 1) ? "1 línea" : cantidad + " líneas";
     }
 
 function actualizar_contador_entregas(codigo_ff)
@@ -1095,14 +1148,24 @@ function confirmar_entrega_factura(codigo_ff, elemento)
     // no esta en el, pero el globo tiene que salir igual junto a el.
     var boton_origen = elemento;
     var conteo       = numeros_entregas(codigo_ff);
-    if(conteo.total <= 0)
+    // Solo se entregan las cajas con numero; las lineas sin numero de caja
+    // (#073) se avisan y se entregan cuando se numeren.
+    var nota_sin_caja = "";
+    if(conteo.lineas_sin_caja > 0)
+        nota_sin_caja = "<p style='color:#88010e;'>" + texto_lineas(conteo.lineas_sin_caja)
+            + " sin número de caja: no se " + ((conteo.lineas_sin_caja == 1) ? "entrega" : "entregan")
+            + " hasta que se " + ((conteo.lineas_sin_caja == 1) ? "numere" : "numeren") + ".</p>";
+    if(conteo.numeradas <= 0)
         {
-        messageBox("Esta factura no tiene cajas para confirmar");
+        if(conteo.lineas_sin_caja > 0)
+            messageBox("<p>Esta factura no tiene cajas con número para confirmar.</p>" + nota_sin_caja);
+        else
+            messageBox("Esta factura no tiene cajas para confirmar");
         return;
         }
+    var texto_cajas = (conteo.numeradas == 1) ? "la <strong>1</strong> caja" : "las <strong>" + conteo.numeradas + "</strong> cajas";
     $("#id_dialog_confirma_factura").html(
-        "<p>&iquest;Confirmar la entrega de las <strong>" + conteo.total
-        + "</strong> cajas de esta factura?</p>");
+        "<p>&iquest;Confirmar la entrega de " + texto_cajas + " de esta factura?</p>" + nota_sin_caja);
     $("#id_dialog_confirma_factura").dialog(
         {
         modal: true,
@@ -1123,7 +1186,7 @@ function confirmar_entrega_factura(codigo_ff, elemento)
                         {
                         if(data == "OK")
                             {
-                            aviso_breve("Factura confirmada: " + conteo.total + " cajas entregadas", boton_origen);
+                            aviso_breve("Factura confirmada: " + ((conteo.numeradas == 1) ? "1 caja entregada" : conteo.numeradas + " cajas entregadas"), boton_origen);
                             recargar_grid_factura_por_codigo(codigo_ff);
                             }
                         else
@@ -1218,7 +1281,15 @@ function confirmar_entrega_consolidado(codigo_consolidado, elemento)
             messageBox(datos.ERROR);
             return;
             }
-        if(datos.CAJAS == 0)
+        // Las lineas sin numero de caja (#073) no se pueden entregar hasta
+        // que se numeren: se avisan con sus lineas.
+        var lineas_sin_caja = parseInt(datos.LINEASSINCAJA) || 0;
+        var nota_sin_caja   = "";
+        if(lineas_sin_caja > 0)
+            nota_sin_caja = "<p style='color:#88010e;'>" + texto_lineas(lineas_sin_caja)
+                + " sin número de caja: no se " + ((lineas_sin_caja == 1) ? "entrega" : "entregan")
+                + " hasta que se " + ((lineas_sin_caja == 1) ? "numere" : "numeren") + ".</p>";
+        if(datos.CAJAS == 0 && lineas_sin_caja == 0)
             {
             aviso_breve("El consolidado no tiene cajas", icono_origen);
             actualizar_pendientes_consolidado(codigo_consolidado);
@@ -1226,14 +1297,17 @@ function confirmar_entrega_consolidado(codigo_consolidado, elemento)
             }
         if(datos.PENDIENTES == 0)
             {
-            aviso_breve("Todas las cajas ya están entregadas", icono_origen);
+            if(lineas_sin_caja > 0)
+                messageBox("<p>No hay cajas con número pendientes de entrega.</p>" + nota_sin_caja);
+            else
+                aviso_breve("Todas las cajas ya están entregadas", icono_origen);
             actualizar_pendientes_consolidado(codigo_consolidado);
             return;
             }
         var texto_cajas    = (datos.PENDIENTES == 1) ? "la caja pendiente" : "las <strong>" + datos.PENDIENTES + "</strong> cajas pendientes";
         var texto_facturas = datos.FACTURAS + ((datos.FACTURAS == 1) ? " factura" : " facturas");
         $("#id_dialog_confirma_factura").html("<p>&iquest;Confirmar la entrega a la carguera de " + texto_cajas
-            + " (de " + texto_facturas + ") del consolidado " + codigo_consolidado + "?</p>");
+            + " (de " + texto_facturas + ") del consolidado " + codigo_consolidado + "?</p>" + nota_sin_caja);
         $("#id_dialog_confirma_factura").dialog(
             {
             modal: true,
@@ -1321,7 +1395,7 @@ function borrar_caja_detalle(codigo_ff, numero_caja, elemento)
     if(entregada)
         avisos.push("est&aacute; marcada como entregada");
     if(guia && guia != "")
-        avisos.push("tiene asignada la gu&iacute;a " + guia);
+        avisos.push("tiene asignada la gu&iacute;a " + escapar_html_dsft(guia));
     if(avisos.length > 0)
         texto += "<p style='color:#88010e;'><strong>Atenci&oacute;n:</strong> esta caja "
               + avisos.join(" y ") + ".</p>";
@@ -1760,6 +1834,8 @@ function confirmar_finca(codigo_ff)
     }
 
 // Persiste el tipo de producto elegido en factura_finca.CODIGOTIPOPRODUCTO.
+// Antes pregunta SI / NO con cuantas lineas cambian (lo arma el servidor, que
+// ademas valida que el tipo exista) (#073).
 function confirmar_tipo_producto(codigo_ff)
     {
     var codigo_tipo = $("#id_select_tipo_" + codigo_ff).val();
@@ -1768,6 +1844,26 @@ function confirmar_tipo_producto(codigo_ff)
         messageBox("Seleccione un tipo de producto");
         return;
         }
+    var url = "funciones_ajax.php?funcion=render_confirma_tipo_producto_dsft"
+        + "&parametro1=" + codigo_ff
+        + "&parametro2=" + codigo_tipo;
+    $.get(url, function(texto)
+        {
+        if(!texto || texto.substring(0, 6) == "ERROR:")
+            {
+            messageBox(escapar_html_dsft(texto || "ERROR: No se pudo confirmar el tipo de producto"));
+            return;
+            }
+        confirmar_si_no_factura(texto, function()
+            {
+            ejecutar_confirmar_tipo_producto(codigo_ff, codigo_tipo);
+            });
+        });
+    }
+
+// SI del dialogo anterior: graba el tipo en la cabecera y en las lineas.
+function ejecutar_confirmar_tipo_producto(codigo_ff, codigo_tipo)
+    {
     var url = "funciones_ajax.php?funcion=confirmar_tipo_producto_dsft"
         + "&parametro1=" + codigo_ff
         + "&parametro2=" + codigo_tipo;
@@ -1793,7 +1889,7 @@ function confirmar_tipo_producto(codigo_ff)
             }
         else
             {
-            messageBox("Error: " + data);
+            messageBox(escapar_html_dsft(data));
             }
         });
     }
@@ -1882,11 +1978,24 @@ function quitar_finca_factura(codigo_ff)
                 return;
                 }
             cabecera_sin_confirmar("finca", codigo_ff, parseInt(partes[1]) || 0);
+            titulo_finca_sugerida(codigo_ff, (partes.length > 2) ? partes[2] : "");
             aviso_breve("Finca quitada", $("#id_btn_finca_" + codigo_ff)[0]);
             // La F del listado.
             actualizar_pendientes_consolidado(global_codigo_seleccionado);
             });
         });
+    }
+
+// Motivo de la finca sugerida ("Sugerida por ...", #075) en el title del
+// selector de finca despues de quitar la confirmada. Select2 muestra el title
+// de la opcion elegida, pero esa opcion pudo no tenerlo (al cargar, la factura
+// tenia la finca confirmada y no se calculo la sugerida): se pone directo en
+// el texto elegido de Select2. Si se elige otra finca, Select2 lo reemplaza.
+function titulo_finca_sugerida(codigo_ff, motivo)
+    {
+    if(motivo == "")
+        return;
+    $("#id_select_finca_" + codigo_ff).next(".select2-container").find(".select2-selection__rendered").attr("title", motivo);
     }
 
 // El texto del SI / NO lo arma el servidor: dice cuantas lineas pierden el tipo.
@@ -2790,7 +2899,7 @@ function subir_archivo_factura(codigo_consolidado)
 function quitar_factura_consolidado(codigo_ff, descripcion)
     {
     $("#id_dialog_confirma_factura").html(
-        "<p>Quitar factura <strong>" + descripcion
+        "<p>Quitar factura <strong>" + escapar_html_dsft(descripcion)
         + "</strong> de este consolidado?</p>"
         + "<p>La factura no se elimina, solo se desasocia.</p>");
     $("#id_dialog_confirma_factura").dialog(
@@ -2972,7 +3081,7 @@ function expandir_facturas_pendientes(codigo_consolidado)
 function ver_pdf_consolidado(codigo_adjunto, nombre_archivo, codigo_ff)
     {
     var area = $("#id_pdf_area_" + codigo_ff);
-    area.html('<iframe src="ver_adjunto.php?codigo=' + codigo_adjunto
+    area.html('<iframe src="ver_adjunto.php?codigo=' + parseInt(codigo_adjunto, 10)
         + '" style="width:100%; height:500px; border:none;"></iframe>');
     }
 
@@ -3156,6 +3265,108 @@ function agregar_caja_detalle(codigo_ff)
         });
     }
 
+// ===== NUMERAR UNA LINEA SIN NUMERO DE CAJA (#073) =====
+// Doble clic en el "S/N" de la columna FB. El servidor arma el contenido (las
+// cajas de la factura y "Caja nueva"); la linea toma el TIPOCAJA de la caja
+// elegida, o el tipo elegido si es una caja nueva.
+$(document).on("dblclick", ".celda_sin_caja", function()
+    {
+    if(en_modo_seleccion(this))
+        return;
+    numerar_linea_caja($(this).data("codigo"), $(this).data("ff"));
+    });
+
+function numerar_linea_caja(codigo_linea, codigo_ff)
+    {
+    codigo_linea = parseInt(codigo_linea);
+    codigo_ff    = parseInt(codigo_ff);
+    if(!(codigo_linea > 0) || !(codigo_ff > 0))
+        return;
+    $("#id_espera").show();
+    var url = "funciones_ajax.php?funcion=render_numerar_linea_dsft"
+        + "&parametro1=" + codigo_linea;
+    $.get(url, function(data)
+        {
+        $("#id_espera").hide();
+        if(!data || data.substring(0, 6) == "ERROR:")
+            {
+            messageBox(escapar_html_dsft(data || "ERROR: No se pudo leer la línea"));
+            recargar_grid_factura_por_codigo(codigo_ff);
+            return;
+            }
+        $("#id_dialog_numerar_linea").html(data);
+        $("#id_dialog_numerar_linea").dialog(
+            {
+            modal: true,
+            width: 400,
+            dialogClass: 'myTitleClass',
+            buttons:
+                [
+                    {
+                    text: "Grabar",
+                    class: 'cancelButton',
+                    click: function()
+                        {
+                        var mensaje = valida_numerar_linea();
+                        if(mensaje != "OK")
+                            {
+                            messageBox(mensaje);
+                            return;
+                            }
+                        var numero_caja = $("#id_numerar_caja").val();
+                        var tipo_caja   = (numero_caja == "0") ? $("#id_numerar_tipo").val() : "";
+                        $(this).dialog("close");
+                        ejecutar_numerar_linea(codigo_linea, codigo_ff, numero_caja, tipo_caja);
+                        }
+                    },
+                    {
+                    text: "Cancelar",
+                    click: function() { $(this).dialog("close"); }
+                    }
+                ]
+            });
+        });
+    }
+
+// El tipo de caja solo se pide para la caja nueva.
+function numerar_linea_cambio_caja()
+    {
+    if($("#id_numerar_caja").val() == "0")
+        $("#id_numerar_fila_tipo").show();
+    else
+        $("#id_numerar_fila_tipo").hide();
+    }
+
+// Mismos mensajes que numerar_linea_caja_dsft en el servidor.
+function valida_numerar_linea()
+    {
+    var numero_caja = $("#id_numerar_caja").val();
+    if(numero_caja == null || numero_caja == "")
+        return "Por favor seleccione una caja";
+    if(numero_caja == "0" && ($("#id_numerar_tipo").val() == null || $("#id_numerar_tipo").val() == ""))
+        return "Por favor seleccione el tipo de la caja nueva";
+    return "OK";
+    }
+
+// Graba la numeracion y recarga la factura: la caja sin numero deja de contar
+// en E y G, y el contador X/Y, el icono # y los pendientes se repintan.
+function ejecutar_numerar_linea(codigo_linea, codigo_ff, numero_caja, tipo_caja)
+    {
+    $("#id_espera").show();
+    var url = "funciones_ajax.php?funcion=numerar_linea_caja_dsft"
+        + "&parametro1=" + codigo_linea
+        + "&parametro2=" + encodeURIComponent(numero_caja)
+        + "&parametro3=" + encodeURIComponent(tipo_caja);
+    $.get(url, function(data)
+        {
+        $("#id_espera").hide();
+        var partes = data.split("|");
+        if(partes[0] != "OK")
+            messageBox(escapar_html_dsft(data));
+        recargar_grid_factura_por_codigo(codigo_ff);
+        });
+    }
+
 // ===== RESTAURAR FACTURA AL ORIGINAL DE LA IA =====
 // Reusa el JSON guardado en factura_finca.RESPUESTACLAUDE (no llama de
 // nuevo a Claude): elimina el detalle actual y lo recrea desde el JSON.
@@ -3204,7 +3415,7 @@ function regenerar_factura(codigo_ff, codigo_adj, nombre_adj)
 function dialog_restaurar_factura(codigo_ff, codigo_adj, nombre_adj)
     {
     $("#id_dialog_confirma_factura").html(
-        "<p>Restaurar factura <strong>" + nombre_adj + "</strong> al original de la IA?</p>"
+        "<p>Restaurar factura <strong>" + escapar_html_dsft(nombre_adj) + "</strong> al original de la IA?</p>"
         + "<p style='color:#88010e;'>Esto eliminara las modificaciones manuales y restaurara "
         + "los datos exactos que extrajo la IA originalmente.</p>"
         + "<p>Las ediciones manuales se perderan.</p>"
@@ -3256,13 +3467,15 @@ function ejecutar_regeneracion(codigo_ff, codigo_adj, nombre_adj)
             }
         else
             {
-            messageBox("Error: " + data);
+            // El servidor ya manda "ERROR: ...": sin otro "Error: " delante.
+            messageBox(escapar_html_dsft(data));
             }
         });
     }
 
 // Doble-click en celda PROD: abre un Select2 inline con los tipos de producto.
-// Al elegir, cambia el PRODUCTO de TODAS las lineas de esa caja.
+// Al elegir, cambia el PRODUCTO de TODAS las lineas de esa caja; en una linea
+// sin numero de caja, solo el de esa linea.
 $(document).on("dblclick", ".celda_prod", function()
     {
     // En modo seleccion el clic marca la linea: no se abre el editor.
@@ -3298,16 +3511,22 @@ $(document).on("change", ".select_prod_inline", function()
         return;
         }
 
+    // Una linea sin numero de caja (data-caja 0) cambia sola: va su CODIGO
+    // en parametro4 (#073).
     var url = "funciones_ajax.php?funcion=cambiar_producto_caja_dsft"
         + "&parametro1=" + codigo_ff
         + "&parametro2=" + numero_caja
-        + "&parametro3=" + codigo_tipo;
+        + "&parametro3=" + codigo_tipo
+        + "&parametro4=" + (parseInt(td.data("codigo")) || 0);
     $.get(url, function(data)
         {
         if(data == "OK")
             recargar_grid_factura_por_codigo(codigo_ff);
         else
-            messageBox("Error: " + data);
+            {
+            messageBox(escapar_html_dsft(data));
+            recargar_grid_factura_por_codigo(codigo_ff);
+            }
         });
     });
 
@@ -3328,13 +3547,13 @@ $(document).on("click", ".celda_editable", function()
 
     if(field == "PRECIOUNITARIO")
         {
-        var input = '<input type="number" step="0.01" value="'+valor_actual+'" data-orig="'+valor_actual+'" style="width:60px; font-size:11px; text-align:right;">';
+        var input = '<input type="number" step="0.01" value="' + escapar_html_dsft(valor_actual) + '" data-orig="' + escapar_html_dsft(valor_actual) + '" style="width:60px; font-size:11px; text-align:right;">';
         td.html(input);
         td.find("input").focus().select();
         }
     else if(field == "VARIEDAD")
         {
-        var input = '<input type="text" value="'+valor_actual+'" style="width:100%; font-size:11px;">';
+        var input = '<input type="text" value="' + escapar_html_dsft(valor_actual) + '" style="width:100%; font-size:11px;">';
         td.html(input);
         td.find("input").focus().select();
         }
@@ -3858,6 +4077,7 @@ $(document).ready(function()
     <!-- DIALOGOS -->
     <div id="dialog" title="Alerta"></div>
     <div id="id_dialog_confirma_factura" title="Confirmar"></div>
+    <div id="id_dialog_numerar_linea" title="Numerar línea"></div>
     <div id="id_dialog_invoice_cliente" title="Invoice Cliente"></div>
     <div id="id_dialog_medidas" title="Medidas (cm) del consolidado"></div>
     <div id="id_dialog_selector_guias" title="Guías"></div>
@@ -3886,10 +4106,12 @@ $(document).ready(function()
             <li><strong>EST:</strong> ACT = activo, INA = inactivo.</li>
             <li><strong>P, F, E y G (pendientes):</strong> cuánto falta en cada consolidado. P y F cuentan facturas; E y G cuentan cajas.
                 <ul>
-                    <li><strong>P</strong> = producto: facturas con líneas sin tipo de producto confirmado.</li>
+                    <li><strong>P</strong> = producto: facturas con líneas sin tipo de producto confirmado o sin medida (una línea sin tipo y sin medida cuenta una sola vez).</li>
                     <li><strong>F</strong> = finca: facturas sin finca confirmada.</li>
                     <li><strong>E</strong> = entrega: cajas no marcadas como entregadas a la carguera.</li>
                     <li><strong>G</strong> = guía: cajas sin guía asignada.</li>
+                    <li><strong>Caja sin número:</strong> las líneas de una factura sin número de caja (vacío o 0) cuentan como <strong>1 caja</strong> pendiente en E y en G hasta que se numeren; nunca cuentan como entregadas ni con guía. En el grid se ven con <strong style="color: #c62828;">S/N</strong> en la columna FB: doble clic para pasarlas a una caja de la factura o a una caja nueva. No salen en ningún packing.</li>
+                    <li><strong>Línea sin medida:</strong> sus tallos suman en los totales del packing y del Excel del consolidado (por producto y en TOTAL STEMS), aunque no tengan columna de medida.</li>
                 </ul>
                 <ul class="ayuda_colores">
                     <li><span class="ayuda_muestra" style="color: #c62828; font-weight: bold;">3</span> número en rojo = cuántas faltan.</li>

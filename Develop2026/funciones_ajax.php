@@ -5,8 +5,8 @@
 // salen de consolas con sesion iniciada).
 require(__DIR__."/sesion_requerida_dsft.php");
 include("variables_globales.php");       
-include("funciones.php");   
-include("funciones_v2.php");  
+include("funciones.php");     
+include("funciones_v2.php");    
 // ini_set('display_errors', 1); 
 // error_reporting(E_ALL); 
 // Dispatch POST con archivo: detectado antes del flujo normal porque
@@ -458,6 +458,9 @@ if($funcion == 'agregar_caja_detalle_dsft')
     echo agregar_caja_detalle_dsft($parametro1, $parametro2);
 if($funcion == 'confirmar_finca_factura_dsft')
     echo confirmar_finca_factura_dsft($parametro1, $parametro2);
+// SI / NO con las lineas que cambian, antes de confirmar el tipo (#073).
+if($funcion == 'render_confirma_tipo_producto_dsft')
+    echo render_confirma_tipo_producto_dsft($parametro1, $parametro2);
 if($funcion == 'confirmar_tipo_producto_dsft')
     echo confirmar_tipo_producto_dsft($parametro1, $parametro2);
 // Quitar la finca o el tipo de producto confirmados de una factura. El usuario
@@ -475,8 +478,15 @@ if($funcion == 'generar_consolidado_dsft')
     generar_consolidado_dsft($parametro1, $parametro2);
     exit;
     }
+// parametro4: CODIGO de la linea cuando no tiene numero de caja (#073).
 if($funcion == 'cambiar_producto_caja_dsft')
-    echo cambiar_producto_caja_dsft($parametro1, $parametro2, $parametro3);
+    echo cambiar_producto_caja_dsft($parametro1, $parametro2, $parametro3, isset($parametro4) ? $parametro4 : 0);
+// Numerar una linea sin numero de caja (#073): dialogo y grabacion. El usuario
+// sale de la sesion.
+if($funcion == 'render_numerar_linea_dsft')
+    echo render_numerar_linea_dsft($parametro1);
+if($funcion == 'numerar_linea_caja_dsft')
+    echo numerar_linea_caja_dsft($parametro1, isset($parametro2) ? $parametro2 : "", isset($parametro3) ? $parametro3 : "", (int)$_SESSION['s_codigo']);
 if($funcion == 'render_totales_factura_dsft')
     echo render_totales_factura_dsft($parametro1);
 if($funcion == 'quitar_factura_consolidado_dsft')
@@ -487,12 +497,14 @@ if($funcion == 'asignar_consolidado_factura_dsft')
     echo asignar_consolidado_factura_dsft($parametro1, $parametro2, $parametro3, $parametro4);
 if($funcion == 'asignar_consolidado_post_ia_dsft')
     echo asignar_consolidado_post_ia_dsft($parametro1, $parametro2);
+// Guias, transferencias y entregas: el usuario sale de la sesion y no del
+// parametro que manda la consola (#073).
 if($funcion == 'agregar_guia_consolidado_dsft') 
-    echo agregar_guia_consolidado_dsft($parametro1, $parametro2, $parametro3, $parametro4);
+    echo agregar_guia_consolidado_dsft($parametro1, $parametro2, (int)$_SESSION['s_codigo'], isset($parametro4) ? $parametro4 : "");
 if($funcion == 'render_guias_consolidado_dsft')
     echo render_guias_consolidado_dsft($parametro1);
 if($funcion == 'editar_guia_dsft')
-    echo editar_guia_dsft($parametro1, $parametro2, $parametro3, $parametro4, $parametro5);
+    echo editar_guia_dsft($parametro1, $parametro2, $parametro3, $parametro4, (int)$_SESSION['s_codigo']);
 if($funcion == 'quitar_guia_consolidado_dsft')
     echo quitar_guia_consolidado_dsft($parametro1, $parametro2);
 // Seccion PACKING POR GUIA de los datos del consolidado (#070).
@@ -530,9 +542,9 @@ if($funcion == 'render_transferir_consolidados_dsft')
 if($funcion == 'render_confirma_transferencia_dsft')
     echo render_confirma_transferencia_dsft($parametro1, $parametro2, $parametro3, $parametro4, $parametro5);
 if($funcion == 'transferir_factura_dsft')
-    echo transferir_factura_dsft($parametro1, $parametro2, $parametro3, $parametro4, $parametro5);
+    echo transferir_factura_dsft($parametro1, $parametro2, $parametro3, $parametro4, (int)$_SESSION['s_codigo']);
 if($funcion == 'transferir_consolidado_dsft')
-    echo transferir_consolidado_dsft($parametro1, $parametro2, $parametro3, $parametro4, $parametro5);
+    echo transferir_consolidado_dsft($parametro1, $parametro2, $parametro3, $parametro4, (int)$_SESSION['s_codigo']);
 if($funcion == 'render_resumen_guias_dsft')
     echo render_resumen_guias_dsft($parametro1);
 if($funcion == 'render_confirma_guia_dsft')
@@ -542,11 +554,11 @@ if($funcion == 'render_icono_guia_factura_dsft')
 if($funcion == 'render_aviso_regenerar_dsft')
     echo render_aviso_regenerar_dsft($parametro1);
 if($funcion == 'asignar_guia_caja_dsft')
-    echo asignar_guia_caja_dsft($parametro1, $parametro2, $parametro3, $parametro4);
+    echo asignar_guia_caja_dsft($parametro1, $parametro2, $parametro3, (int)$_SESSION['s_codigo']);
 if($funcion == 'asignar_guia_factura_dsft')
-    echo asignar_guia_factura_dsft($parametro1, $parametro2, $parametro3);
+    echo asignar_guia_factura_dsft($parametro1, $parametro2, (int)$_SESSION['s_codigo']);
 if($funcion == 'asignar_guia_consolidado_cajas_dsft')
-    echo asignar_guia_consolidado_cajas_dsft($parametro1, $parametro2, $parametro3);
+    echo asignar_guia_consolidado_cajas_dsft($parametro1, $parametro2, (int)$_SESSION['s_codigo']);
 // Quitar UNA guia de las cajas de una factura o de un consolidado (basurero de
 // cada guia en el selector). El usuario sale de la sesion.
 if($funcion == 'quitar_guia_cajas_dsft')
@@ -554,11 +566,11 @@ if($funcion == 'quitar_guia_cajas_dsft')
 
 // Confirmacion de entrega por caja (a la carguera).
 if($funcion == 'alternar_entrega_caja_dsft')
-    echo alternar_entrega_caja_dsft($parametro1, $parametro2, $parametro3);
+    echo alternar_entrega_caja_dsft($parametro1, $parametro2, (int)$_SESSION['s_codigo']);
 if($funcion == 'confirmar_entrega_factura_dsft')
-    echo confirmar_entrega_factura_dsft($parametro1, $parametro2);
+    echo confirmar_entrega_factura_dsft($parametro1, (int)$_SESSION['s_codigo']);
 if($funcion == 'desconfirmar_entrega_factura_dsft')
-    echo desconfirmar_entrega_factura_dsft($parametro1, $parametro2);
+    echo desconfirmar_entrega_factura_dsft($parametro1, (int)$_SESSION['s_codigo']);
 if($funcion == 'render_contador_entregas_dsft')
     echo render_contador_entregas_dsft($parametro1);
 // Entrega a la carguera de todas las cajas pendientes de un consolidado (icono
@@ -568,6 +580,22 @@ if($funcion == 'resumen_entrega_consolidado_dsft')
     echo resumen_entrega_consolidado_dsft($parametro1);
 if($funcion == 'confirmar_entrega_consolidado_dsft')
     echo confirmar_entrega_consolidado_dsft($parametro1, (int)$_SESSION['s_codigo']);
+
+// Nombres de fincas (#074): relacionar los nombres que lee la IA con las fincas
+// del sistema. El nombre va en parametro2 (sin el urldecode extra de los
+// parametros 1 y 3, que cambiaria un "+" de un nombre por un espacio). El
+// usuario sale de la sesion.
+if($funcion == 'datos_fincas_nombres_dsft')
+    echo datos_fincas_nombres_dsft();
+if($funcion == 'sugerencias_nombres_finca_dsft')
+    echo sugerencias_nombres_finca_dsft($parametro1);
+// Modo POR NOMBRE: fincas sugeridas para un nombre (el nombre en parametro2).
+if($funcion == 'sugerencias_fincas_nombre_dsft')
+    echo sugerencias_fincas_nombre_dsft(isset($parametro2) ? $parametro2 : "");
+if($funcion == 'relacionar_nombre_finca_dsft')
+    echo relacionar_nombre_finca_dsft($parametro1, isset($parametro2) ? $parametro2 : "", isset($parametro3) ? $parametro3 : 0, (int)$_SESSION['s_codigo']);
+if($funcion == 'quitar_nombre_finca_dsft')
+    echo quitar_nombre_finca_dsft($parametro1, isset($parametro2) ? $parametro2 : "", (int)$_SESSION['s_codigo']);
 
 // Medidas (columnas cm) del consolidado.
 if($funcion == 'render_medidas_consolidado_dsft')

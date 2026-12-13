@@ -6,6 +6,82 @@
 // ============================================== ==============================
  
                   
+// ============================================================================
+// UTILIDADES COMUNES (#073)
+// ============================================================================
+
+// Tipo de un archivo segun la EXTENSION de su nombre: es la unica regla, para
+// guardar (MIMETYPE de archivo_correo) y para servir (ver_adjunto.php). El tipo
+// que declara el correo o el navegador no se usa: lo elige quien manda el
+// archivo, y un "factura.pdf" declarado como text/html se abria como pagina
+// dentro del sistema, con la sesion de quien lo miraba.
+//   .pdf        -> application/pdf, se muestra (inline);
+//   .xls, .xlsx -> su tipo de Excel, se descarga (attachment);
+//   lo demas    -> application/octet-stream, se descarga.
+// Devuelve array("EXTENSION", "MIME", "DISPOSICION").
+function tipo_archivo_por_extension_dsft($nombre_archivo)
+    {
+    $extension = strtolower(pathinfo((string)$nombre_archivo, PATHINFO_EXTENSION));
+    $tipo      = array("EXTENSION" => $extension, "MIME" => "application/octet-stream", "DISPOSICION" => "attachment");
+    if($extension == "pdf")
+        {
+        $tipo["MIME"]        = "application/pdf";
+        $tipo["DISPOSICION"] = "inline";
+        }
+    else if($extension == "xls")
+        $tipo["MIME"] = "application/vnd.ms-excel";
+    else if($extension == "xlsx")
+        $tipo["MIME"] = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+    return $tipo;
+    }
+
+// Texto en UTF-8 valido: si trae bytes que no lo son (un nombre de archivo en
+// Latin-1, por ejemplo), quedan como "?" en vez de hacer fallar json_encode o
+// las expresiones con /u.
+function utf8_valido_dsft($texto)
+    {
+    $texto = (string)$texto;
+    if(preg_match('//u', $texto))
+        return $texto;
+    if(function_exists('mb_convert_encoding'))
+        return mb_convert_encoding($texto, 'UTF-8', 'UTF-8');
+    return preg_replace('/[\x80-\xFF]/', '?', $texto);
+    }
+
+// Valor de la cabecera Content-Disposition para servir un archivo con su
+// nombre. El nombre va sin comillas, barras invertidas ni caracteres de
+// control (no puede cortar la cabecera ni agregar otra): en filename, solo
+// ASCII (lo demas queda como "_"); en filename*, completo en UTF-8 (RFC 6266),
+// que es el que usan los navegadores actuales.
+//   $disposicion: "inline" o "attachment".
+function cabecera_disposicion_dsft($disposicion, $nombre_archivo)
+    {
+    $disposicion = ($disposicion == "inline") ? "inline" : "attachment";
+    $nombre      = utf8_valido_dsft($nombre_archivo);
+    $nombre      = trim(preg_replace('/[\x00-\x1F\x7F"\\\\]/u', '', $nombre));
+    if($nombre == "")
+        $nombre = "archivo";
+    $nombre_ascii = preg_replace('/[^\x20-\x7E]/u', '_', $nombre);
+    return $disposicion.'; filename="'.$nombre_ascii.'"; filename*=UTF-8\'\''.rawurlencode($nombre);
+    }
+
+// Texto de datos (nombre de un adjunto, finca, numero de factura, guia...)
+// como argumento de una funcion JS dentro de un atributo HTML (onclick, href
+// javascript:). json_encode lo deja como cadena JS valida, con sus comillas, y
+// htmlspecialchars lo protege dentro del atributo: el navegador decodifica las
+// entidades y el JS recibe el texto tal cual, aunque traiga comillas, < o >.
+// Se usa SIN comillas alrededor:
+//   'onclick="regenerar_factura('.$codigo_ff.', '.$codigo_adj.', '.texto_js_dsft($nombre).');"'
+// Con UTF-8 invalido no devuelve vacio: los bytes malos quedan como "?".
+function texto_js_dsft($texto)
+    {
+    $json = json_encode(utf8_valido_dsft($texto));
+    if($json === false)
+        $json = '""';
+    return htmlspecialchars($json, ENT_QUOTES, 'UTF-8');
+    }
+
+
 // Normaliza texto: minusculas y sin tildes/dieresis/enie. 
 function normalizar_texto_correo($texto)
     {
@@ -198,9 +274,11 @@ function recolecta_parts_adjuntos_correo($payload, &$acumulado)
 //   2) guarda_correo_con_adjuntos_dsft inserta el correo y sus adjuntos en
 //      una sola transaccion (rollback ante cualquier error de base).
 // Un error PASAJERO al bajar (cuota agotada tras los reintentos, 429, 5xx,
-// red, tiempo maximo de la corrida) deja el correo sin guardar. Un error
-// PERMANENTE de un adjunto (400/404 de Gmail, archivo vacio, ZIP danado) no:
-// el correo se guarda con los demas y el log dice cual falto.
+// red, tiempo maximo de la corrida, o un ZIP que no se pudo abrir por una
+// falla de este servidor) deja el correo sin guardar. Un error PERMANENTE de
+// un adjunto (400/404 de Gmail, archivo vacio, ZIP danado, mas grande que lo
+// que acepta la base) no: el correo se guarda con los demas y el log dice cual
+// falto. Dos adjuntos con el mismo nombre se comparan por contenido (#073).
 // ----------------------------------------------------------------------------
 
 // Misma regla de duplicado de siempre: ya hay un adjunto con este IDCORREO +
@@ -219,6 +297,87 @@ function adjunto_ya_guardado_dsft($id_mensaje, $nombre_archivo)
     return ($resultado_existe && mysqli_num_rows($resultado_existe) > 0);
     }
 
+
+// md5 del adjunto ya guardado en archivo_correo con este IDCORREO +
+// NOMBREARCHIVO: su HASHARCHIVO o, si quedo vacio (filas viejas), el MD5 del
+// archivo guardado. "" si no hay ninguno o si falla la consulta.
+function hash_adjunto_guardado_dsft($id_mensaje, $nombre_archivo)
+    {
+    global $link;
+    $driver_mysqli = new mysqli_driver();
+    $modo_reporte  = $driver_mysqli->report_mode;
+    mysqli_report(MYSQLI_REPORT_OFF);
+    $sql = "SELECT
+        COALESCE(NULLIF(HASHARCHIVO, ''), MD5(ARCHIVO)) AS HASH
+        FROM archivo_correo
+        WHERE IDCORREO = '".mysqli_real_escape_string($link, $id_mensaje)."'
+          AND NOMBREARCHIVO = '".mysqli_real_escape_string($link, $nombre_archivo)."'
+        LIMIT 1";
+    $resultado = mysqli_query($link, $sql);
+    mysqli_report($modo_reporte);
+    if(!$resultado || mysqli_num_rows($resultado) == 0)
+        return "";
+    $fila = mysqli_fetch_assoc($resultado);
+    return strtolower((string)$fila["HASH"]);
+    }
+
+// Nombre con el que se guarda un adjunto (#073). Si el correo ya trae otro
+// adjunto con el mismo nombre (o ya hay uno guardado con ese IDCORREO +
+// NOMBREARCHIVO), se compara el contenido (md5): igual = se guarda una sola
+// vez (devuelve ""); distinto = este va con " (2)" antes de la extension (o
+// " (3)", ...). Siempre deja una linea en el log. $nombres_lote: nombre => md5
+// de lo ya juntado del correo.
+function nombre_adjunto_sin_repetir_dsft($id_mensaje, $nombre, $hash, $nombres_lote, $fh_log)
+    {
+    $hash = strtolower((string)$hash);
+    if(isset($nombres_lote[$nombre]))
+        $hash_existente = strtolower((string)$nombres_lote[$nombre]);
+    else
+        $hash_existente = hash_adjunto_guardado_dsft($id_mensaje, $nombre);
+    if($hash_existente === "")
+        return $nombre;
+    if($hash_existente === $hash)
+        {
+        if($fh_log)
+            fwrite($fh_log, date("H:i:s")."   Correo ".$id_mensaje.": adjunto ".$nombre." repetido con el mismo contenido; se guarda una sola vez.\n");
+        return "";
+        }
+
+    $extension = (string)pathinfo($nombre, PATHINFO_EXTENSION);
+    $base      = ($extension != "") ? substr($nombre, 0, strlen($nombre) - strlen($extension) - 1) : $nombre;
+    for($k=2; $k<=99; $k++)
+        {
+        $candidato = $base." (".$k.")".(($extension != "") ? ".".$extension : "");
+        if(isset($nombres_lote[$candidato]))
+            $hash_candidato = strtolower((string)$nombres_lote[$candidato]);
+        else
+            $hash_candidato = hash_adjunto_guardado_dsft($id_mensaje, $candidato);
+        if($hash_candidato === $hash)
+            {
+            if($fh_log)
+                fwrite($fh_log, date("H:i:s")."   Correo ".$id_mensaje.": adjunto ".$nombre." repetido con el mismo contenido que ".$candidato."; se guarda una sola vez.\n");
+            return "";
+            }
+        if($hash_candidato !== "")
+            continue;
+        if($fh_log)
+            fwrite($fh_log, date("H:i:s")."   Correo ".$id_mensaje.": adjunto ".$nombre." repetido con otro contenido; se guarda como ".$candidato.".\n");
+        return $candidato;
+        }
+    if($fh_log)
+        fwrite($fh_log, date("H:i:s")."   Correo ".$id_mensaje.": adjunto ".$nombre." repetido demasiadas veces; no se guarda.\n");
+    return "";
+    }
+
+// Tope en bytes de un adjunto para esta corrida (max_allowed_packet menos el
+// margen; 0 = sin control).
+function maximo_adjunto_dsft()
+    {
+    global $gmail_estado_dsft;
+    if(is_array($gmail_estado_dsft) && isset($gmail_estado_dsft["MAXIMO_ADJUNTO"]))
+        return (int)$gmail_estado_dsft["MAXIMO_ADJUNTO"];
+    return 0;
+    }
 
 // Error PERMANENTE al bajar un adjunto: Gmail responde 400 o 404 (pedido
 // invalido o adjunto inexistente); repetir no lo arregla. Todo lo demas
@@ -252,16 +411,21 @@ function motivo_fallo_descarga_dsft($e)
 // contenido de los ZIP). Retorna la lista de archivos a guardar (NOMBREARCHIVO,
 // MIMETYPE, BINARIO, CAMPOC1 y ZIP de origen). Si una descarga falla por un
 // error PASAJERO, deja el detalle en $fallo_pasajero (ARCHIVO, MOTIVO, TIEMPO,
-// EXCEPCION) y retorna null: el correo NO se guarda. Los errores PERMANENTES
-// de un adjunto se anotan en el log y se sigue con los demas.
+// EXCEPCION y LOCAL) y retorna null: el correo NO se guarda. LOCAL = un ZIP que
+// no se pudo abrir por una falla de este servidor (sin ZipArchive, /tmp lleno),
+// que se reintenta (#073). Los errores PERMANENTES de un adjunto se anotan en
+// el log y se sigue con los demas: entre ellos, un adjunto mas grande que lo
+// que acepta la base (max_allowed_packet, #073). Dos adjuntos con el mismo
+// nombre se comparan por contenido (nombre_adjunto_sin_repetir_dsft).
 function descarga_adjuntos_correo_dsft($service, $id_mensaje, $payload, $fh_log, &$fallo_pasajero)
     {
     global $gmail_estado_dsft;
 
     $fallo_pasajero = null;
     $archivos       = array();
-    $nombres_lote   = array();   // misma regla de duplicado dentro del correo
+    $nombres_lote   = array();   // nombre => md5 de lo ya juntado del correo
     $bytes_lote     = 0;
+    $maximo_adjunto = maximo_adjunto_dsft();
     // Tope de lo que se junta en memoria por correo (un ZIP puede traer hasta
     // 20 archivos de 20 MB). Gmail no admite correos de mas de ~50 MB, asi
     // que no afecta a correos reales.
@@ -286,12 +450,18 @@ function descarga_adjuntos_correo_dsft($service, $id_mensaje, $payload, $fh_log,
         if(empty($attachment_id))
             continue;
 
-        // El ZIP no se guarda: se guardan sus PDF/Excel, con la regla de
-        // duplicado aplicada a cada uno. Los demas, misma regla de siempre
-        // ANTES de bajar.
+        // El ZIP no se guarda: se guardan sus PDF/Excel. Un nombre repetido ya
+        // no se salta antes de bajar: se compara el contenido (#073).
         $es_zip = (strtolower(pathinfo($filename, PATHINFO_EXTENSION)) == 'zip');
-        if(!$es_zip && (isset($nombres_lote[$filename]) || adjunto_ya_guardado_dsft($id_mensaje, $filename)))
+
+        // Tamano que informa Gmail: si ya supera el tope de la base, ni se baja.
+        $tamano_parte = (int)$body->getSize();
+        if(!$es_zip && $maximo_adjunto > 0 && $tamano_parte > $maximo_adjunto)
+            {
+            if($fh_log)
+                fwrite($fh_log, date("H:i:s")."   ERROR PERMANENTE: correo ".$id_mensaje.": el adjunto ".$filename." pesa ".$tamano_parte." bytes y la base acepta como máximo ".$maximo_adjunto." (max_allowed_packet con margen); se guarda el correo sin él.\n");
             continue;
+            }
 
         // Tiempo maximo de la corrida (cron): error pasajero.
         if(is_array($gmail_estado_dsft) && $gmail_estado_dsft["LIMITE"] > 0 && microtime(true) > $gmail_estado_dsft["LIMITE"])
@@ -330,12 +500,30 @@ function descarga_adjuntos_correo_dsft($service, $id_mensaje, $payload, $fh_log,
 
         if($es_zip)
             {
-            $contenido_zip = extrae_contenido_zip_correo_dsft($id_mensaje, $filename, $binario, $fh_log, $nombres_lote, $bytes_lote, $maximo_bytes_correo);
-            $total_zip     = count($contenido_zip);
+            $fallo_local   = "";
+            $contenido_zip = extrae_contenido_zip_correo_dsft($id_mensaje, $filename, $binario, $fh_log, $nombres_lote, $bytes_lote, $maximo_bytes_correo, $fallo_local);
+            if($fallo_local != "")
+                {
+                $fallo_pasajero = array("ARCHIVO" => $filename, "MOTIVO" => $fallo_local, "TIEMPO" => false, "EXCEPCION" => null, "LOCAL" => true);
+                return null;
+                }
+            $total_zip = count($contenido_zip);
             for($j=1; $j<=$total_zip; $j++)
                 $archivos[] = $contenido_zip[$j-1];
             continue;
             }
+
+        if($maximo_adjunto > 0 && strlen($binario) > $maximo_adjunto)
+            {
+            if($fh_log)
+                fwrite($fh_log, date("H:i:s")."   ERROR PERMANENTE: correo ".$id_mensaje.": el adjunto ".$filename." pesa ".strlen($binario)." bytes y la base acepta como máximo ".$maximo_adjunto." (max_allowed_packet con margen); se guarda el correo sin él.\n");
+            continue;
+            }
+
+        $hash_binario   = md5($binario);
+        $nombre_guardar = nombre_adjunto_sin_repetir_dsft($id_mensaje, $filename, $hash_binario, $nombres_lote, $fh_log);
+        if($nombre_guardar == "")
+            continue;
 
         if($bytes_lote + strlen($binario) > $maximo_bytes_correo)
             {
@@ -344,10 +532,12 @@ function descarga_adjuntos_correo_dsft($service, $id_mensaje, $payload, $fh_log,
             continue;
             }
         $bytes_lote += strlen($binario);
-        $nombres_lote[$filename] = true;
+        $nombres_lote[$nombre_guardar] = $hash_binario;
+        // MIMETYPE por la extension (#073), no el que declara el correo.
+        $tipo_adjunto = tipo_archivo_por_extension_dsft($nombre_guardar);
         $archivos[] = array(
-            "NOMBREARCHIVO" => $filename,
-            "MIMETYPE"      => $part->getMimeType(),
+            "NOMBREARCHIVO" => $nombre_guardar,
+            "MIMETYPE"      => $tipo_adjunto["MIME"],
             "BINARIO"       => $binario,
             "CAMPOC1"       => null,
             "ZIP"           => ""
@@ -366,20 +556,24 @@ function descarga_adjuntos_correo_dsft($service, $id_mensaje, $payload, $fh_log,
 // Limites: un ZIP con mas de 20 entradas no se procesa y un archivo de mas de
 // 20 MB descomprimido se salta. Los PDF protegidos (/Encrypt) pasan por
 // quitar_proteccion_pdf_dsft. Un ZIP danado es un error permanente: se anota
-// en el log y el correo se guarda con lo demas.
-// $nombres_lote y $bytes_lote llevan lo ya juntado del correo (duplicados por
-// nombre y tope de memoria por correo).
+// en el log y el correo se guarda con lo demas. Si el ZIP no se puede abrir
+// por una falla LOCAL (sin ZipArchive, no se pudo crear o escribir el
+// temporal, /tmp lleno, sin memoria), $fallo_local trae el motivo y quien llama
+// no guarda el correo, para que se reintente (#073).
+// $nombres_lote (nombre => md5) y $bytes_lote llevan lo ya juntado del correo
+// (nombres repetidos y tope de memoria por correo).
 // ----------------------------------------------------------------------------
-function extrae_contenido_zip_correo_dsft($id_mensaje, $nombre_zip, $binario_zip, $fh_log, &$nombres_lote, &$bytes_lote, $maximo_bytes_correo)
+function extrae_contenido_zip_correo_dsft($id_mensaje, $nombre_zip, $binario_zip, $fh_log, &$nombres_lote, &$bytes_lote, $maximo_bytes_correo, &$fallo_local = null)
     {
     $archivos        = array();
     $maximo_entradas = 20;
     $maximo_bytes    = 20 * 1024 * 1024;
+    $maximo_adjunto  = maximo_adjunto_dsft();
+    $fallo_local     = "";
 
     if(!class_exists('ZipArchive'))
         {
-        if($fh_log)
-            fwrite($fh_log, date("H:i:s")."   ZIP ".$nombre_zip.": ZipArchive no esta disponible en este PHP; no se abrio\n");
+        $fallo_local = "ZipArchive no está disponible en este PHP";
         return $archivos;
         }
     if((string)$binario_zip === "")
@@ -394,8 +588,7 @@ function extrae_contenido_zip_correo_dsft($id_mensaje, $nombre_zip, $binario_zip
     $ruta_temporal = @tempnam(sys_get_temp_dir(), "zip_correo_");
     if($ruta_temporal === false)
         {
-        if($fh_log)
-            fwrite($fh_log, date("H:i:s")."   ZIP ".$nombre_zip.": no se pudo crear el archivo temporal; no se abrio\n");
+        $fallo_local = "no se pudo crear el archivo temporal";
         return $archivos;
         }
 
@@ -403,10 +596,9 @@ function extrae_contenido_zip_correo_dsft($id_mensaje, $nombre_zip, $binario_zip
     $zip_abierto = false;
     try
         {
-        if(file_put_contents($ruta_temporal, $binario_zip) === false)
+        if(@file_put_contents($ruta_temporal, $binario_zip) !== strlen($binario_zip))
             {
-            if($fh_log)
-                fwrite($fh_log, date("H:i:s")."   ZIP ".$nombre_zip.": no se pudo escribir el archivo temporal; no se abrio\n");
+            $fallo_local = "no se pudo escribir el archivo temporal (¿/tmp lleno?)";
             return $archivos;
             }
 
@@ -414,6 +606,15 @@ function extrae_contenido_zip_correo_dsft($id_mensaje, $nombre_zip, $binario_zip
         $apertura      = $zip->open($ruta_temporal, $modo_apertura);
         if($apertura !== true)
             {
+            // Codigos de libzip que son de este servidor (abrir, leer o buscar
+            // en el temporal, memoria): se reintenta. El resto (no es ZIP,
+            // inconsistente, CRC...) es un ZIP danado: permanente.
+            $codigos_locales = array(ZipArchive::ER_OPEN, ZipArchive::ER_READ, ZipArchive::ER_SEEK, ZipArchive::ER_MEMORY, ZipArchive::ER_TMPOPEN);
+            if(in_array($apertura, $codigos_locales, true))
+                {
+                $fallo_local = "no se pudo abrir el temporal (código ".$apertura.")";
+                return $archivos;
+                }
             if($fh_log)
                 fwrite($fh_log, date("H:i:s")."   ZIP ".$nombre_zip.": no se pudo abrir (danado o no es ZIP, codigo ".$apertura.")\n");
             return $archivos;
@@ -460,14 +661,10 @@ function extrae_contenido_zip_correo_dsft($id_mensaje, $nombre_zip, $binario_zip
                     fwrite($fh_log, date("H:i:s")."   ZIP ".$nombre_zip.": ZIP anidado ignorado (".$nombre_archivo.")\n");
                 continue;
                 }
-            if($extension == "pdf")
-                $mimetype = "application/pdf";
-            else if($extension == "xls")
-                $mimetype = "application/vnd.ms-excel";
-            else if($extension == "xlsx")
-                $mimetype = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
-            else
+            if($extension != "pdf" && $extension != "xls" && $extension != "xlsx")
                 continue;   // XML y todo lo demas
+            $tipo_entrada = tipo_archivo_por_extension_dsft($nombre_archivo);
+            $mimetype     = $tipo_entrada["MIME"];
             $encontrados++;
 
             // Tamano declarado, antes de leer nada.
@@ -478,11 +675,12 @@ function extrae_contenido_zip_correo_dsft($id_mensaje, $nombre_zip, $binario_zip
                     fwrite($fh_log, date("H:i:s")."   ZIP ".$nombre_zip.": ".$nombre_archivo." pesa ".$tamano_declarado." bytes descomprimido (maximo 20 MB); se salta\n");
                 continue;
                 }
-
-            // Duplicado: misma regla que los adjuntos normales (IDCORREO +
-            // NOMBREARCHIVO), tambien dentro del mismo correo.
-            if(isset($nombres_lote[$nombre_archivo]) || adjunto_ya_guardado_dsft($id_mensaje, $nombre_archivo))
+            if($maximo_adjunto > 0 && $tamano_declarado > $maximo_adjunto)
+                {
+                if($fh_log)
+                    fwrite($fh_log, date("H:i:s")."   ERROR PERMANENTE: ZIP ".$nombre_zip.": ".$nombre_archivo." pesa ".$tamano_declarado." bytes y la base acepta como máximo ".$maximo_adjunto." (max_allowed_packet con margen); se salta\n");
                 continue;
+                }
 
             // Se pide un byte mas que el tamano declarado: si llegan mas, el ZIP
             // miente sobre el tamano; si llega exacto, libzip ya verifico el CRC.
@@ -504,6 +702,21 @@ function extrae_contenido_zip_correo_dsft($id_mensaje, $nombre_zip, $binario_zip
                     fwrite($fh_log, date("H:i:s")."   ".$nombre_archivo.": ".$detalle_pdf."\n");
                 }
 
+            // Despues de quitar la proteccion el PDF puede crecer.
+            if($maximo_adjunto > 0 && strlen($contenido) > $maximo_adjunto)
+                {
+                if($fh_log)
+                    fwrite($fh_log, date("H:i:s")."   ERROR PERMANENTE: ZIP ".$nombre_zip.": ".$nombre_archivo." pesa ".strlen($contenido)." bytes y la base acepta como máximo ".$maximo_adjunto." (max_allowed_packet con margen); se salta\n");
+                continue;
+                }
+
+            // Nombre repetido (dentro del correo o ya guardado): se compara el
+            // contenido (#073).
+            $hash_contenido = md5($contenido);
+            $nombre_guardar = nombre_adjunto_sin_repetir_dsft($id_mensaje, $nombre_archivo, $hash_contenido, $nombres_lote, $fh_log);
+            if($nombre_guardar == "")
+                continue;
+
             if($bytes_lote + strlen($contenido) > $maximo_bytes_correo)
                 {
                 if($fh_log)
@@ -518,9 +731,9 @@ function extrae_contenido_zip_correo_dsft($id_mensaje, $nombre_zip, $binario_zip
                 $campoc1 = $coincidencia[0];
 
             $bytes_lote += strlen($contenido);
-            $nombres_lote[$nombre_archivo] = true;
+            $nombres_lote[$nombre_guardar] = $hash_contenido;
             $archivos[] = array(
-                "NOMBREARCHIVO" => $nombre_archivo,
+                "NOMBREARCHIVO" => $nombre_guardar,
                 "MIMETYPE"      => $mimetype,
                 "BINARIO"       => $contenido,
                 "CAMPOC1"       => $campoc1,
@@ -729,7 +942,15 @@ function quitar_proteccion_pdf_dsft($binario, &$detalle = null)
         $comando = escapeshellarg($ruta_gs)." -q -dSAFER -dNOPAUSE -dBATCH -sDEVICE=pdfwrite"
             ." -sOutputFile=".escapeshellarg($ruta_salida)
             ." ".escapeshellarg($ruta_entrada)." 2>&1";
-        exec($comando, $salida_gs, $codigo_salida);
+        // Como mucho 120 s (#073): un PDF raro podia dejar a Ghostscript
+        // colgado y con el la corrida. Si no hay /usr/bin/timeout (127), se
+        // repite sin el; 124 = se corto por tiempo.
+        exec("/usr/bin/timeout 120 ".$comando, $salida_gs, $codigo_salida);
+        if($codigo_salida === 127)
+            {
+            $salida_gs = array();
+            exec($comando, $salida_gs, $codigo_salida);
+            }
         if($codigo_salida === 0)
             $resultado = @file_get_contents($ruta_salida);
         }
@@ -746,6 +967,11 @@ function quitar_proteccion_pdf_dsft($binario, &$detalle = null)
     if($codigo_salida === 127)
         {
         $detalle = "PDF protegido; no existe ".$ruta_gs.", se guarda el original";
+        return $binario;
+        }
+    if($codigo_salida === 124)
+        {
+        $detalle = "PDF protegido; Ghostscript tardó más de 120 s y se cortó, se guarda el original";
         return $binario;
         }
     if($codigo_salida !== 0)
@@ -862,9 +1088,26 @@ function procesa_mensaje_factura($service, $msg, $tz, &$payload_out, &$de_out, &
     if($resultado_existe && mysqli_num_rows($resultado_existe) > 0)
         return 'saltado:duplicado';
 
-    // FECHAHORA: header Date -> Y-m-d H:i:s (America/Guayaquil).
-    $fechahora = date('Y-m-d H:i:s');
-    if($fecha_header != "")
+    // FECHAHORA (America/Guayaquil): la fecha en que Gmail recibio el correo
+    // (internalDate, milisegundos), que es la que usa la busqueda por dia
+    // (#073). El header Date lo escribe el remitente y puede venir mal o en
+    // otra zona: queda solo si falta internalDate. Solo para correos nuevos.
+    $fechahora     = "";
+    $fecha_interna = (string)$detalle->getInternalDate();
+    if(preg_match('/^\d{10,}$/', $fecha_interna))
+        {
+        try
+            {
+            $fecha_obj = new DateTime('@'.substr($fecha_interna, 0, -3));
+            $fecha_obj->setTimezone($tz);
+            $fechahora = $fecha_obj->format('Y-m-d H:i:s');
+            }
+        catch(Throwable $e)
+            {
+            $fechahora = "";
+            }
+        }
+    if($fechahora == "" && $fecha_header != "")
         {
         try
             {
@@ -874,9 +1117,11 @@ function procesa_mensaje_factura($service, $msg, $tz, &$payload_out, &$de_out, &
             }
         catch(Throwable $e)
             {
-            $fechahora = date('Y-m-d H:i:s');
+            $fechahora = "";
             } 
         }
+    if($fechahora == "")
+        $fechahora = date('Y-m-d H:i:s');
     
     // Paso los filtros y no existe: se devuelven sus datos (sin escapar) para
     // que el caller lo guarde JUNTO con sus adjuntos, en una transaccion,
@@ -912,7 +1157,9 @@ function procesa_mensaje_factura($service, $msg, $tz, &$payload_out, &$de_out, &
 // ----------------------------------------------------------------------------
 
 // Reinicia el estado al empezar una corrida. $limite: microtime(true) maximo
-// (0 = sin limite; el cron lo usa para no pasar su lock).
+// (0 = sin limite; el cron lo usa para no solaparse con la corrida siguiente).
+// MAXIMO_ADJUNTO: tope en bytes de un adjunto (0 = sin control); lo fija la
+// corrida con max_allowed_packet.
 function gmail_estado_reinicia_dsft($ruta_progreso = "", $fh_log = null, $limite = 0)
     {
     global $gmail_estado_dsft;
@@ -926,7 +1173,8 @@ function gmail_estado_reinicia_dsft($ruta_progreso = "", $fh_log = null, $limite
         "SIN_TIEMPO"    => false,
         "LIMITE"        => $limite,
         "RUTA_PROGRESO" => $ruta_progreso,
-        "FH_LOG"        => $fh_log
+        "FH_LOG"        => $fh_log,
+        "MAXIMO_ADJUNTO" => 0
         );
     }
 
@@ -968,8 +1216,8 @@ function gmail_llamada_dsft($service, $paso, $parametro1, $parametro2 = "")
                 $gmail_estado_dsft["CUOTA_AGOTADA"] = true;
                 throw $e;
                 }
-            // El cron no debe pasar su lock: si la espera no entra en el tiempo
-            // que le queda a la corrida, se corta aqui.
+            // El cron no debe pasar su tiempo maximo: si la espera no entra en
+            // el tiempo que le queda a la corrida, se corta aqui.
             $segundos = $esperas[$intento];
             if($gmail_estado_dsft["LIMITE"] > 0 && microtime(true) + $segundos > $gmail_estado_dsft["LIMITE"])
                 {
@@ -987,8 +1235,8 @@ function gmail_llamada_dsft($service, $paso, $parametro1, $parametro2 = "")
             }
         }
     }
-
-
+  
+      
 // Lee un error de la API de Gmail: codigo HTTP, reason y message (en una sola
 // linea, sin el JSON completo que trae getMessage()). Retorna true si es
 // "cuota excedida": 403 rateLimitExceeded / userRateLimitExceeded, o 429.
@@ -1151,7 +1399,106 @@ function _escribir_progreso_extraccion($ruta, $estado, $procesados, $guardados, 
 // su lock de 50 minutos); 0 = sin limite. $termino_bien queda en true solo si
 // la corrida llego al final sin errores (el cron guarda entonces la fecha de
 // la ultima corrida buena).
-function extraer_correos_facturas($fecha_desde, $fecha_hasta, $segundos_maximos = 0, &$termino_bien = null)
+// Rango de una extraccion (EXTRAER manual y cron), validado en el servidor con
+// los mismos mensajes que la consola (#073): fechas reales aaaa-mm-dd, desde no
+// posterior a hasta y como mucho 31 dias. Devuelve "OK" o el mensaje.
+function valida_rango_extraccion_dsft($fecha_desde, $fecha_hasta)
+    {
+    $fecha_desde = (string)$fecha_desde;
+    $fecha_hasta = (string)$fecha_hasta;
+    if(!preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $fecha_desde, $partes_desde) || !preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $fecha_hasta, $partes_hasta))
+        return "Por favor seleccione un rango de fechas válido";
+    if(!checkdate((int)$partes_desde[2], (int)$partes_desde[3], (int)$partes_desde[1]) || !checkdate((int)$partes_hasta[2], (int)$partes_hasta[3], (int)$partes_hasta[1]))
+        return "Por favor seleccione un rango de fechas válido";
+    if($fecha_desde > $fecha_hasta)
+        return "La fecha desde no puede ser posterior a la fecha hasta";
+    $desde = new DateTime($fecha_desde." 00:00:00", new DateTimeZone("UTC"));
+    $hasta = new DateTime($fecha_hasta." 00:00:00", new DateTimeZone("UTC"));
+    if((int)$desde->diff($hasta)->days + 1 > 31)
+        return "El rango para extraer no puede superar 31 días";
+    return "OK";
+    }
+
+// Borra de /tmp los logs de extraccion de mas de 15 dias (#073): los de
+// extraer_correos_facturas (extraccion_correos_aaaammdd_hhmmss.log) y los del
+// cron (cron_correos_aaaammdd.log). Nada mas: ni los del proceso de IA ni
+// otros archivos. Devuelve cuantos borro.
+function limpiar_logs_extraccion_dsft()
+    {
+    $limite   = time() - 15 * 86400;
+    $patrones = array(
+        1 => array("GLOB" => "/tmp/extraccion_correos_*.log", "NOMBRE" => '/^extraccion_correos_\d{8}_\d{6}\.log$/'),
+        2 => array("GLOB" => "/tmp/cron_correos_*.log",       "NOMBRE" => '/^cron_correos_\d{8}\.log$/')
+        );
+    $borrados = 0;
+    for($p=1; $p<=2; $p++)
+        {
+        $archivos = glob($patrones[$p]["GLOB"]);
+        if(!is_array($archivos))
+            continue;
+        $total_archivos = count($archivos);
+        for($i=1; $i<=$total_archivos; $i++)
+            {
+            $ruta = $archivos[$i-1];
+            if(!preg_match($patrones[$p]["NOMBRE"], basename($ruta)) || is_link($ruta) || !is_file($ruta))
+                continue;
+            $modificado = @filemtime($ruta);
+            if($modificado !== false && $modificado < $limite && @unlink($ruta))
+                $borrados++;
+            }
+        }
+    return $borrados;
+    }
+
+// Extraccion de correos (EXTRAER manual de la consola y cron). Antes de nada
+// valida el rango y toma un bloqueo GET_LOCK('dsft_extraccion_correos') en la
+// conexion $link, que queda abierta toda la corrida (#073): reemplaza el lock
+// de archivo de 50 minutos del cron, y tambien evita que el EXTRAER manual y
+// el cron corran a la vez y dupliquen correos. Si el bloqueo esta tomado no se
+// toca el archivo de progreso (es de la corrida en curso): $ocupada queda en
+// true y devuelve "Hay una extraccion en curso". MySQL suelta el bloqueo si la
+// conexion se corta; igual se libera siempre al terminar (finally).
+function extraer_correos_facturas($fecha_desde, $fecha_hasta, $segundos_maximos = 0, &$termino_bien = null, &$ocupada = null)
+    {
+    global $link;
+    $termino_bien = false;
+    $ocupada      = false;
+
+    $mensaje_rango = valida_rango_extraccion_dsft($fecha_desde, $fecha_hasta);
+    if($mensaje_rango != "OK")
+        return $mensaje_rango;
+
+    $driver_mysqli = new mysqli_driver();
+    $modo_reporte  = $driver_mysqli->report_mode;
+    mysqli_report(MYSQLI_REPORT_OFF);
+    $resultado_bloqueo = mysqli_query($link, "SELECT GET_LOCK('dsft_extraccion_correos', 0) AS BLOQUEO");
+    $fila_bloqueo      = ($resultado_bloqueo) ? mysqli_fetch_assoc($resultado_bloqueo) : null;
+    mysqli_report($modo_reporte);
+    if(!$fila_bloqueo || $fila_bloqueo["BLOQUEO"] === null)
+        return "ERROR: No se pudo verificar si hay otra extracción en curso";
+    if((int)$fila_bloqueo["BLOQUEO"] != 1)
+        {
+        $ocupada = true;
+        return "Hay una extracción en curso. Espere a que termine y vuelva a intentar.";
+        }
+
+    try
+        {
+        $resultado = _extraer_correos_facturas_corrida($fecha_desde, $fecha_hasta, $segundos_maximos, $termino_bien);
+        }
+    finally
+        {
+        $modo_reporte = $driver_mysqli->report_mode;
+        mysqli_report(MYSQLI_REPORT_OFF);
+        mysqli_query($link, "SELECT RELEASE_LOCK('dsft_extraccion_correos')");
+        mysqli_report($modo_reporte);
+        }
+    return $resultado;
+    }
+
+// La corrida en si (la llama extraer_correos_facturas con el bloqueo tomado y
+// el rango ya validado).
+function _extraer_correos_facturas_corrida($fecha_desde, $fecha_hasta, $segundos_maximos = 0, &$termino_bien = null)
     {
     global $link;
     global $gmail_estado_dsft;
@@ -1172,12 +1519,6 @@ function extraer_correos_facturas($fecha_desde, $fecha_hasta, $segundos_maximos 
     // Estado inicial. total_dias todavia 0 (se actualizara apenas se calcule).
     _escribir_progreso_extraccion($ruta_progreso, "en_curso", 0, 0, 0, "", 0);
 
-    if(!preg_match('/^\d{4}-\d{2}-\d{2}$/', $fecha_desde) || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $fecha_hasta))
-        {
-        _escribir_progreso_extraccion($ruta_progreso, "error", 0, 0, 0, "", 0, array("mensaje" => "Rango de fechas invalido"));
-        return "Por favor seleccione un rango de fechas valido";
-        }
-
     require_once __DIR__ . '/vendor/autoload.php';
 
     $ruta_client_secret = '/home/u154-6g3keph3vtcn/credenciales_correos/client_secret.json';
@@ -1193,12 +1534,51 @@ function extraer_correos_facturas($fecha_desde, $fecha_hasta, $segundos_maximos 
     // Contadores de llamadas a Gmail y esperas por cuota de esta corrida.
     gmail_estado_reinicia_dsft($ruta_progreso, $fh_log, ($segundos_maximos > 0) ? $tiempo_inicio + $segundos_maximos : 0);
 
+    // Logs de extraccion de mas de 15 dias (#073).
+    $logs_borrados = limpiar_logs_extraccion_dsft();
+    if($fh_log && $logs_borrados > 0)
+        fwrite($fh_log, date("H:i:s")." - Logs de extracción de más de 15 días borrados: ".$logs_borrados."\n");
+
+    // Sin ZipArchive los ZIP no se pueden abrir: esos correos no se guardan y
+    // se reintentan (#073). Se avisa al empezar.
+    if(!class_exists('ZipArchive') && $fh_log)
+        fwrite($fh_log, date("H:i:s")." - AVISO: ZipArchive no está disponible en este PHP: los correos con ZIP no se guardan y se reintentan en la próxima corrida\n");
+
+    // Tope de un adjunto: max_allowed_packet de MySQL menos 1 MB de margen
+    // (#073). Un adjunto mas grande corta la conexion ("server has gone away")
+    // al guardarlo: se anota como error permanente y el correo se guarda sin el.
+    $driver_paquete = new mysqli_driver();
+    $modo_paquete   = $driver_paquete->report_mode;
+    mysqli_report(MYSQLI_REPORT_OFF);
+    $resultado_paquete = mysqli_query($link, "SELECT @@max_allowed_packet AS MAXIMO");
+    mysqli_report($modo_paquete);
+    $maximo_paquete = 0;
+    if($resultado_paquete && mysqli_num_rows($resultado_paquete) > 0)
+        {
+        $fila_paquete   = mysqli_fetch_assoc($resultado_paquete);
+        $maximo_paquete = (int)$fila_paquete["MAXIMO"];
+        }
+    if($maximo_paquete > 2 * 1024 * 1024)
+        $gmail_estado_dsft["MAXIMO_ADJUNTO"] = $maximo_paquete - 1024 * 1024;
+    else if($fh_log)
+        fwrite($fh_log, date("H:i:s")." - AVISO: no se pudo leer max_allowed_packet; no se controla el tamaño de los adjuntos\n");
+
     try
         {
         $client = new Google\Client();
         $client->setAuthConfig($ruta_client_secret);
         $client->addScope(Google\Service\Gmail::GMAIL_READONLY);
         $client->setAccessType('offline');
+        // Timeouts en las llamadas a Gmail (#073): sin ellos una conexion
+        // colgada dejaba la corrida esperando para siempre (con el bloqueo
+        // tomado). Mismas opciones que el cliente por defecto (base_uri y
+        // http_errors false) mas los tiempos.
+        $client->setHttpClient(new \GuzzleHttp\Client(array(
+            'base_uri'        => $client->getConfig('base_path'),
+            'http_errors'     => false,
+            'connect_timeout' => 30,
+            'timeout'         => 180
+            )));
 
         if(!file_exists($ruta_token))
             {
@@ -1259,9 +1639,12 @@ function extraer_correos_facturas($fecha_desde, $fecha_hasta, $segundos_maximos 
             $procesados_dia = 0;
             $existentes_dia = 0;
 
-            // Rango del dia: 00:00:00 a 23:59:59 -> timestamps.
+            // Rango del dia: desde las 00:00:00 hasta el inicio del dia
+            // siguiente (before: no incluye ese instante). Antes iba hasta las
+            // 23:59:59 y se perdian los correos del ultimo segundo (#073).
             $inicio_dia = new DateTime($fecha_dia_str . ' 00:00:00', $tz);
-            $fin_dia    = new DateTime($fecha_dia_str . ' 23:59:59', $tz);
+            $fin_dia    = clone $inicio_dia;
+            $fin_dia->modify('+1 day');
             $ts_inicio  = $inicio_dia->getTimestamp();
             $ts_fin     = $fin_dia->getTimestamp();
 
@@ -1349,34 +1732,45 @@ function extraer_correos_facturas($fecha_desde, $fecha_hasta, $segundos_maximos 
                                     {
                                     $total_no_guardados++;
                                     if($fh_log)
-                                        fwrite($fh_log, date("H:i:s")." - Correo ".$idcorreo_log." NO guardado: falló la descarga de ".$fallo_pasajero["ARCHIVO"]." (".$fallo_pasajero["MOTIVO"]."). Se reintentará en la próxima corrida.\n");
+                                        {
+                                        if(!empty($fallo_pasajero["LOCAL"]))
+                                            fwrite($fh_log, date("H:i:s")." - Correo ".$idcorreo_log." NO guardado: no se pudo abrir el ZIP ".$fallo_pasajero["ARCHIVO"]." por una falla local (".$fallo_pasajero["MOTIVO"]."). Se reintentará en la próxima corrida.\n");
+                                        else
+                                            fwrite($fh_log, date("H:i:s")." - Correo ".$idcorreo_log." NO guardado: falló la descarga de ".$fallo_pasajero["ARCHIVO"]." (".$fallo_pasajero["MOTIVO"]."). Se reintentará en la próxima corrida.\n");
+                                        }
                                     // Regla de siempre de la corrida: tiempo maximo
                                     // -> corte limpio; cuota agotada, 5xx o red ->
                                     // termina con el error (no es corrida buena).
+                                    // Una falla local al abrir un ZIP (#073) no
+                                    // corta: ese correo queda sin guardar (se
+                                    // reintenta) y se sigue con los demas.
                                     if($fallo_pasajero["TIEMPO"])
                                         {
                                         $corte_por_tiempo = true;
                                         break 3;
                                         }
-                                    throw $fallo_pasajero["EXCEPCION"];
-                                    }
-
-                                $error_base = "";
-                                $adj_n      = guarda_correo_con_adjuntos_dsft($datos_correo, $archivos_msg, $fh_log, $error_base);
-                                unset($archivos_msg);
-                                if($adj_n < 0)
-                                    {
-                                    // Error de base: rollback, no queda nada a medias.
-                                    $total_no_guardados++;
-                                    if($fh_log)
-                                        fwrite($fh_log, date("H:i:s")." - Correo ".$idcorreo_log." NO guardado: error de base al guardar (".$error_base."); se deshizo todo. Se reintentará en la próxima corrida.\n");
+                                    if(empty($fallo_pasajero["LOCAL"]))
+                                        throw $fallo_pasajero["EXCEPCION"];
                                     }
                                 else
                                     {
-                                    $total_guardados++;
-                                    $guardados_dia++;
-                                    $total_adjuntos += $adj_n;
-                                    if($fh_log) fwrite($fh_log, date("H:i:s")." -> guardado (adjuntos: ".$adj_n.")\n");
+                                    $error_base = "";
+                                    $adj_n      = guarda_correo_con_adjuntos_dsft($datos_correo, $archivos_msg, $fh_log, $error_base);
+                                    unset($archivos_msg);
+                                    if($adj_n < 0)
+                                        {
+                                        // Error de base: rollback, no queda nada a medias.
+                                        $total_no_guardados++;
+                                        if($fh_log)
+                                            fwrite($fh_log, date("H:i:s")." - Correo ".$idcorreo_log." NO guardado: error de base al guardar (".$error_base."); se deshizo todo. Se reintentará en la próxima corrida.\n");
+                                        }
+                                    else
+                                        {
+                                        $total_guardados++;
+                                        $guardados_dia++;
+                                        $total_adjuntos += $adj_n;
+                                        if($fh_log) fwrite($fh_log, date("H:i:s")." -> guardado (adjuntos: ".$adj_n.")\n");
+                                        }
                                     }
                                 }
                             else if(strpos($estado_msg, 'saltado') === 0)
@@ -1416,7 +1810,7 @@ function extraer_correos_facturas($fecha_desde, $fecha_hasta, $segundos_maximos 
         // NO cuenta como corrida buena.
         if($corte_por_tiempo)
             {
-            $descripcion = "Se alcanzo el tiempo maximo de la corrida (".round($segundos_maximos / 60)." min); se corta para no pasar el lock del cron";
+            $descripcion = "Se alcanzo el tiempo maximo de la corrida (".round($segundos_maximos / 60)." min); se corta para no solaparse con la corrida siguiente del cron";
             if($fh_log)
                 {
                 fwrite($fh_log, date("H:i:s")." - CORTE: ".$descripcion."\n");
@@ -1440,10 +1834,11 @@ function extraer_correos_facturas($fecha_desde, $fecha_hasta, $segundos_maximos 
         _escribir_progreso_extraccion($ruta_progreso, "finalizado", $total_procesados, $total_guardados, $total_saltados, "", $numero_dias);
 
         // Si algun correo no se pudo guardar por un error de base (rollback, nada
-        // a medias), la corrida no cuenta como buena: el cron no corre la
-        // ventana y la proxima corrida lo reintenta.
+        // a medias) o por un ZIP que no se pudo abrir en este servidor (#073),
+        // la corrida no cuenta como buena: el cron no corre la ventana y la
+        // proxima corrida lo reintenta.
         $termino_bien       = ($total_no_guardados == 0);
-        $aviso_no_guardados = ($total_no_guardados > 0) ? " ATENCION: ".$total_no_guardados." correos no se pudieron guardar por un error de base (no quedo nada a medias); se reintentaran en la proxima corrida." : "";
+        $aviso_no_guardados = ($total_no_guardados > 0) ? " ATENCION: ".$total_no_guardados." correos no se pudieron guardar (error de base o ZIP que no se pudo abrir en este servidor; no quedo nada a medias); se reintentaran en la proxima corrida." : "";
         return "Se procesaron ".$total_procesados." correos, se guardaron ".$total_guardados." nuevos, se saltaron ".$total_saltados." ya existentes. Adjuntos guardados: ".$total_adjuntos.". Tiempo: ".$tiempo_total." segundos.".$aviso_no_guardados." Log: ".$ruta_log;
         }
     catch(Throwable $e)
@@ -1454,7 +1849,7 @@ function extraer_correos_facturas($fecha_desde, $fecha_hasta, $segundos_maximos 
         if(is_array($gmail_estado_dsft) && $gmail_estado_dsft["CUOTA_AGOTADA"])
             {
             if($gmail_estado_dsft["SIN_TIEMPO"])
-                $descripcion = "Cuota de Gmail excedida y no queda tiempo para esperar sin pasar el lock del cron. ".$descripcion;
+                $descripcion = "Cuota de Gmail excedida y no queda tiempo para esperar dentro del tiempo maximo de la corrida. ".$descripcion;
             else
                 $descripcion = "Cuota de Gmail agotada despues de 3 reintentos. ".$descripcion;
             }
@@ -1549,6 +1944,7 @@ function indicador_orden($campo, $orden_valido, $direccion_valida)
 function asignar_factura_consolidado_dsft($codigo_factura, $codigo_consolidado)
     {
     global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
     $codigo_factura     = (int)$codigo_factura;
     $codigo_consolidado = (int)$codigo_consolidado;
     if($codigo_factura <= 0 || $codigo_consolidado <= 0)
@@ -1569,6 +1965,7 @@ function asignar_factura_consolidado_dsft($codigo_factura, $codigo_consolidado)
 function desasignar_factura_consolidado_dsft($codigo_factura)
     {
     global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
     $codigo_factura = (int)$codigo_factura;
     if($codigo_factura <= 0)
         return "Codigo invalido";
@@ -1905,7 +2302,7 @@ function lista_correos_facturas($campo_orden = "FECHAHORA", $direccion_orden = "
         $tooltip_departa = htmlspecialchars("De: ".$de_limpio."\nPara: ".$para_limpio, ENT_QUOTES, 'UTF-8');
         $tooltip_departa = str_replace("\n", "&#10;", $tooltip_departa);
         $asunto    = htmlspecialchars((string)$arreglo_correos[$i]['ASUNTO'], ENT_QUOTES, 'UTF-8');
-        $asunto_js = htmlspecialchars(addslashes((string)$arreglo_correos[$i]['ASUNTO']), ENT_QUOTES, 'UTF-8');
+        $asunto_js = texto_js_dsft((string)$arreglo_correos[$i]['ASUNTO']);
         $estado    = htmlspecialchars((string)$arreglo_correos[$i]['ESTADO'], ENT_QUOTES, 'UTF-8');
         $obs       = ($arreglo_correos[$i]['OBSERVACIONES'] === null || $arreglo_correos[$i]['OBSERVACIONES'] === '') ? '&mdash;' : htmlspecialchars($arreglo_correos[$i]['OBSERVACIONES'], ENT_QUOTES, 'UTF-8');
   
@@ -1928,7 +2325,7 @@ function lista_correos_facturas($campo_orden = "FECHAHORA", $direccion_orden = "
         $html .= '<td class="td_opc" style="'.$est_14.' text-align:right;">';
          // Icono lapiz (editar) removido: el panel derecho con el formulario ya no se muestra.
         $html .= '<a href="javascript: muestra_trazabilidad_correo('.$codigo.');" title="Trazabilidad"><i class="icon-accessibility fg-teal"></i></a>';
-        $html .= '<a href="#" onclick="ver_cuerpo_correo('.$codigo.', \''.$asunto_js.'\'); return false;" title="Ver cuerpo del correo"><i class="icon-mail fg-darkRed"></i></a>';
+        $html .= '<a href="#" onclick="ver_cuerpo_correo('.$codigo.', '.$asunto_js.'); return false;" title="Ver cuerpo del correo"><i class="icon-mail fg-darkRed"></i></a>';
         $html .= '<a href="javascript:void(0);" class="tooltip_correo" data-tooltip="'.$tooltip_departa.'" onclick="return false;"><i class="icon-user-2" style="color:#155a60;"></i></a>';
         $html .= '</td>';
         $html .= '</tr>';
@@ -1946,18 +2343,19 @@ function lista_correos_facturas($campo_orden = "FECHAHORA", $direccion_orden = "
                 $adj_finca  = ($adj['CODIGOFINCA'] === null || $adj['CODIGOFINCA'] === '') ? '&mdash;' : htmlspecialchars($adj['CODIGOFINCA'], ENT_QUOTES, 'UTF-8');
                 $adj_cons   = ($adj['CODIGOCONSOLIDADO'] === null || $adj['CODIGOCONSOLIDADO'] === '') ? '&mdash;' : htmlspecialchars($adj['CODIGOCONSOLIDADO'], ENT_QUOTES, 'UTF-8');
                 $adj_nombre = htmlspecialchars((string)$adj['NOMBREARCHIVO'], ENT_QUOTES, 'UTF-8');
-                $adj_nombre_js = htmlspecialchars(addslashes((string)$adj['NOMBREARCHIVO']), ENT_QUOTES, 'UTF-8');
-                $adj_mime   = (string)$adj['MIMETYPE']; 
+                $adj_nombre_js = texto_js_dsft((string)$adj['NOMBREARCHIVO']);
+                // Visor segun la extension, la misma regla con que ver_adjunto.php
+                // sirve el archivo (#073); el MIMETYPE guardado ya no decide.
                 $adj_ext    = strtolower(pathinfo((string)$adj['NOMBREARCHIVO'], PATHINFO_EXTENSION));
 
-                if(stripos($adj_mime, 'pdf') !== false || $adj_ext == 'pdf')
+                if($adj_ext == 'pdf')
                     {
                     $adj_tipo  = 'PDF';
                     $adj_visor_titulo_base = 'Ver adjunto';
-                    $adj_visor_template = '<a href="#" onclick="ver_adjunto_pdf('.$adj_codigo.', \''.$adj_nombre_js.'\'); return false;" title="VISOR_TITLE"><i class="icon-file-pdf" style="color:#88010e; background:#fff;"></i></a>';
-                    $adj_nombre_link = '<a href="#" onclick="ver_adjunto_pdf('.$adj_codigo.', \''.$adj_nombre_js.'\'); return false;" title="'.$adj_nombre.'" style="color:#003366; text-decoration:underline; cursor:pointer;">'.$adj_nombre.'</a>';
+                    $adj_visor_template = '<a href="#" onclick="ver_adjunto_pdf('.$adj_codigo.', '.$adj_nombre_js.'); return false;" title="VISOR_TITLE"><i class="icon-file-pdf" style="color:#88010e; background:#fff;"></i></a>';
+                    $adj_nombre_link = '<a href="#" onclick="ver_adjunto_pdf('.$adj_codigo.', '.$adj_nombre_js.'); return false;" title="'.$adj_nombre.'" style="color:#003366; text-decoration:underline; cursor:pointer;">'.$adj_nombre.'</a>';
                     }
-                else if(stripos($adj_mime, 'spreadsheet') !== false || $adj_ext == 'xlsx' || $adj_ext == 'xls')
+                else if($adj_ext == 'xlsx' || $adj_ext == 'xls')
                     {
                     $adj_tipo  = 'EXCEL';
                     $adj_visor_titulo_base = 'Descargar adjunto';
@@ -2082,7 +2480,7 @@ function lista_correos_facturas($campo_orden = "FECHAHORA", $direccion_orden = "
                     if($estadoia_adj == 9)
                         $html .= '<a title="Descartado: fallo 3 veces en el procesamiento con IA" style="cursor:help; color:#c62828; margin-right:6px;"><i class="icon-bug"></i></a>';
                     // No procesado: icono code rojo crimson con onclick para procesar.
-                    $html .= '<a onclick="procesar_factura('.$adj_codigo.', \''.$adj_nombre_js.'\'); return false;" title="Procesar factura con IA" style="cursor:pointer; color:#88010e; margin-right:6px;"><i class="icon-code"></i></a>';
+                    $html .= '<a onclick="procesar_factura('.$adj_codigo.', '.$adj_nombre_js.'); return false;" title="Procesar factura con IA" style="cursor:pointer; color:#88010e; margin-right:6px;"><i class="icon-code"></i></a>';
                     }
                 $html .= $adj_visor;
                 $html .= '</td>';
@@ -2304,6 +2702,7 @@ function _ind_orden_cliente($campo, $orden_valido, $direccion_valida)
 function lista_clientes_dsft($campo_orden = "NOMBRECLIENTE", $direccion_orden = "ASC")
     {
     global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
 
     // Validar campo y direccion contra lista blanca.
     // NOMBREPAIS se ordena por el alias del LEFT JOIN con pais.
@@ -2408,6 +2807,7 @@ function lista_clientes_dsft($campo_orden = "NOMBRECLIENTE", $direccion_orden = 
 function devuelve_cliente_dsft($codigo)
     {
     global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
     $codigo = (int)$codigo;
     if($codigo == 0)
         return json_encode(array("ERROR" => "Codigo invalido"));
@@ -2443,6 +2843,7 @@ function devuelve_cliente_dsft($codigo)
 function graba_cliente_dsft($codigo, $nombrecliente, $nombrecorto, $correofacturas, $correoestadoscuenta, $telefono, $direccion, $ciudad, $observaciones, $estado, $codigo_usuario, $codigopais, $datos_bancarios)
     {
     global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
 
     // Validacion identica al cliente JS.
     $nombrecliente = strtoupper(trim((string)$nombrecliente));
@@ -2507,6 +2908,7 @@ function graba_cliente_dsft($codigo, $nombrecliente, $nombrecorto, $correofactur
 function elimina_cliente_dsft($codigo, $codigo_usuario)
     {
     global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
     $codigo         = (int)$codigo;
     $codigo_usuario = (int)$codigo_usuario;
     if($codigo == 0)
@@ -2527,6 +2929,7 @@ function elimina_cliente_dsft($codigo, $codigo_usuario)
 function trazabilidad_cliente_dsft($codigo)
     {
     global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
     $codigo = (int)$codigo;
     if($codigo == 0)
         return "Codigo invalido";
@@ -2573,6 +2976,7 @@ function _ind_orden_truck($campo, $orden_valido, $direccion_valida)
 function lista_trucks_dsft($campo_orden = "NOMBRETRUCK", $direccion_orden = "ASC")
     {
     global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
 
     // Validar campo y direccion contra lista blanca.
     $campos_permitidos = array(1=>"CODIGO", 2=>"NOMBRETRUCK", 3=>"CORREOTRUCK", 4=>"TELEFONO", 5=>"ESTADO");
@@ -2661,6 +3065,7 @@ function lista_trucks_dsft($campo_orden = "NOMBRETRUCK", $direccion_orden = "ASC
 function devuelve_truck_dsft($codigo)
     {
     global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
     $codigo = (int)$codigo;
     if($codigo == 0)
         return json_encode(array("ERROR" => "Codigo invalido"));
@@ -2688,6 +3093,7 @@ function devuelve_truck_dsft($codigo)
 function graba_truck_dsft($codigo, $nombretruck, $correotruck, $telefono, $observaciones, $estado, $codigo_usuario)
     {
     global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
 
     // Validacion identica al cliente JS.
     $nombretruck = strtoupper(trim((string)$nombretruck));
@@ -2737,6 +3143,7 @@ function graba_truck_dsft($codigo, $nombretruck, $correotruck, $telefono, $obser
 function elimina_truck_dsft($codigo, $codigo_usuario)
     {
     global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
     $codigo         = (int)$codigo;
     $codigo_usuario = (int)$codigo_usuario;
     if($codigo == 0)
@@ -2757,6 +3164,7 @@ function elimina_truck_dsft($codigo, $codigo_usuario)
 function trazabilidad_truck_dsft($codigo)
     {
     global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
     $codigo = (int)$codigo;
     if($codigo == 0)
         return "Codigo invalido";
@@ -2803,6 +3211,7 @@ function _ind_orden_marcacion($campo, $orden_valido, $direccion_valida)
 function lista_marcaciones_dsft($campo_orden = "NOMBREMARCACION", $direccion_orden = "ASC")
     {
     global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
 
     // Validar campo y direccion contra lista blanca.
     // NOMBRECLIENTE y NOMBRETRUCK se ordenan por los alias del LEFT JOIN.
@@ -2910,6 +3319,7 @@ function lista_marcaciones_dsft($campo_orden = "NOMBREMARCACION", $direccion_ord
 function devuelve_marcacion_dsft($codigo)
     {
     global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
     $codigo = (int)$codigo;
     if($codigo == 0)
         return json_encode(array("ERROR" => "Codigo invalido"));
@@ -2948,6 +3358,7 @@ function devuelve_marcacion_dsft($codigo)
 function graba_marcacion_dsft($codigo, $nombremarcacion, $codigocliente, $codigotruck, $observaciones, $estado, $codigo_usuario, $porcentaje_comision, $rango_invoice, $datos_bancarios)
     {
     global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
 
     // Validacion identica al cliente JS.
     $nombremarcacion = strtoupper(trim((string)$nombremarcacion));
@@ -3014,6 +3425,7 @@ function graba_marcacion_dsft($codigo, $nombremarcacion, $codigocliente, $codigo
 function elimina_marcacion_dsft($codigo, $codigo_usuario)
     {
     global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
     $codigo         = (int)$codigo;
     $codigo_usuario = (int)$codigo_usuario;
     if($codigo == 0)
@@ -3034,6 +3446,7 @@ function elimina_marcacion_dsft($codigo, $codigo_usuario)
 function trazabilidad_marcacion_dsft($codigo)
     {
     global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
     $codigo = (int)$codigo;
     if($codigo == 0)
         return "Codigo invalido";
@@ -3069,6 +3482,7 @@ function trazabilidad_marcacion_dsft($codigo)
 function lista_marcaciones_por_cliente_dsft($codigo_cliente)
     {
     global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
     $codigo_cliente = (int)$codigo_cliente;
     if($codigo_cliente <= 0)
         return '<tr><td colspan="4" class="td_vacio">Codigo de cliente invalido</td></tr>';
@@ -3134,6 +3548,7 @@ function _ind_orden_consolidado($campo, $orden_valido, $direccion_valida)
 function lista_consolidados_dsft($campo_orden = "FECHACONSOLIDADO", $direccion_orden = "DESC", $fecha_desde = "", $fecha_hasta = "")
     {
     global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
 
     // Filtro por rango de FECHACONSOLIDADO si ambas fechas son validas (Y-m-d).
     $valida_desde = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)$fecha_desde);
@@ -3161,11 +3576,13 @@ function lista_consolidados_dsft($campo_orden = "FECHACONSOLIDADO", $direccion_o
         }
     $direccion_valida = ($direccion_orden == "ASC") ? "ASC" : "DESC";
 
-    // Mapear alias logico a la columna real del JOIN para el ORDER BY.
+    // Mapear alias logico a la columna real del JOIN para el ORDER BY. GUIA
+    // ordena por las guias que se ven en la columna (guia_consolidado, el alias
+    // GUIAS_CONCAT del SELECT), no por la columna vieja consolidado.GUIA.
     $map_orden = array(
         "CODIGO"          => "c.CODIGO",
         "FECHACONSOLIDADO"      => "c.FECHACONSOLIDADO",
-        "GUIA"            => "c.GUIA",
+        "GUIA"            => "GUIAS_CONCAT",
         "NOMBREMARCACION" => "m.NOMBREMARCACION",
         "NOMBRECLIENTE"   => "cl.NOMBRECLIENTE",
         "ESTADO"          => "c.ESTADO"
@@ -3194,8 +3611,9 @@ function lista_consolidados_dsft($campo_orden = "FECHACONSOLIDADO", $direccion_o
         WHERE c.ESTADO >= 0".$where_fechas."
         ORDER BY ".$columna_order_by." ".$direccion_valida;
     $resultado = mysqli_query($link, $sql);
+    // Sin el texto de MySQL: puede traer nombres de la base.
     if(!$resultado)
-        return '<div style="padding: 10px; color: #88010e;">Error SQL: '.htmlspecialchars(mysqli_error($link)).'</div>';
+        return '<div style="padding: 10px; color: #88010e;">No se pudo cargar el listado de consolidados</div>';
     $numero = mysqli_num_rows($resultado);
 
     $arreglo = array();
@@ -3232,7 +3650,7 @@ function lista_consolidados_dsft($campo_orden = "FECHACONSOLIDADO", $direccion_o
     $html .= '<th style="width: 11%; cursor: pointer;" onclick="ordenar_por(\'NOMBREMARCACION\')">MARCA'.$ind_marca.'</th>';
     $html .= '<th style="width: 12%; cursor: pointer;" onclick="ordenar_por(\'NOMBRECLIENTE\')">CLIENTE'.$ind_cliente.'</th>';
     $html .= '<th style="width: 5%; cursor: pointer;" onclick="ordenar_por(\'ESTADO\')">EST'.$ind_estado.'</th>';
-    $html .= '<th class="th_pend" style="width: 3.75%;" title="Facturas con producto sin confirmar">P</th>';
+    $html .= '<th class="th_pend" style="width: 3.75%;" title="Facturas con líneas sin tipo de producto o sin medida">P</th>';
     $html .= '<th class="th_pend" style="width: 3.75%;" title="Facturas sin finca confirmada">F</th>';
     $html .= '<th class="th_pend" style="width: 3.75%;" title="Cajas sin entregar a la carguera">E</th>';
     $html .= '<th class="th_pend" style="width: 3.75%;" title="Cajas sin guía">G</th>';
@@ -3294,13 +3712,14 @@ function lista_consolidados_dsft($campo_orden = "FECHACONSOLIDADO", $direccion_o
         $html .= '<a onclick="abrir_factura_cliente('.$codigo.');" style="cursor:pointer; color:#2196F3; margin-right:4px;" title="Factura cliente"><i class="icon-dollar"></i></a>';
         // Guia (AWB) de todas las cajas del consolidado. El conteo sale del
         // resumen que se trajo ANTES del bucle, no de una consulta por fila.
+        // El id deja repintarlo junto con la G (actualizar_pendientes_consolidado).
         $conteo_guias = isset($resumen_guias[$codigo])
                       ? $resumen_guias[$codigo]
-                      : array("TOTAL" => 0, "CONGUIA" => 0, "GUIASDISTINTAS" => 0, "NUMEROGUIA" => "", "FECHAVUELO" => "");
+                      : array("TOTAL" => 0, "CONGUIA" => 0, "GUIASDISTINTAS" => 0, "NUMEROGUIA" => "", "FECHAVUELO" => "", "SINNUMERO" => 0);
         $guia_total   = (int)$conteo_guias["TOTAL"];
         $guia_conguia = (int)$conteo_guias["CONGUIA"];
         $guia_titulo  = htmlspecialchars(titulo_icono_guia_dsft($conteo_guias), ENT_QUOTES, "UTF-8");
-        $html .= '<a onclick="sel_guia_abrir_consolidado('.$codigo.', this);" style="cursor:pointer; color:'.color_icono_guia_dsft($guia_total, $guia_conguia).'; margin-right:4px;" title="'.$guia_titulo.'"><i class="icon-hash"></i></a>';
+        $html .= '<a id="id_guia_consolidado_'.$codigo.'" onclick="sel_guia_abrir_consolidado('.$codigo.', this);" style="cursor:pointer; color:'.color_icono_guia_dsft($guia_total, $guia_conguia).'; margin-right:4px;" title="'.$guia_titulo.'"><i class="icon-hash"></i></a>';
         // Entrega a la carguera de todas las cajas pendientes del consolidado
         // (confirmar_entrega_consolidado() en la consola). Mismo icono y verde
         // que el "Confirmar entrega" de la factura. Los numeros del SI / NO se
@@ -3324,11 +3743,18 @@ function lista_consolidados_dsft($campo_orden = "FECHACONSOLIDADO", $direccion_o
 // Mismos criterios que la consola:
 // - Facturas del consolidado: factura_finca con su CODIGOCONSOLIDADO, sin
 //   filtro de ESTADO (igual que detalle_consolidado_dsft).
-// - Caja: el par factura + NUMEROCAJA de las lineas vivas (ESTADO >= 0), igual
-//   que resumen_guias_consolidados_dsft y cuenta_cajas_entregadas_dsft.
-// - P: facturas con alguna linea viva sin tipo. Se mira la LINEA y no la
-//   cabecera: el invoice copia el tipo de cada linea y, en una factura con
-//   productos mezclados, el tipo se pone por caja (doble clic en PROD).
+// - Caja: el par factura + NUMEROCAJA de las lineas vivas (ESTADO >= 0) con
+//   numero (NUMEROCAJA > 0), igual que resumen_guias_consolidados_dsft y
+//   cuenta_cajas_entregadas_dsft.
+// - Caja sin numero (#073): una factura con lineas vivas sin numero de caja
+//   (NUMEROCAJA vacio o 0) tiene UNA "caja sin numero". Cuenta como 1 caja
+//   pendiente en E y en G hasta que se numeren sus lineas: nunca como
+//   entregada ni con guia, aunque haya una fila vieja de la caja 0 (el JOIN a
+//   caja_factura_finca solo toma lineas con numero).
+// - P: facturas con alguna linea viva sin tipo o sin medida (LARGO vacio o 0,
+//   #073). Se mira la LINEA y no la cabecera: el invoice copia el tipo de cada
+//   linea y, en una factura con productos mezclados, el tipo se pone por caja
+//   (doble clic en PROD). Una linea sin tipo y sin medida cuenta una sola vez.
 // - F: facturas sin CODIGOFINCA (el boton rojo "Confirmar"; el auto-match por
 //   nombre solo preselecciona y no cuenta como confirmada).
 // - E: cajas sin ENTREGADA = 1.  G: cajas sin CODIGOGUIA > 0.
@@ -3336,10 +3762,13 @@ function lista_consolidados_dsft($campo_orden = "FECHACONSOLIDADO", $direccion_o
 
 // Conteos de pendientes de los consolidados que se estan listando, en 2
 // consultas agrupadas por consolidado (nunca una por fila). Devuelve, por
-// codigo: FACTURAS, SINFINCA, LINEAS, LINEASSINPRODUCTO, FACSINPRODUCTO,
-// CAJAS, ENTREGADAS y CONGUIA. Un consolidado sin facturas vuelve con todo en
-// 0. Si falla una consulta devuelve false, para no mostrar "Sin facturas"
-// donde en realidad no se pudo contar.
+// codigo: FACTURAS, SINFINCA, LINEAS, LINEASSINPRODUCTO, LINEASSINMEDIDA,
+// LINEASPENDIENTESP (sin tipo o sin medida, cada linea una vez),
+// FACSINPRODUCTO (facturas con P pendiente), CAJAS (con numero + cajas sin
+// numero), SINNUMERO (cajas sin numero: una por factura), ENTREGADAS y
+// CONGUIA. Un consolidado sin facturas vuelve con todo en 0. Si falla una
+// consulta devuelve false, para no mostrar "Sin facturas" donde en realidad no
+// se pudo contar.
 function resumen_pendientes_consolidados_dsft($codigos)
     {
     global $link;
@@ -3363,8 +3792,11 @@ function resumen_pendientes_consolidados_dsft($codigos)
             "SINFINCA"          => 0,
             "LINEAS"            => 0,
             "LINEASSINPRODUCTO" => 0,
+            "LINEASSINMEDIDA"   => 0,
+            "LINEASPENDIENTESP" => 0,
             "FACSINPRODUCTO"    => 0,
             "CAJAS"             => 0,
+            "SINNUMERO"         => 0,
             "ENTREGADAS"        => 0,
             "CONGUIA"           => 0
             );
@@ -3400,16 +3832,19 @@ function resumen_pendientes_consolidados_dsft($codigos)
     // 2) Nivel linea / caja. El LEFT JOIN a caja_factura_finca repite cada
     //    linea por la anotacion de su caja: por eso las lineas se cuentan con
     //    COUNT(DISTINCT CODIGO) y las cajas con COUNT(DISTINCT factura-caja),
-    //    asi el JOIN nunca infla los numeros. Una linea sin NUMEROCAJA cuenta
-    //    como linea pero no como caja (COUNT(DISTINCT a, b) descarta la fila si
-    //    a o b es NULL), igual que en los conteos de entregas y guias, donde el
-    //    IF deja la factura en NULL cuando la caja no cumple la condicion.
+    //    asi el JOIN nunca infla los numeros. El JOIN solo toma lineas con
+    //    numero de caja: la fila vieja de una "caja 0" no se mira nunca.
+    //    COUNT(DISTINCT a, b) descarta la fila si a o b es NULL: por eso el IF
+    //    deja la factura en NULL cuando la linea no cuenta.
     $sql_lineas = "SELECT
         ff.CODIGOCONSOLIDADO AS CODIGOCONSOLIDADO,
         COUNT(DISTINCT d.CODIGO) AS LINEAS,
         COUNT(DISTINCT CASE WHEN COALESCE(d.CODIGOTIPOPRODUCTO, 0) = 0 THEN d.CODIGO END) AS LINEASSINPRODUCTO,
-        COUNT(DISTINCT CASE WHEN COALESCE(d.CODIGOTIPOPRODUCTO, 0) = 0 THEN d.CODIGOFACTURAFINCA END) AS FACSINPRODUCTO,
-        COUNT(DISTINCT d.CODIGOFACTURAFINCA, d.NUMEROCAJA) AS CAJAS,
+        COUNT(DISTINCT CASE WHEN COALESCE(d.LARGO, 0) <= 0 THEN d.CODIGO END) AS LINEASSINMEDIDA,
+        COUNT(DISTINCT CASE WHEN COALESCE(d.CODIGOTIPOPRODUCTO, 0) = 0 OR COALESCE(d.LARGO, 0) <= 0 THEN d.CODIGO END) AS LINEASPENDIENTESP,
+        COUNT(DISTINCT CASE WHEN COALESCE(d.CODIGOTIPOPRODUCTO, 0) = 0 OR COALESCE(d.LARGO, 0) <= 0 THEN d.CODIGOFACTURAFINCA END) AS FACSINPRODUCTO,
+        COUNT(DISTINCT IF(d.NUMEROCAJA > 0, d.CODIGOFACTURAFINCA, NULL), d.NUMEROCAJA) AS CAJASNUMERADAS,
+        COUNT(DISTINCT CASE WHEN COALESCE(d.NUMEROCAJA, 0) <= 0 THEN d.CODIGOFACTURAFINCA END) AS SINNUMERO,
         COUNT(DISTINCT IF(c.ENTREGADA = 1, d.CODIGOFACTURAFINCA, NULL), d.NUMEROCAJA) AS ENTREGADAS,
         COUNT(DISTINCT IF(c.CODIGOGUIA > 0, d.CODIGOFACTURAFINCA, NULL), d.NUMEROCAJA) AS CONGUIA
         FROM detalle_factura_finca d
@@ -3417,6 +3852,7 @@ function resumen_pendientes_consolidados_dsft($codigos)
         LEFT JOIN caja_factura_finca c
                ON c.CODIGOFACTURAFINCA = d.CODIGOFACTURAFINCA
               AND c.NUMEROCAJA = d.NUMEROCAJA
+              AND d.NUMEROCAJA > 0
         WHERE ff.CODIGOCONSOLIDADO IN (".$in_codigos.")
           AND d.ESTADO >= 0
         GROUP BY ff.CODIGOCONSOLIDADO";
@@ -3432,8 +3868,11 @@ function resumen_pendientes_consolidados_dsft($codigos)
             continue;
         $resumen[$codigo]["LINEAS"]            = (int)$fila["LINEAS"];
         $resumen[$codigo]["LINEASSINPRODUCTO"] = (int)$fila["LINEASSINPRODUCTO"];
+        $resumen[$codigo]["LINEASSINMEDIDA"]   = (int)$fila["LINEASSINMEDIDA"];
+        $resumen[$codigo]["LINEASPENDIENTESP"] = (int)$fila["LINEASPENDIENTESP"];
         $resumen[$codigo]["FACSINPRODUCTO"]    = (int)$fila["FACSINPRODUCTO"];
-        $resumen[$codigo]["CAJAS"]             = (int)$fila["CAJAS"];
+        $resumen[$codigo]["SINNUMERO"]         = (int)$fila["SINNUMERO"];
+        $resumen[$codigo]["CAJAS"]             = (int)$fila["CAJASNUMERADAS"] + (int)$fila["SINNUMERO"];
         $resumen[$codigo]["ENTREGADAS"]        = (int)$fila["ENTREGADAS"];
         $resumen[$codigo]["CONGUIA"]           = (int)$fila["CONGUIA"];
         }
@@ -3453,14 +3892,20 @@ function celda_pendiente_dsft($contenido, $estado, $titulo)
     return array("HTML" => '<span style="'.$estilo.'">'.$contenido.'</span>', "TITULO" => $titulo);
     }
 
+// "1 linea" / "3 lineas", para los title.
+function texto_lineas_dsft($cantidad)
+    {
+    $cantidad = (int)$cantidad;
+    return ($cantidad == 1) ? "1 línea" : $cantidad." líneas";
+    }
+
 // Las 4 celdas de pendientes (P, F, E, G) de UN consolidado, a partir de su
 // conteo (una entrada de resumen_pendientes_consolidados_dsft). Devuelve, por
 // letra, array("HTML", "TITULO"):
 //   numero en rojo = cuantos faltan (P y F cuentan facturas, E y G cajas);
 //   ✓ verde = completo; "–" gris = no aplica (P sin lineas; E y G sin cajas);
-//   "—" gris en las 4 = consolidado sin facturas;
-//   "?" gris en las 4 = fallo una consulta, para no afirmar nada falso.
-// La usan el listado y el refresco por AJAX: un solo lugar arma las celdas.
+//   "—" gris en las cuatro = consolidado sin facturas; "?" gris = no se pudo
+//   contar.
 function celdas_pendientes_dsft($conteo)
     {
     $celdas = array();
@@ -3482,8 +3927,10 @@ function celdas_pendientes_dsft($conteo)
     $sin_finca             = (int)$conteo["SINFINCA"];
     $lineas                = (int)$conteo["LINEAS"];
     $lineas_sin_producto   = (int)$conteo["LINEASSINPRODUCTO"];
+    $lineas_sin_medida     = isset($conteo["LINEASSINMEDIDA"]) ? (int)$conteo["LINEASSINMEDIDA"] : 0;
     $facturas_sin_producto = (int)$conteo["FACSINPRODUCTO"];
     $cajas                 = (int)$conteo["CAJAS"];
+    $sin_numero            = isset($conteo["SINNUMERO"]) ? (int)$conteo["SINNUMERO"] : 0;
     $entregadas            = (int)$conteo["ENTREGADAS"];
     $con_guia              = (int)$conteo["CONGUIA"];
 
@@ -3491,20 +3938,26 @@ function celdas_pendientes_dsft($conteo)
     $de_facturas = $facturas." ".(($facturas == 1) ? "factura" : "facturas");
     $en_facturas = ($facturas == 1) ? "1 factura" : "las ".$facturas." facturas";
     $de_cajas    = $cajas." ".(($cajas == 1) ? "caja" : "cajas");
+    // La caja sin numero cuenta en E y G; el title lo aclara.
+    $nota_sin_numero = "";
+    if($sin_numero > 0)
+        $nota_sin_numero = ($sin_numero == 1) ? " (1 es una caja sin número)" : " (".$sin_numero." son cajas sin número)";
 
-    // P = producto: facturas con lineas sin tipo.
+    // P = producto: facturas con lineas sin tipo o sin medida.
     if($lineas == 0)
         $celdas["P"] = celda_pendiente_dsft("&ndash;", "gris", "Producto: sin líneas");
     else if($facturas_sin_producto > 0)
         {
-        if($lineas_sin_producto == 1)
-            $titulo_p = "Producto: ".$facturas_sin_producto." de ".$de_facturas." con 1 línea sin tipo";
-        else
-            $titulo_p = "Producto: ".$facturas_sin_producto." de ".$de_facturas." con líneas sin tipo (".$lineas_sin_producto." líneas)";
+        $partes_p = array();
+        if($lineas_sin_producto > 0)
+            $partes_p[] = texto_lineas_dsft($lineas_sin_producto)." sin tipo";
+        if($lineas_sin_medida > 0)
+            $partes_p[] = texto_lineas_dsft($lineas_sin_medida)." sin medida";
+        $titulo_p = "Producto: ".$facturas_sin_producto." de ".$de_facturas." con líneas pendientes (".implode(", ", $partes_p).")";
         $celdas["P"] = celda_pendiente_dsft($facturas_sin_producto, "rojo", $titulo_p);
         }
     else
-        $celdas["P"] = celda_pendiente_dsft("&#10003;", "verde", "Producto: confirmado en ".$en_facturas);
+        $celdas["P"] = celda_pendiente_dsft("&#10003;", "verde", "Producto: tipo y medida completos en ".$en_facturas);
 
     // F = finca: facturas sin finca confirmada.
     if($sin_finca > 0)
@@ -3521,11 +3974,11 @@ function celdas_pendientes_dsft($conteo)
     else
         {
         if($entregadas < $cajas)
-            $celdas["E"] = celda_pendiente_dsft($cajas - $entregadas, "rojo", "Entrega: ".($cajas - $entregadas)." de ".$de_cajas." sin entregar");
+            $celdas["E"] = celda_pendiente_dsft($cajas - $entregadas, "rojo", "Entrega: ".($cajas - $entregadas)." de ".$de_cajas." sin entregar".$nota_sin_numero);
         else
             $celdas["E"] = celda_pendiente_dsft("&#10003;", "verde", "Entrega: ".(($cajas == 1) ? "1 caja entregada" : "las ".$cajas." cajas entregadas"));
         if($con_guia < $cajas)
-            $celdas["G"] = celda_pendiente_dsft($cajas - $con_guia, "rojo", "Guía: ".($cajas - $con_guia)." de ".$de_cajas." sin guía");
+            $celdas["G"] = celda_pendiente_dsft($cajas - $con_guia, "rojo", "Guía: ".($cajas - $con_guia)." de ".$de_cajas." sin guía".$nota_sin_numero);
         else
             $celdas["G"] = celda_pendiente_dsft("&#10003;", "verde", "Guía: ".(($cajas == 1) ? "1 caja con guía" : "las ".$cajas." cajas con guía"));
         }
@@ -3535,7 +3988,9 @@ function celdas_pendientes_dsft($conteo)
 
 // AJAX: las 4 celdas de pendientes de un consolidado, como JSON
 // ({"P": {"HTML", "TITULO"}, "F": ..., "E": ..., "G": ...}), para que la consola
-// las refresque despues de cada cambio sin recargar todo el listado.
+// las refresque despues de cada cambio sin recargar todo el listado. Trae
+// ademas "GUIA": {"COLOR", "TITULO"}, el icono # de OPC de la misma fila, para
+// repintarlo junto con la G (#073): antes quedaba amarillo con la G en rojo.
 function render_pendientes_consolidado_dsft($codigo_consolidado)
     {
     $codigo_consolidado = (int)$codigo_consolidado;
@@ -3543,29 +3998,41 @@ function render_pendientes_consolidado_dsft($codigo_consolidado)
         return "";
     $resumen = resumen_pendientes_consolidados_dsft(array(1 => $codigo_consolidado));
     $conteo  = (is_array($resumen) && isset($resumen[$codigo_consolidado])) ? $resumen[$codigo_consolidado] : null;
-    return json_encode(celdas_pendientes_dsft($conteo));
+    $celdas  = celdas_pendientes_dsft($conteo);
+
+    $resumen_guias = resumen_guias_consolidados_dsft($codigo_consolidado);
+    $conteo_guias  = isset($resumen_guias[$codigo_consolidado])
+                   ? $resumen_guias[$codigo_consolidado]
+                   : array("TOTAL" => 0, "CONGUIA" => 0, "GUIASDISTINTAS" => 0, "NUMEROGUIA" => "", "FECHAVUELO" => "", "SINNUMERO" => 0);
+    $celdas["GUIA"] = array(
+        "COLOR"  => color_icono_guia_dsft($conteo_guias["TOTAL"], $conteo_guias["CONGUIA"]),
+        "TITULO" => titulo_icono_guia_dsft($conteo_guias)
+        );
+    return json_encode($celdas);
     }
 
 // Pendientes de cada factura de un consolidado, con las mismas definiciones
 // que las celdas P, F, E y G del listado (resumen_pendientes_consolidados_dsft),
 // pero por factura:
-//   P = alguna linea viva sin tipo de producto;
+//   P = alguna linea viva sin tipo de producto o sin medida;
 //   F = finca sin confirmar;
-//   E = alguna caja sin entregar a la carguera;
-//   G = alguna caja sin guia.
+//   E = alguna caja sin entregar a la carguera, o lineas sin numero de caja;
+//   G = alguna caja sin guia, o lineas sin numero de caja.
 // Es una sola consulta agrupada por factura para todo el consolidado (nunca
 // una por tarjeta): el LEFT JOIN a las lineas vivas deja tambien las facturas
 // sin lineas (cuentan para F). Igual que en el listado, las lineas se cuentan
 // con COUNT(DISTINCT CODIGO) y las cajas con COUNT(DISTINCT factura-caja), asi
 // el JOIN a caja_factura_finca no infla nada; una caja sin fila en
-// caja_factura_finca cuenta como no entregada y sin guia. SINFINCA va con
-// MAX() aunque es el mismo valor en todo el grupo, para que la consulta sirva
-// con ONLY_FULL_GROUP_BY.
+// caja_factura_finca cuenta como no entregada y sin guia, y las lineas sin
+// numero de caja no miran esa tabla. SINFINCA va con MAX() aunque es el mismo
+// valor en todo el grupo, para que la consulta sirva con ONLY_FULL_GROUP_BY.
 // Devuelve, por codigo de factura (todas las del consolidado): PENDIENTES (las
 // letras de lo que falta, "" si nada) y TITULO (el title del nombre en la
-// cabecera de la tarjeta: "Pendiente: producto (3 lineas), finca, entrega (2
-// cajas), guia (2 cajas)" o "Todo listo"; en la tarjeta va debajo del nombre
-// completo de la factura). false si falla la consulta.
+// cabecera de la tarjeta: "Pendiente: producto (3 lineas), medida (1 linea),
+// finca, caja sin numero (2 lineas), entrega (2 cajas), guia (2 cajas)" o
+// "Todo listo"; entrega y guia cuentan las cajas con numero, y la caja sin
+// numero va aparte; en la tarjeta va debajo del nombre completo de la
+// factura). false si falla la consulta.
 function pendientes_por_factura_dsft($codigo_consolidado)
     {
     global $link;
@@ -3576,7 +4043,9 @@ function pendientes_por_factura_dsft($codigo_consolidado)
         ff.CODIGO AS CODIGO,
         MAX(CASE WHEN COALESCE(ff.CODIGOFINCA, 0) = 0 THEN 1 ELSE 0 END) AS SINFINCA,
         COUNT(DISTINCT CASE WHEN COALESCE(d.CODIGOTIPOPRODUCTO, 0) = 0 THEN d.CODIGO END) AS LINEASSINPRODUCTO,
-        COUNT(DISTINCT d.CODIGOFACTURAFINCA, d.NUMEROCAJA) AS CAJAS,
+        COUNT(DISTINCT CASE WHEN COALESCE(d.LARGO, 0) <= 0 THEN d.CODIGO END) AS LINEASSINMEDIDA,
+        COUNT(DISTINCT CASE WHEN COALESCE(d.NUMEROCAJA, 0) <= 0 THEN d.CODIGO END) AS LINEASSINCAJA,
+        COUNT(DISTINCT IF(d.NUMEROCAJA > 0, d.CODIGOFACTURAFINCA, NULL), d.NUMEROCAJA) AS CAJAS,
         COUNT(DISTINCT IF(c.ENTREGADA = 1, d.CODIGOFACTURAFINCA, NULL), d.NUMEROCAJA) AS ENTREGADAS,
         COUNT(DISTINCT IF(c.CODIGOGUIA > 0, d.CODIGOFACTURAFINCA, NULL), d.NUMEROCAJA) AS CONGUIA
         FROM factura_finca ff
@@ -3586,6 +4055,7 @@ function pendientes_por_factura_dsft($codigo_consolidado)
         LEFT JOIN caja_factura_finca c
                ON c.CODIGOFACTURAFINCA = d.CODIGOFACTURAFINCA
               AND c.NUMEROCAJA = d.NUMEROCAJA
+              AND d.NUMEROCAJA > 0
         WHERE ff.CODIGOCONSOLIDADO = ".$codigo_consolidado."
         GROUP BY ff.CODIGO";
     $resultado = mysqli_query($link, $sql);
@@ -3598,31 +4068,34 @@ function pendientes_por_factura_dsft($codigo_consolidado)
         {
         $fila            = mysqli_fetch_assoc($resultado);
         $lineas_sin_tipo = (int)$fila["LINEASSINPRODUCTO"];
+        $lineas_sin_med  = (int)$fila["LINEASSINMEDIDA"];
+        $lineas_sin_caja = (int)$fila["LINEASSINCAJA"];
         $cajas           = (int)$fila["CAJAS"];
         $sin_entregar    = $cajas - (int)$fila["ENTREGADAS"];
         $sin_guia        = $cajas - (int)$fila["CONGUIA"];
         $letras          = "";
         $partes          = array();
+        if($lineas_sin_tipo > 0 || $lineas_sin_med > 0)
+            $letras .= "P";
         if($lineas_sin_tipo > 0)
-            {
-            $letras  .= "P";
-            $partes[] = "producto (".(($lineas_sin_tipo == 1) ? "1 línea" : $lineas_sin_tipo." líneas").")";
-            }
+            $partes[] = "producto (".texto_lineas_dsft($lineas_sin_tipo).")";
+        if($lineas_sin_med > 0)
+            $partes[] = "medida (".texto_lineas_dsft($lineas_sin_med).")";
         if((int)$fila["SINFINCA"] > 0)
             {
             $letras  .= "F";
             $partes[] = "finca";
             }
+        if($lineas_sin_caja > 0)
+            $partes[] = "caja sin número (".texto_lineas_dsft($lineas_sin_caja).")";
+        if($sin_entregar > 0 || $lineas_sin_caja > 0)
+            $letras .= "E";
         if($sin_entregar > 0)
-            {
-            $letras  .= "E";
             $partes[] = "entrega (".(($sin_entregar == 1) ? "1 caja" : $sin_entregar." cajas").")";
-            }
+        if($sin_guia > 0 || $lineas_sin_caja > 0)
+            $letras .= "G";
         if($sin_guia > 0)
-            {
-            $letras  .= "G";
             $partes[] = "guía (".(($sin_guia == 1) ? "1 caja" : $sin_guia." cajas").")";
-            }
         $pendientes[(int)$fila["CODIGO"]] = array(
             "PENDIENTES" => $letras,
             "TITULO"     => ($letras == "") ? "Todo listo" : "Pendiente: ".implode(", ", $partes)
@@ -3670,6 +4143,7 @@ function facturas_pendientes_consolidado_dsft($codigo_consolidado)
 function devuelve_consolidado_dsft($codigo)
     {
     global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
     $codigo = (int)$codigo;
     if($codigo == 0)
         return json_encode(array("ERROR" => "Codigo invalido"));
@@ -3704,6 +4178,7 @@ function devuelve_consolidado_dsft($codigo)
 function graba_consolidado_dsft($codigo, $fechaconsolidado, $codigomarcacion, $codigocliente, $codigotruck, $codigopais, $codigoagencia, $observaciones, $estado, $codigo_usuario)
     {
     global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
 
     // Validaciones identicas al cliente JS.
     $fechaconsolidado = trim((string)$fechaconsolidado);
@@ -3777,6 +4252,7 @@ function graba_consolidado_dsft($codigo, $fechaconsolidado, $codigomarcacion, $c
 function elimina_consolidado_dsft($codigo, $codigo_usuario)
     {
     global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
     $codigo         = (int)$codigo;
     $codigo_usuario = (int)$codigo_usuario;
     if($codigo == 0)
@@ -3797,6 +4273,7 @@ function elimina_consolidado_dsft($codigo, $codigo_usuario)
 function trazabilidad_consolidado_dsft($codigo)
     {
     global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
     $codigo = (int)$codigo;
     if($codigo == 0)
         return "Codigo invalido";
@@ -3834,11 +4311,12 @@ function trazabilidad_consolidado_dsft($codigo)
 function detalle_consolidado_dsft($codigo_consolidado)
     {   
     global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
     $codigo_consolidado = (int)$codigo_consolidado;
     if($codigo_consolidado <= 0)
         return "Consolidado invalido";
 
-    $sql_ff = "SELECT ff.CODIGO, ff.FINCA, ff.CLIENTEMARCACION,
+    $sql_ff = "SELECT ff.CODIGO, ff.FINCA, ff.RUCFINCA, ff.CLIENTEMARCACION,
         ff.NUMEROFACTURA, ff.FECHAFACTURACION, ff.PAISDESTINO,
         ff.GUIA, ff.SUBTOTAL, ff.TOTAL, ff.CODIGOADJUNTO, ff.ESTADO,
         ff.CODIGOFINCA, ff.CODIGOTIPOPRODUCTO,
@@ -3935,17 +4413,21 @@ function detalle_consolidado_dsft($codigo_consolidado)
             || (strtolower(substr((string)$ff["NOMBREARCHIVO"], -4)) == ".pdf");
         $codigo_finca = (int)$ff["CODIGOFINCA"];
 
-        // Auto-match: si la factura aun no tiene CODIGOFINCA pero la IA
-        // extrajo un texto en FINCA, se pre-selecciona el proveedor cuyo nombre
-        // coincida (ver finca_sugerida_dsft).
+        // Auto-match: si la factura aun no tiene CODIGOFINCA, se pre-selecciona
+        // la finca sugerida por el nombre y el RUC leidos (ver
+        // finca_sugerida_dsft). El motivo va en el title de esa opcion: Select2
+        // muestra el title de la opcion elegida al pasar el mouse por el
+        // selector, asi se ve solo mientras siga elegida la sugerida.
+        $motivo_finca = "";
         if($codigo_finca == 0)
-            $codigo_finca = finca_sugerida_dsft($ff["FINCA"]);
+            $codigo_finca = finca_sugerida_dsft($ff["FINCA"], $ff["RUCFINCA"], $motivo_finca);
+        $titulo_finca = ($motivo_finca != "") ? ' title="'.htmlspecialchars($motivo_finca, ENT_QUOTES, "UTF-8").'"' : '';
 
         // Pre-seleccionar la finca actual en las opciones del select.
         if($codigo_finca > 0)
             $opciones_seleccionadas = str_replace(
                 'value="'.$codigo_finca.'"',
-                'value="'.$codigo_finca.'" selected',
+                'value="'.$codigo_finca.'" selected'.$titulo_finca,
                 $opciones_fincas
                 );
         else
@@ -3998,8 +4480,11 @@ function detalle_consolidado_dsft($codigo_consolidado)
             $btn_tipo_color = "#88010e";
             }
 
-        // Descripcion compacta para el dialog de "Quitar factura".
-        $descripcion_factura = addslashes($nfac.' - '.$finca);
+        // Descripcion compacta para el dialog de "Quitar factura" y nombre del
+        // adjunto, como argumentos JS (texto_js_dsft: aguantan comillas y
+        // HTML; antes un "O'HARA" rompia el onclick).
+        $descripcion_factura = texto_js_dsft((string)$ff["NUMEROFACTURA"].' - '.(string)$ff["FINCA"]);
+        $nombre_adj_js       = texto_js_dsft((string)$ff["NOMBREARCHIVO"]);
 
         // Nombre en rojo (el de siempre) si la factura tiene algo pendiente y
         // en verde si esta todo listo. El title lleva el nombre completo (en
@@ -4041,10 +4526,10 @@ function detalle_consolidado_dsft($codigo_consolidado)
         // refresca aparte cada vez que recarga el grid de esta factura.
         $html .= '<span id="id_entregadas_'.$codigo_ff.'" style="font-weight:normal; font-size:11px; margin-left:8px;">'.render_contador_entregas_dsft($codigo_ff).'</span>';
         if($es_pdf && $codigo_adj > 0)
-            $html .= '<a onclick="ver_pdf_consolidado('.$codigo_adj.', \''.$nombre_adj.'\', '.$codigo_ff.');" style="cursor:pointer; margin-left:10px;" title="Ver PDF original"><i class="icon-file-pdf" style="color:#88010e;"></i></a>';
+            $html .= '<a onclick="ver_pdf_consolidado('.$codigo_adj.', '.$nombre_adj_js.', '.$codigo_ff.');" style="cursor:pointer; margin-left:10px;" title="Ver PDF original"><i class="icon-file-pdf" style="color:#88010e;"></i></a>';
         // Icono regenerar: solo si hay adjunto asociado.
         if($codigo_adj > 0)
-            $html .= '<a onclick="regenerar_factura('.$codigo_ff.', '.$codigo_adj.', \''.$nombre_adj.'\');" style="cursor:pointer; color:#d4890e; margin-left:8px;" title="Regenerar factura (volver a procesar con IA)"><i class="icon-loop"></i></a>';
+            $html .= '<a onclick="regenerar_factura('.$codigo_ff.', '.$codigo_adj.', '.$nombre_adj_js.');" style="cursor:pointer; color:#d4890e; margin-left:8px;" title="Regenerar factura (volver a procesar con IA)"><i class="icon-loop"></i></a>';
         // Entrega de la factura COMPLETA: confirmar / desconfirmar todas las
         // cajas de una vez. Las dos piden confirmacion SI / NO en el JS.
         $html .= '<a onclick="confirmar_entrega_factura('.$codigo_ff.', this);" style="cursor:pointer; color:#2e7d32; margin-left:8px;" title="Confirmar entrega de todas las cajas"><i class="icon-shipping"></i></a>';
@@ -4053,7 +4538,7 @@ function detalle_consolidado_dsft($codigo_consolidado)
         // refresca aparte: vive fuera del grid, igual que el contador.
         $html .= '<span id="id_guia_factura_'.$codigo_ff.'" style="margin-left:4px;">'.render_icono_guia_factura_dsft($codigo_ff, $codigo_consolidado).'</span>';
         // Icono quitar: desasocia la factura del consolidado (no la borra).
-        $html .= '<a onclick="quitar_factura_consolidado('.$codigo_ff.', \''.$descripcion_factura.'\');" style="cursor:pointer; color:#88010e; margin-left:8px;" title="Quitar factura de este consolidado"><i class="icon-remove"></i></a>';
+        $html .= '<a onclick="quitar_factura_consolidado('.$codigo_ff.', '.$descripcion_factura.');" style="cursor:pointer; color:#88010e; margin-left:8px;" title="Quitar factura de este consolidado"><i class="icon-remove"></i></a>';
         $html .= '</span>';
         $html .= '</div>';
         // LINEA 2: confirmar tipo de producto y finca.
@@ -4146,6 +4631,7 @@ function detalle_consolidado_dsft($codigo_consolidado)
 function render_grid_factura_dsft($codigo_ff)
     {
     global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
     $codigo_ff = (int)$codigo_ff;
     if($codigo_ff <= 0)
         return "Factura invalida";
@@ -4173,6 +4659,7 @@ function render_grid_factura_dsft($codigo_ff)
 function render_totales_factura_dsft($codigo_ff)
     {
     global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
     $codigo_ff = (int)$codigo_ff;
     if($codigo_ff <= 0)
         return "Factura invalida";
@@ -4260,6 +4747,7 @@ function medidas_cm_a_texto_dsft($medidas)
 function medidas_cm_configuradas_dsft($codigo_consolidado)
     {
     global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
     $codigo_consolidado = (int)$codigo_consolidado;
     if($codigo_consolidado <= 0)
         return medidas_cm_defecto_dsft();
@@ -4285,6 +4773,7 @@ function medidas_cm_configuradas_dsft($codigo_consolidado)
 function medidas_cm_uso_dsft($codigo_consolidado)
     {
     global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
     $codigo_consolidado = (int)$codigo_consolidado;
     $usos = array();
     if($codigo_consolidado <= 0)
@@ -4334,6 +4823,7 @@ function lista_cms_dsft($codigo_consolidado = 0)
 function lista_cms_factura_cliente_dsft($codigo_factura_cliente)
     {
     global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
     $codigo_factura_cliente = (int)$codigo_factura_cliente;
     if($codigo_factura_cliente <= 0)
         return medidas_cm_defecto_dsft();
@@ -4376,6 +4866,7 @@ function lista_cms_factura_cliente_dsft($codigo_factura_cliente)
 function medidas_cm_guarda_dsft($codigo_consolidado, $medidas, $codigo_usuario)
     {
     global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
     $codigo_consolidado = (int)$codigo_consolidado;
     $codigo_usuario     = (int)$codigo_usuario;
 
@@ -4588,38 +5079,52 @@ function estado_cajas_factura_dsft($codigo_ff)
     }
 
 // Cajas entregadas (X) y cajas totales (Y) de una factura, en una consulta.
-// Y sale de las lineas (DISTINCT NUMEROCAJA con ESTADO >= 0), asi que X nunca
-// puede superar a Y aunque quedara una anotacion vieja de una caja borrada.
+// Y sale de las lineas vivas (ESTADO >= 0): las cajas con numero (NUMEROCAJA
+// > 0) mas UNA "caja sin numero" si la factura tiene lineas sin numero de caja
+// (NUMEROCAJA vacio o 0, #073), que nunca cuenta como entregada. Asi X nunca
+// supera a Y aunque quedara una anotacion vieja de una caja borrada o de la
+// caja 0 (el JOIN solo toma lineas con numero).
+// Devuelve TOTAL, ENTREGADAS, NUMERADAS (cajas con numero), SINNUMERO (0 o 1)
+// y LINEASSINCAJA (cuantas lineas no tienen numero).
 function cuenta_cajas_entregadas_dsft($codigo_ff)
     {
     global $link;
     mysqli_report(MYSQLI_REPORT_OFF);
 
     $codigo_ff = (int)$codigo_ff;
-    $conteo    = array("TOTAL" => 0, "ENTREGADAS" => 0);
+    $conteo    = array("TOTAL" => 0, "ENTREGADAS" => 0, "NUMERADAS" => 0, "SINNUMERO" => 0, "LINEASSINCAJA" => 0);
     if($codigo_ff <= 0)
         return $conteo;
 
-    $sql = "SELECT COUNT(DISTINCT d.NUMEROCAJA) AS TOTAL,
-        COUNT(DISTINCT CASE WHEN c.ENTREGADA = 1 THEN d.NUMEROCAJA END) AS ENTREGADAS
+    $sql = "SELECT
+        COUNT(DISTINCT CASE WHEN d.NUMEROCAJA > 0 THEN d.NUMEROCAJA END) AS NUMERADAS,
+        COUNT(DISTINCT CASE WHEN c.ENTREGADA = 1 THEN d.NUMEROCAJA END) AS ENTREGADAS,
+        COUNT(DISTINCT CASE WHEN COALESCE(d.NUMEROCAJA, 0) <= 0 THEN d.CODIGO END) AS LINEASSINCAJA
         FROM detalle_factura_finca d
         LEFT JOIN caja_factura_finca c
                ON c.CODIGOFACTURAFINCA = d.CODIGOFACTURAFINCA
               AND c.NUMEROCAJA = d.NUMEROCAJA
+              AND d.NUMEROCAJA > 0
         WHERE d.CODIGOFACTURAFINCA = ".$codigo_ff."
           AND d.ESTADO >= 0";
     $res = mysqli_query($link, $sql);
     if(!$res || mysqli_num_rows($res) == 0)
         return $conteo;
 
-    $fila                 = mysqli_fetch_assoc($res);
-    $conteo["TOTAL"]      = (int)$fila["TOTAL"];
-    $conteo["ENTREGADAS"] = (int)$fila["ENTREGADAS"];
+    $fila                    = mysqli_fetch_assoc($res);
+    $conteo["NUMERADAS"]     = (int)$fila["NUMERADAS"];
+    $conteo["ENTREGADAS"]    = (int)$fila["ENTREGADAS"];
+    $conteo["LINEASSINCAJA"] = (int)$fila["LINEASSINCAJA"];
+    $conteo["SINNUMERO"]     = ($conteo["LINEASSINCAJA"] > 0) ? 1 : 0;
+    $conteo["TOTAL"]         = $conteo["NUMERADAS"] + $conteo["SINNUMERO"];
     return $conteo;
     }
 
 // Texto "Entregadas X/Y" de la cabecera de la tarjeta. Se pide por AJAX cada
-// vez que se recarga el grid, porque el contador vive fuera del grid.
+// vez que se recarga el grid, porque el contador vive fuera del grid. La caja
+// sin numero cuenta en Y (pendiente) y el title la nombra. Los data-* dan al
+// JS las cajas con numero (las unicas que se pueden entregar) y las lineas sin
+// numero, para el texto del SI / NO.
 function render_contador_entregas_dsft($codigo_ff)
     {
     $conteo = cuenta_cajas_entregadas_dsft($codigo_ff);
@@ -4633,13 +5138,44 @@ function render_contador_entregas_dsft($codigo_ff)
     // Verde cuando estan todas, rojo mientras falte alguna.
     $color  = ($x == $total) ? "#2e7d32" : "#c62828";
     $titulo = "Entregadas ".$x." de ".$total." cajas";
+    if((int)$conteo["SINNUMERO"] > 0)
+        $titulo .= " (1 es una caja sin número: ".texto_lineas_dsft($conteo["LINEASSINCAJA"]).")";
     return '<span style="background:'.$color.'; color:#fff; font-weight:bold;'
-        .' padding:2px 8px; border-radius:4px;" title="'.htmlspecialchars($titulo, ENT_QUOTES, "UTF-8").'">'
+        .' padding:2px 8px; border-radius:4px;" title="'.htmlspecialchars($titulo, ENT_QUOTES, "UTF-8").'"'
+        .' data-numeradas="'.(int)$conteo["NUMERADAS"].'" data-lineas-sin-caja="'.(int)$conteo["LINEASSINCAJA"].'">'
         .$x.'/'.$total.'</span>';
     }
 
+// Cuantas lineas vivas (ESTADO >= 0) tiene una caja con numero de una
+// factura: 0 si la caja no existe (o ya no tiene lineas), -1 si falla la
+// consulta. Las acciones por caja (entrega, guia) la piden antes de escribir,
+// para no crear anotaciones de cajas que no existen (#073).
+function lineas_vivas_caja_dsft($codigo_ff, $numero_caja)
+    {
+    global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
+
+    $codigo_ff   = (int)$codigo_ff;
+    $numero_caja = (int)$numero_caja;
+    if($codigo_ff <= 0 || $numero_caja <= 0)
+        return 0;
+
+    $sql = "SELECT
+        COUNT(*) AS LINEAS
+        FROM detalle_factura_finca
+        WHERE CODIGOFACTURAFINCA = ".$codigo_ff."
+          AND NUMEROCAJA = ".$numero_caja."
+          AND ESTADO >= 0";
+    $resultado = mysqli_query($link, $sql);
+    if(!$resultado || mysqli_num_rows($resultado) == 0)
+        return -1;
+    $fila = mysqli_fetch_assoc($resultado);
+    return (int)$fila["LINEAS"];
+    }
+
 // Alterna entregada / no entregada de UNA caja. Sin dialogo: es una sola caja
-// y la accion es reversible con otro clic.
+// y la accion es reversible con otro clic. La caja tiene que tener lineas
+// vivas (#073).
 function alternar_entrega_caja_dsft($codigo_ff, $numero_caja, $codigo_usuario)
     {
     global $link;
@@ -4652,6 +5188,11 @@ function alternar_entrega_caja_dsft($codigo_ff, $numero_caja, $codigo_usuario)
         return "ERROR: Factura inválida";
     if($numero_caja <= 0)
         return "ERROR: Caja inválida";
+    $lineas_caja = lineas_vivas_caja_dsft($codigo_ff, $numero_caja);
+    if($lineas_caja < 0)
+        return "ERROR: No se pudo cambiar la entrega de la caja";
+    if($lineas_caja == 0)
+        return "ERROR: La caja ".$numero_caja." no tiene líneas en esta factura";
 
     // Estado actual. Sin registro = sin entregar.
     $entregada = 0;
@@ -4693,7 +5234,10 @@ function alternar_entrega_caja_dsft($codigo_ff, $numero_caja, $codigo_usuario)
     }
 
 // Marca como entregadas TODAS las cajas de la factura. Un solo INSERT con
-// varias filas en vez de una consulta por caja.
+// varias filas en vez de una consulta por caja. Las cajas que ya estaban
+// entregadas conservan su FECHAENTREGA, su CODIGOUSUARIOENTREGA y su ultima
+// modificacion (#073): cada IF mira el ENTREGADA de antes, por eso
+// ENTREGADA = 1 va al final (MySQL aplica las asignaciones en orden).
 // Las lineas sin NUMEROCAJA no son cajas y quedan afuera, igual que en la
 // entrega de todo el consolidado: antes el DISTINCT traia el NULL, el (int) lo
 // volvia 0 y se creaba un registro con NUMEROCAJA 0.
@@ -4712,6 +5256,7 @@ function confirmar_entrega_factura_dsft($codigo_ff, $codigo_usuario)
         WHERE CODIGOFACTURAFINCA = ".$codigo_ff."
           AND ESTADO >= 0
           AND NUMEROCAJA IS NOT NULL
+          AND NUMEROCAJA > 0
         ORDER BY NUMEROCAJA";
     $res_cajas = mysqli_query($link, $sql_cajas);
     if(!$res_cajas)
@@ -4734,11 +5279,11 @@ function confirmar_entrega_factura_dsft($codigo_ff, $codigo_usuario)
          CODIGOUSUARIOREGISTRA, FECHAREGISTRO, CODIGOUSUARIOMODIFICA, FECHAMODIFICACION)
         VALUES ".implode(", ", $valores)."
         ON DUPLICATE KEY UPDATE
-        ENTREGADA             = 1,
-        FECHAENTREGA          = NOW(),
-        CODIGOUSUARIOENTREGA  = ".$codigo_usuario.",
-        CODIGOUSUARIOMODIFICA = ".$codigo_usuario.",
-        FECHAMODIFICACION     = NOW()";
+        FECHAENTREGA          = IF(ENTREGADA = 1, FECHAENTREGA, NOW()),
+        CODIGOUSUARIOENTREGA  = IF(ENTREGADA = 1, CODIGOUSUARIOENTREGA, ".$codigo_usuario."),
+        CODIGOUSUARIOMODIFICA = IF(ENTREGADA = 1, CODIGOUSUARIOMODIFICA, ".$codigo_usuario."),
+        FECHAMODIFICACION     = IF(ENTREGADA = 1, FECHAMODIFICACION, NOW()),
+        ENTREGADA             = 1";
     if(!mysqli_query($link, $sql))
         return "ERROR: No se pudo confirmar la entrega";
     return "OK";
@@ -4776,11 +5321,14 @@ function desconfirmar_entrega_factura_dsft($codigo_ff, $codigo_usuario)
 // caja_factura_finca o si su ENTREGADA no es 1. Los mensajes de error no
 // llevan el texto de MySQL.
 
-// Cuantas cajas tiene el consolidado, cuantas estan pendientes de entrega y de
-// cuantas facturas son las pendientes, en una consulta. La consola lo pide al
-// hacer clic en el icono, para armar el SI / NO con numeros al dia (el
-// listado puede estar desactualizado). Devuelve JSON {"CAJAS", "PENDIENTES",
-// "FACTURAS"} o {"ERROR": "..."}.
+// Cuantas cajas con numero tiene el consolidado, cuantas estan pendientes de
+// entrega y de cuantas facturas son las pendientes, en una consulta. La
+// consola lo pide al hacer clic en el icono, para armar el SI / NO con numeros
+// al dia (el listado puede estar desactualizado). SINNUMERO son las cajas sin
+// numero (una por factura con lineas sin numero de caja, #073) y
+// LINEASSINCAJA sus lineas: no se pueden entregar hasta que se numeren, y la
+// consola lo avisa. Devuelve JSON {"CAJAS", "PENDIENTES", "FACTURAS",
+// "SINNUMERO", "LINEASSINCAJA"} o {"ERROR": "..."}.
 function resumen_entrega_consolidado_dsft($codigo_consolidado)
     {
     global $link;
@@ -4789,29 +5337,34 @@ function resumen_entrega_consolidado_dsft($codigo_consolidado)
     if($codigo_consolidado <= 0)
         return json_encode(array("ERROR" => "Consolidado inválido"));
 
-    // IF(c.ENTREGADA = 1, NULL, factura): la caja entregada queda en NULL y no
-    // se cuenta; sin fila en caja_factura_finca la condicion da NULL y la caja
-    // cuenta como pendiente, igual que en el listado.
+    // Una caja con numero esta pendiente si no tiene fila en
+    // caja_factura_finca (c queda en NULL) o si su ENTREGADA no es 1, igual que
+    // en el listado. El JOIN solo toma lineas con numero: una fila vieja de la
+    // caja 0 no se mira.
     $sql = "SELECT
-        COUNT(DISTINCT d.CODIGOFACTURAFINCA, d.NUMEROCAJA) AS CAJAS,
-        COUNT(DISTINCT IF(c.ENTREGADA = 1, NULL, d.CODIGOFACTURAFINCA), d.NUMEROCAJA) AS PENDIENTES,
-        COUNT(DISTINCT IF(c.ENTREGADA = 1, NULL, d.CODIGOFACTURAFINCA)) AS FACTURAS
+        COUNT(DISTINCT IF(d.NUMEROCAJA > 0, d.CODIGOFACTURAFINCA, NULL), d.NUMEROCAJA) AS CAJAS,
+        COUNT(DISTINCT IF(d.NUMEROCAJA > 0 AND COALESCE(c.ENTREGADA, 0) <> 1, d.CODIGOFACTURAFINCA, NULL), d.NUMEROCAJA) AS PENDIENTES,
+        COUNT(DISTINCT IF(d.NUMEROCAJA > 0 AND COALESCE(c.ENTREGADA, 0) <> 1, d.CODIGOFACTURAFINCA, NULL)) AS FACTURAS,
+        COUNT(DISTINCT CASE WHEN COALESCE(d.NUMEROCAJA, 0) <= 0 THEN d.CODIGOFACTURAFINCA END) AS SINNUMERO,
+        COUNT(DISTINCT CASE WHEN COALESCE(d.NUMEROCAJA, 0) <= 0 THEN d.CODIGO END) AS LINEASSINCAJA
         FROM detalle_factura_finca d
         INNER JOIN factura_finca ff ON d.CODIGOFACTURAFINCA = ff.CODIGO
         LEFT JOIN caja_factura_finca c
                ON c.CODIGOFACTURAFINCA = d.CODIGOFACTURAFINCA
               AND c.NUMEROCAJA = d.NUMEROCAJA
+              AND d.NUMEROCAJA > 0
         WHERE ff.CODIGOCONSOLIDADO = ".$codigo_consolidado."
-          AND d.ESTADO >= 0
-          AND d.NUMEROCAJA IS NOT NULL";
+          AND d.ESTADO >= 0";
     $resultado = mysqli_query($link, $sql);
     if(!$resultado || mysqli_num_rows($resultado) == 0)
         return json_encode(array("ERROR" => "No se pudieron contar las cajas del consolidado"));
     $fila = mysqli_fetch_assoc($resultado);
     return json_encode(array(
-        "CAJAS"      => (int)$fila["CAJAS"],
-        "PENDIENTES" => (int)$fila["PENDIENTES"],
-        "FACTURAS"   => (int)$fila["FACTURAS"]
+        "CAJAS"         => (int)$fila["CAJAS"],
+        "PENDIENTES"    => (int)$fila["PENDIENTES"],
+        "FACTURAS"      => (int)$fila["FACTURAS"],
+        "SINNUMERO"     => (int)$fila["SINNUMERO"],
+        "LINEASSINCAJA" => (int)$fila["LINEASSINCAJA"]
         ));
     }
 
@@ -4842,7 +5395,8 @@ function confirmar_entrega_consolidado_dsft($codigo_consolidado, $codigo_usuario
         INNER JOIN factura_finca ff ON d.CODIGOFACTURAFINCA = ff.CODIGO
         WHERE ff.CODIGOCONSOLIDADO = ".$codigo_consolidado."
           AND d.ESTADO >= 0
-          AND d.NUMEROCAJA IS NOT NULL";
+          AND d.NUMEROCAJA IS NOT NULL
+          AND d.NUMEROCAJA > 0";
 
     if(!mysqli_begin_transaction($link))
         return "ERROR: No se pudo iniciar la transacción";
@@ -4919,9 +5473,9 @@ function guias_del_consolidado_dsft($codigo_consolidado)
     if($codigo_consolidado <= 0)
         return $guias;
 
-    // Se trae tambien la fecha de vuelo y cuantas cajas VIVAS usan cada guia
-    // (el subquery cruza con detalle_factura_finca para no contar anotaciones de
-    // cajas que ya no existen). Ordenado por fecha y numero, como pide el dialogo.
+    // Se trae tambien la fecha de vuelo y cuantas cajas VIVAS con numero usan
+    // cada guia (el subquery cruza con detalle_factura_finca para no contar
+    // anotaciones de cajas que ya no existen ni de la caja 0). Ordenado por fecha y numero, como pide el dialogo.
     $sql = "SELECT g.CODIGO AS CODIGO,
         g.NUMEROGUIA AS NUMEROGUIA,
         g.FECHAVUELO AS FECHAVUELO,
@@ -4933,6 +5487,7 @@ function guias_del_consolidado_dsft($codigo_consolidado)
                    AND c.NUMEROCAJA = d.NUMEROCAJA
             WHERE ff.CODIGOCONSOLIDADO = gc.CODIGOCONSOLIDADO
               AND d.ESTADO >= 0
+              AND d.NUMEROCAJA > 0
               AND c.CODIGOGUIA = g.CODIGO) AS CAJAS
         FROM guia_consolidado gc
         INNER JOIN guia g ON gc.CODIGOGUIA = g.CODIGO
@@ -5019,8 +5574,11 @@ function numero_guia_dsft($codigo_guia)
     return (string)$fila["NUMEROGUIA"];
     }
 
-// Cajas con guia de UNA factura. TOTAL sale de las lineas (DISTINCT NUMEROCAJA
-// con ESTADO >= 0), asi que CONGUIA nunca puede superar a TOTAL. Si se pasa
+// Cajas con guia de UNA factura. TOTAL sale de las lineas vivas (ESTADO >= 0):
+// las cajas con numero (NUMEROCAJA > 0) mas UNA "caja sin numero" si la
+// factura tiene lineas sin numero de caja (#073), que nunca tiene guia; asi
+// CONGUIA nunca supera a TOTAL. NUMERADAS son las cajas con numero (las unicas
+// que reciben guia) y LINEASSINCAJA las lineas sin numero. Si se pasa
 // $codigo_guia, CAMBIAN dice cuantas cajas ya tienen OTRA guia distinta: es el
 // numero que el dialogo avisa antes de reasignar.
 function cuenta_cajas_con_guia_dsft($codigo_ff, $codigo_guia = 0)
@@ -5031,24 +5589,29 @@ function cuenta_cajas_con_guia_dsft($codigo_ff, $codigo_guia = 0)
     $codigo_ff   = (int)$codigo_ff;
     $codigo_guia = (int)$codigo_guia;
     $conteo      = array("TOTAL" => 0, "CONGUIA" => 0, "CAMBIAN" => 0,
-                         "GUIASDISTINTAS" => 0, "NUMEROGUIA" => "", "FECHAVUELO" => "");
+                         "GUIASDISTINTAS" => 0, "NUMEROGUIA" => "", "FECHAVUELO" => "",
+                         "NUMERADAS" => 0, "SINNUMERO" => 0, "LINEASSINCAJA" => 0);
     if($codigo_ff <= 0)
         return $conteo;
 
     // GUIASDISTINTAS y los MIN de guia sirven para el title: cuando CONGUIA
     // iguala a TOTAL y hay una sola guia distinta, se puede nombrarla (el MIN
     // devuelve esa unica). COUNT(DISTINCT) ignora los NULL, pero eso no engana:
-    // si alguna caja no tiene guia, CONGUIA queda por debajo de TOTAL.
-    $sql = "SELECT COUNT(DISTINCT d.NUMEROCAJA) AS TOTAL,
+    // si alguna caja no tiene guia, CONGUIA queda por debajo de TOTAL. El JOIN
+    // solo toma lineas con numero: una fila vieja de la caja 0 no se mira.
+    $sql = "SELECT
+        COUNT(DISTINCT CASE WHEN d.NUMEROCAJA > 0 THEN d.NUMEROCAJA END) AS NUMERADAS,
         COUNT(DISTINCT CASE WHEN c.CODIGOGUIA > 0 THEN d.NUMEROCAJA END) AS CONGUIA,
         COUNT(DISTINCT CASE WHEN c.CODIGOGUIA > 0 AND c.CODIGOGUIA <> ".$codigo_guia." THEN d.NUMEROCAJA END) AS CAMBIAN,
         COUNT(DISTINCT c.CODIGOGUIA) AS GUIASDISTINTAS,
+        COUNT(DISTINCT CASE WHEN COALESCE(d.NUMEROCAJA, 0) <= 0 THEN d.CODIGO END) AS LINEASSINCAJA,
         MIN(g.NUMEROGUIA) AS UNNUMEROGUIA,
         MIN(g.FECHAVUELO) AS UNAFECHAGUIA
         FROM detalle_factura_finca d
         LEFT JOIN caja_factura_finca c
                ON c.CODIGOFACTURAFINCA = d.CODIGOFACTURAFINCA
               AND c.NUMEROCAJA = d.NUMEROCAJA
+              AND d.NUMEROCAJA > 0
         LEFT JOIN guia g ON c.CODIGOGUIA = g.CODIGO
         WHERE d.CODIGOFACTURAFINCA = ".$codigo_ff."
           AND d.ESTADO >= 0";
@@ -5057,7 +5620,10 @@ function cuenta_cajas_con_guia_dsft($codigo_ff, $codigo_guia = 0)
         return $conteo;
 
     $fila                      = mysqli_fetch_assoc($res);
-    $conteo["TOTAL"]           = (int)$fila["TOTAL"];
+    $conteo["NUMERADAS"]       = (int)$fila["NUMERADAS"];
+    $conteo["LINEASSINCAJA"]   = (int)$fila["LINEASSINCAJA"];
+    $conteo["SINNUMERO"]       = ($conteo["LINEASSINCAJA"] > 0) ? 1 : 0;
+    $conteo["TOTAL"]           = $conteo["NUMERADAS"] + $conteo["SINNUMERO"];
     $conteo["CONGUIA"]         = (int)$fila["CONGUIA"];
     $conteo["CAMBIAN"]         = (int)$fila["CAMBIAN"];
     $conteo["GUIASDISTINTAS"]  = (int)$fila["GUIASDISTINTAS"];
@@ -5066,9 +5632,11 @@ function cuenta_cajas_con_guia_dsft($codigo_ff, $codigo_guia = 0)
     return $conteo;
     }
 
-// Lo mismo pero de TODO el consolidado. Agrega FACTURAS, que el dialogo usa
-// para el texto "las N cajas de las F facturas". Las cajas se cuentan por el
-// par factura+caja, porque el NUMEROCAJA se repite entre facturas distintas.
+// Lo mismo pero de TODO el consolidado. Agrega FACTURAS (con lineas vivas) y
+// FACTURASNUMERADAS (con alguna caja con numero), que el dialogo usa para el
+// texto "las N cajas de las F facturas". Las cajas se cuentan por el par
+// factura+caja, porque el NUMEROCAJA se repite entre facturas distintas.
+// SINNUMERO = cajas sin numero (una por factura con lineas sin numero).
 function cuenta_cajas_con_guia_consolidado_dsft($codigo_consolidado, $codigo_guia = 0)
     {
     global $link;
@@ -5076,45 +5644,64 @@ function cuenta_cajas_con_guia_consolidado_dsft($codigo_consolidado, $codigo_gui
 
     $codigo_consolidado = (int)$codigo_consolidado;
     $codigo_guia        = (int)$codigo_guia;
-    $conteo             = array("TOTAL" => 0, "CONGUIA" => 0, "CAMBIAN" => 0, "FACTURAS" => 0);
+    $conteo             = array("TOTAL" => 0, "CONGUIA" => 0, "CAMBIAN" => 0, "FACTURAS" => 0,
+                                "NUMERADAS" => 0, "SINNUMERO" => 0, "LINEASSINCAJA" => 0, "FACTURASNUMERADAS" => 0);
     if($codigo_consolidado <= 0)
         return $conteo;
 
-    $sql = "SELECT COUNT(DISTINCT CONCAT(d.CODIGOFACTURAFINCA, '-', d.NUMEROCAJA)) AS TOTAL,
-        COUNT(DISTINCT CASE WHEN c.CODIGOGUIA > 0 THEN CONCAT(d.CODIGOFACTURAFINCA, '-', d.NUMEROCAJA) END) AS CONGUIA,
-        COUNT(DISTINCT CASE WHEN c.CODIGOGUIA > 0 AND c.CODIGOGUIA <> ".$codigo_guia." THEN CONCAT(d.CODIGOFACTURAFINCA, '-', d.NUMEROCAJA) END) AS CAMBIAN,
-        COUNT(DISTINCT d.CODIGOFACTURAFINCA) AS FACTURAS
+    $sql = "SELECT
+        COUNT(DISTINCT IF(d.NUMEROCAJA > 0, d.CODIGOFACTURAFINCA, NULL), d.NUMEROCAJA) AS NUMERADAS,
+        COUNT(DISTINCT IF(c.CODIGOGUIA > 0, d.CODIGOFACTURAFINCA, NULL), d.NUMEROCAJA) AS CONGUIA,
+        COUNT(DISTINCT IF(c.CODIGOGUIA > 0 AND c.CODIGOGUIA <> ".$codigo_guia.", d.CODIGOFACTURAFINCA, NULL), d.NUMEROCAJA) AS CAMBIAN,
+        COUNT(DISTINCT d.CODIGOFACTURAFINCA) AS FACTURAS,
+        COUNT(DISTINCT CASE WHEN d.NUMEROCAJA > 0 THEN d.CODIGOFACTURAFINCA END) AS FACTURASNUMERADAS,
+        COUNT(DISTINCT CASE WHEN COALESCE(d.NUMEROCAJA, 0) <= 0 THEN d.CODIGOFACTURAFINCA END) AS SINNUMERO,
+        COUNT(DISTINCT CASE WHEN COALESCE(d.NUMEROCAJA, 0) <= 0 THEN d.CODIGO END) AS LINEASSINCAJA
         FROM detalle_factura_finca d
         INNER JOIN factura_finca ff ON d.CODIGOFACTURAFINCA = ff.CODIGO
         LEFT JOIN caja_factura_finca c
                ON c.CODIGOFACTURAFINCA = d.CODIGOFACTURAFINCA
               AND c.NUMEROCAJA = d.NUMEROCAJA
+              AND d.NUMEROCAJA > 0
         WHERE ff.CODIGOCONSOLIDADO = ".$codigo_consolidado."
           AND d.ESTADO >= 0";
     $res = mysqli_query($link, $sql);
     if(!$res || mysqli_num_rows($res) == 0)
         return $conteo;
 
-    $fila                = mysqli_fetch_assoc($res);
-    $conteo["TOTAL"]     = (int)$fila["TOTAL"];
-    $conteo["CONGUIA"]   = (int)$fila["CONGUIA"];
-    $conteo["CAMBIAN"]   = (int)$fila["CAMBIAN"];
-    $conteo["FACTURAS"]  = (int)$fila["FACTURAS"];
+    $fila                         = mysqli_fetch_assoc($res);
+    $conteo["NUMERADAS"]          = (int)$fila["NUMERADAS"];
+    $conteo["SINNUMERO"]          = (int)$fila["SINNUMERO"];
+    $conteo["LINEASSINCAJA"]      = (int)$fila["LINEASSINCAJA"];
+    $conteo["TOTAL"]              = $conteo["NUMERADAS"] + $conteo["SINNUMERO"];
+    $conteo["CONGUIA"]            = (int)$fila["CONGUIA"];
+    $conteo["CAMBIAN"]            = (int)$fila["CAMBIAN"];
+    $conteo["FACTURAS"]           = (int)$fila["FACTURAS"];
+    $conteo["FACTURASNUMERADAS"]  = (int)$fila["FACTURASNUMERADAS"];
     return $conteo;
     }
 
-// Resumen de cajas con guia de TODOS los consolidados, en UNA sola consulta.
-// El listado de consolidados lo pide una vez y despues resuelve el color de
-// cada fila en memoria, en lugar de consultar por fila.
-function resumen_guias_consolidados_dsft()
+// Resumen de cajas con guia de los consolidados, en UNA sola consulta. El
+// listado lo pide una vez para todos (sin parametro) y despues resuelve el
+// color de cada fila en memoria, en lugar de consultar por fila; con
+// $codigo_consolidado trae solo ese (para repintar el icono # de una fila).
+// TOTAL = cajas con numero + cajas sin numero (una por factura con lineas sin
+// numero de caja, #073), que nunca tienen guia: igual que la G del listado.
+function resumen_guias_consolidados_dsft($codigo_consolidado = 0)
     {
     global $link;
     mysqli_report(MYSQLI_REPORT_OFF);
 
+    $codigo_consolidado = (int)$codigo_consolidado;
+    $filtro_consolidado = ($codigo_consolidado > 0)
+                        ? "ff.CODIGOCONSOLIDADO = ".$codigo_consolidado
+                        : "ff.CODIGOCONSOLIDADO IS NOT NULL";
     $resumen = array();
     $sql = "SELECT ff.CODIGOCONSOLIDADO AS CODIGOCONSOLIDADO,
-        COUNT(DISTINCT d.CODIGOFACTURAFINCA, d.NUMEROCAJA) AS TOTAL,
+        COUNT(DISTINCT IF(d.NUMEROCAJA > 0, d.CODIGOFACTURAFINCA, NULL), d.NUMEROCAJA) AS NUMERADAS,
         COUNT(DISTINCT IF(c.CODIGOGUIA > 0, d.CODIGOFACTURAFINCA, NULL), d.NUMEROCAJA) AS CONGUIA,
+        COUNT(DISTINCT CASE WHEN COALESCE(d.NUMEROCAJA, 0) <= 0 THEN d.CODIGOFACTURAFINCA END) AS SINNUMERO,
+        COUNT(DISTINCT CASE WHEN COALESCE(d.NUMEROCAJA, 0) <= 0 THEN d.CODIGO END) AS LINEASSINCAJA,
         COUNT(DISTINCT c.CODIGOGUIA) AS GUIASDISTINTAS,
         MIN(g.NUMEROGUIA) AS UNNUMEROGUIA,
         MIN(g.FECHAVUELO) AS UNAFECHAGUIA
@@ -5123,9 +5710,10 @@ function resumen_guias_consolidados_dsft()
         LEFT JOIN caja_factura_finca c
                ON c.CODIGOFACTURAFINCA = d.CODIGOFACTURAFINCA
               AND c.NUMEROCAJA = d.NUMEROCAJA
+              AND d.NUMEROCAJA > 0
         LEFT JOIN guia g ON c.CODIGOGUIA = g.CODIGO
         WHERE d.ESTADO >= 0
-          AND ff.CODIGOCONSOLIDADO IS NOT NULL
+          AND ".$filtro_consolidado."
         GROUP BY ff.CODIGOCONSOLIDADO";
     $res = mysqli_query($link, $sql);
     if(!$res)
@@ -5136,8 +5724,11 @@ function resumen_guias_consolidados_dsft()
         {
         $fila = mysqli_fetch_assoc($res);
         $resumen[(int)$fila["CODIGOCONSOLIDADO"]] = array(
-            "TOTAL"          => (int)$fila["TOTAL"],
+            "TOTAL"          => (int)$fila["NUMERADAS"] + (int)$fila["SINNUMERO"],
             "CONGUIA"        => (int)$fila["CONGUIA"],
+            "NUMERADAS"      => (int)$fila["NUMERADAS"],
+            "SINNUMERO"      => (int)$fila["SINNUMERO"],
+            "LINEASSINCAJA"  => (int)$fila["LINEASSINCAJA"],
             "GUIASDISTINTAS" => (int)$fila["GUIASDISTINTAS"],
             "NUMEROGUIA"     => (string)$fila["UNNUMEROGUIA"],
             "FECHAVUELO"     => (string)$fila["UNAFECHAGUIA"]
@@ -5159,7 +5750,8 @@ function color_icono_guia_dsft($total, $con_guia)
 
 // Title del icono icon-hash a partir de un conteo. Cuando TODAS las cajas
 // comparten una sola guia se la nombra con su fecha; si hay guias distintas o
-// alguna caja sin guia, se cae al conteo, que es lo unico cierto.
+// alguna caja sin guia, se cae al conteo, que es lo unico cierto. Si el conteo
+// trae SINNUMERO, el title aclara cuantas de esas cajas son "sin numero".
 function titulo_icono_guia_dsft($conteo)
     {
     $total     = (int)$conteo["TOTAL"];
@@ -5174,10 +5766,18 @@ function titulo_icono_guia_dsft($conteo)
         return "Guía ".$numero." (".texto_fecha_vuelo_dsft($fecha).") ".$cuanta;
         }
     $palabra_caja = ($total == 1) ? "caja" : "cajas";
-    return "Guía asignada en ".$con_guia." de ".$total." ".$palabra_caja;
+    $titulo       = "Guía asignada en ".$con_guia." de ".$total." ".$palabra_caja;
+    // La caja sin numero (#073) cuenta en el total y nunca tiene guia.
+    $sin_numero = isset($conteo["SINNUMERO"]) ? (int)$conteo["SINNUMERO"] : 0;
+    if($sin_numero == 1)
+        $titulo .= " (1 es una caja sin número)";
+    else if($sin_numero > 1)
+        $titulo .= " (".$sin_numero." son cajas sin número)";
+    return $titulo;
     }
 
-// Asigna (o quita, con $codigo_guia = 0) la guia de UNA caja.
+// Asigna (o quita, con $codigo_guia = 0) la guia de UNA caja. La caja tiene
+// que tener lineas vivas (#073).
 function asignar_guia_caja_dsft($codigo_ff, $numero_caja, $codigo_guia, $codigo_usuario)
     {
     global $link;
@@ -5191,6 +5791,11 @@ function asignar_guia_caja_dsft($codigo_ff, $numero_caja, $codigo_guia, $codigo_
         return "ERROR: Factura inválida";
     if($numero_caja <= 0)
         return "ERROR: Caja inválida";
+    $lineas_caja = lineas_vivas_caja_dsft($codigo_ff, $numero_caja);
+    if($lineas_caja < 0)
+        return "ERROR: No se pudo asignar la guía";
+    if($lineas_caja == 0)
+        return "ERROR: La caja ".$numero_caja." no tiene líneas en esta factura";
 
     // La guia tiene que pertenecer al consolidado de esta factura.
     if($codigo_guia > 0)
@@ -5215,7 +5820,7 @@ function asignar_guia_caja_dsft($codigo_ff, $numero_caja, $codigo_guia, $codigo_
         CODIGOUSUARIOMODIFICA = ".$codigo_usuario.",
         FECHAMODIFICACION     = NOW()";
     if(!mysqli_query($link, $sql))
-        return "ERROR: ".mysqli_error($link);
+        return "ERROR: No se pudo asignar la guía";
     return "OK";
     }
 
@@ -5241,18 +5846,22 @@ function asignar_guia_factura_dsft($codigo_ff, $codigo_guia, $codigo_usuario)
             return "ERROR: Esa guía no pertenece al consolidado de la factura";
         }
 
+    // Solo cajas con numero (#073): una linea sin numero no es una caja, y antes
+    // el (int) de su NULL creaba la "caja 0".
     $sql_cajas = "SELECT DISTINCT NUMEROCAJA AS NUMEROCAJA
         FROM detalle_factura_finca
         WHERE CODIGOFACTURAFINCA = ".$codigo_ff."
           AND ESTADO >= 0
+          AND NUMEROCAJA IS NOT NULL
+          AND NUMEROCAJA > 0
         ORDER BY NUMEROCAJA";
     $res_cajas = mysqli_query($link, $sql_cajas);
     if(!$res_cajas)
-        return "ERROR: ".mysqli_error($link);
+        return "ERROR: No se pudo asignar la guía";
 
     $total = mysqli_num_rows($res_cajas);
     if($total == 0)
-        return "ERROR: La factura no tiene cajas";
+        return "ERROR: La factura no tiene cajas con número";
 
     $valor_guia = ($codigo_guia > 0) ? (string)$codigo_guia : "NULL";
     $valores    = array();
@@ -5272,7 +5881,7 @@ function asignar_guia_factura_dsft($codigo_ff, $codigo_guia, $codigo_usuario)
         CODIGOUSUARIOMODIFICA = ".$codigo_usuario.",
         FECHAMODIFICACION     = NOW()";
     if(!mysqli_query($link, $sql))
-        return "ERROR: ".mysqli_error($link);
+        return "ERROR: No se pudo asignar la guía";
     return "OK";
     }
 
@@ -5292,20 +5901,23 @@ function asignar_guia_consolidado_cajas_dsft($codigo_consolidado, $codigo_guia, 
     if($codigo_guia > 0 && guia_pertenece_consolidado_dsft($codigo_consolidado, $codigo_guia) == 0)
         return "ERROR: Esa guía no pertenece a este consolidado";
 
+    // Solo cajas con numero (#073), igual que en la factura.
     $sql_cajas = "SELECT DISTINCT d.CODIGOFACTURAFINCA AS CODIGOFACTURAFINCA,
         d.NUMEROCAJA AS NUMEROCAJA
         FROM detalle_factura_finca d
         INNER JOIN factura_finca ff ON d.CODIGOFACTURAFINCA = ff.CODIGO
         WHERE ff.CODIGOCONSOLIDADO = ".$codigo_consolidado."
           AND d.ESTADO >= 0
+          AND d.NUMEROCAJA IS NOT NULL
+          AND d.NUMEROCAJA > 0
         ORDER BY d.CODIGOFACTURAFINCA, d.NUMEROCAJA";
     $res_cajas = mysqli_query($link, $sql_cajas);
     if(!$res_cajas)
-        return "ERROR: ".mysqli_error($link);
+        return "ERROR: No se pudo asignar la guía";
 
     $total = mysqli_num_rows($res_cajas);
     if($total == 0)
-        return "ERROR: El consolidado no tiene cajas";
+        return "ERROR: El consolidado no tiene cajas con número";
 
     $valor_guia = ($codigo_guia > 0) ? (string)$codigo_guia : "NULL";
     $valores    = array();
@@ -5325,13 +5937,13 @@ function asignar_guia_consolidado_cajas_dsft($codigo_consolidado, $codigo_guia, 
         CODIGOUSUARIOMODIFICA = ".$codigo_usuario.",
         FECHAMODIFICACION     = NOW()";
     if(!mysqli_query($link, $sql))
-        return "ERROR: ".mysqli_error($link);
+        return "ERROR: No se pudo asignar la guía";
     return "OK";
     }
 
 // Cajas que tienen cada guia dentro de una factura o de un consolidado.
-// Devuelve array(CODIGOGUIA => cajas). Solo cuenta cajas con lineas vivas, igual
-// que el resto del modulo (una regeneracion puede dejar filas de cajas que ya
+// Devuelve array(CODIGOGUIA => cajas). Solo cuenta cajas con numero y con
+// lineas vivas, igual que el resto del modulo (una regeneracion puede dejar filas de cajas que ya
 // no existen). Para el basurero de cada guia en el selector: se activa solo en
 // las guias que usa alguna caja de ese nivel, y el SI / NO dice cuantas.
 //   $nivel: "factura" ($codigo = factura) o "consolidado" ($codigo = consolidado).
@@ -5358,6 +5970,7 @@ function cajas_por_guia_dsft($nivel, $codigo)
                AND c.NUMEROCAJA = d.NUMEROCAJA
         WHERE ".$filtro_nivel."
           AND d.ESTADO >= 0
+          AND d.NUMEROCAJA > 0
           AND c.CODIGOGUIA > 0
         GROUP BY c.CODIGOGUIA";
     $resultado = mysqli_query($link, $sql);
@@ -5414,7 +6027,8 @@ function quitar_guia_cajas_dsft($nivel, $codigo, $codigo_guia, $codigo_usuario)
                     FROM detalle_factura_finca d
                     INNER JOIN factura_finca ff ON d.CODIGOFACTURAFINCA = ff.CODIGO
                     WHERE ".$filtro_nivel."
-                      AND d.ESTADO >= 0) v
+                      AND d.ESTADO >= 0
+                      AND d.NUMEROCAJA > 0) v
                 ON v.CODIGOFACTURAFINCA = c.CODIGOFACTURAFINCA
                AND v.NUMEROCAJA = c.NUMEROCAJA
         SET c.CODIGOGUIA = NULL,
@@ -5458,12 +6072,23 @@ function render_confirma_guia_dsft($contexto, $codigo, $codigo_guia)
     else
         $conteo = cuenta_cajas_con_guia_dsft($codigo, $codigo_guia);
 
-    $cajas   = (int)$conteo["TOTAL"];
-    $cambian = (int)$conteo["CAMBIAN"];
-    $conguia = (int)$conteo["CONGUIA"];
+    // Solo las cajas con numero reciben la guia (#073): las lineas sin numero
+    // de caja se avisan aparte y la reciben cuando se numeren.
+    $cajas           = (int)$conteo["NUMERADAS"];
+    $cambian         = (int)$conteo["CAMBIAN"];
+    $conguia         = (int)$conteo["CONGUIA"];
+    $lineas_sin_caja = (int)$conteo["LINEASSINCAJA"];
+    $nota_sin_caja   = "";
+    if($lineas_sin_caja > 0)
+        $nota_sin_caja = '<p style="color:#88010e;">'.texto_lineas_dsft($lineas_sin_caja)
+                       .' sin número de caja: no '.(($lineas_sin_caja == 1) ? 'recibe' : 'reciben').' la guía hasta que se numere'.(($lineas_sin_caja == 1) ? '' : 'n').'.</p>';
 
     if($cajas == 0)
+        {
+        if($lineas_sin_caja > 0)
+            return '<p style="color:#88010e;">No hay cajas con número para asignar.</p>'.$nota_sin_caja;
         return '<p style="color:#88010e;">No hay cajas para asignar.</p>';
+        }
 
     // Quitar la guia: solo interesan las cajas que hoy tienen alguna.
     if($codigo_guia <= 0)
@@ -5484,7 +6109,7 @@ function render_confirma_guia_dsft($contexto, $codigo, $codigo_guia)
     $las_cajas = ($cajas == 1) ? 'la <strong>1</strong> caja' : 'las <strong>'.$cajas.'</strong> cajas';
     if($contexto == "consolidado")
         {
-        $facturas    = (int)$conteo["FACTURAS"];
+        $facturas     = (int)$conteo["FACTURASNUMERADAS"];
         $las_facturas = ($facturas == 1) ? 'la <strong>1</strong> factura' : 'las <strong>'.$facturas.'</strong> facturas';
         $html = '<p>¿Asignar la guía <strong>'.$numero_guia.'</strong> a '.$las_cajas
               .' de '.$las_facturas.' de este consolidado?</p>';
@@ -5498,7 +6123,7 @@ function render_confirma_guia_dsft($contexto, $codigo, $codigo_guia)
     if($cambian > 0)
         $html .= '<p style="color:#88010e;"><strong>'.$cambian.'</strong> caja'.(($cambian == 1) ? '' : 's')
               .' ya tiene'.(($cambian == 1) ? '' : 'n').' otra guía y cambiará'.(($cambian == 1) ? '' : 'n').' de guía.</p>';
-    return $html;
+    return $html.$nota_sin_caja;
     }
 
 // Aviso previo a regenerar una factura. Cuenta las cajas confirmadas como
@@ -5681,6 +6306,7 @@ function borrar_caja_detalle_dsft($codigo_ff, $numero_caja, $codigo_usuario)
 // cada caja.
 function _render_grid_factura($link, $codigo_ff, $finca, $codigo_consolidado = 0)
     {
+    mysqli_report(MYSQLI_REPORT_OFF);
     $sql = "SELECT * FROM detalle_factura_finca
         WHERE CODIGOFACTURAFINCA = ".(int)$codigo_ff."
         ORDER BY NUMEROCAJA, INDICELINEA";
@@ -5732,11 +6358,15 @@ function _render_grid_factura($link, $codigo_ff, $finca, $codigo_consolidado = 0
         $tipo_caja    = strtoupper(trim((string)$d["TIPOCAJA"]));
         $largo        = ($d["LARGO"] !== null) ? (int)$d["LARGO"] : null;
         $tallos       = ($d["TALLOSTOTAL"] !== null) ? (int)$d["TALLOSTOTAL"] : null;
+        // Linea sin numero de caja (NUMEROCAJA vacio o 0, #073): no es una caja.
+        // Muestra "S/N" en FB (doble clic para numerarla), su PROD se edita
+        // solo para ella y no lleva iconos de entrega, guia, borrar caja ni +.
+        $sin_caja     = ($num_caja <= 0);
 
         // FB solo en primera linea de cada caja. es_primera_caja se usa para
         // decidir si pintamos el boton "+ agregar linea a esta caja".
         $fb              = "";
-        $es_primera_caja = ($num_caja != $caja_anterior);
+        $es_primera_caja = (!$sin_caja && $num_caja != $caja_anterior);
         if($es_primera_caja)
             {
             if($tipo_caja == "FB")
@@ -5752,17 +6382,33 @@ function _render_grid_factura($link, $codigo_ff, $finca, $codigo_consolidado = 0
 
         $bg = ($i % 2 == 0) ? "#f9f9f9" : "#fff";
         $html .= '<tr data-codigo="'.$codigo_linea.'" style="background:'.$bg.';">';
-        // FB no editable.
-        $html .= '<td style="padding:2px 4px; text-align:center; border:1px solid #ddd;">'.$fb.'</td>';
+        if($sin_caja)
+            {
+            // S/N en rojo: doble clic abre el dialogo para numerar la linea
+            // (una caja de la factura o una nueva).
+            $titulo_sin_caja = "Línea sin número de caja".(($tipo_caja != "") ? " (".$tipo_caja.")" : "").": doble clic para numerarla";
+            $html .= '<td class="celda_sin_caja" data-codigo="'.$codigo_linea.'" data-ff="'.(int)$codigo_ff.'"'
+                .' style="padding:2px 4px; text-align:center; border:1px solid #ddd; color:#c62828; font-weight:bold; cursor:pointer;"'
+                .' title="'.htmlspecialchars($titulo_sin_caja, ENT_QUOTES, "UTF-8").'">S/N</td>';
+            }
+        else
+            {
+            // FB no editable; el title dice la caja y su tipo.
+            $titulo_fb = "";
+            if($es_primera_caja)
+                $titulo_fb = ' title="'.htmlspecialchars("Caja ".$num_caja.(($tipo_caja != "") ? " (".$tipo_caja.")" : ""), ENT_QUOTES, "UTF-8").'"';
+            $html .= '<td style="padding:2px 4px; text-align:center; border:1px solid #ddd;"'.$titulo_fb.'>'.$fb.'</td>';
+            }
         // PROD: producto de la linea (truncado a 8 con title completo). Editable
         // con DOBLE-click solo en la primera linea de cada caja (celda_prod); el
         // cambio aplica a TODAS las lineas de esa caja. Las demas filas lo muestran
-        // sin la clase (no clickeables).
+        // sin la clase (no clickeables). Una linea sin numero de caja se edita
+        // sola: data-caja="0" y el JS manda su CODIGO (#073).
         $prod_raw     = (string)$d["PRODUCTO"];
         $prod_display = htmlspecialchars(strtoupper(substr(trim($prod_raw), 0, 8)), ENT_QUOTES, "UTF-8");
         $prod_title   = htmlspecialchars(strtoupper($prod_raw), ENT_QUOTES, "UTF-8");
-        if($es_primera_caja)
-            $html .= '<td class="celda_prod" data-codigo="'.$codigo_linea.'" data-caja="'.$num_caja.'" data-ff="'.(int)$codigo_ff.'" style="padding:2px 4px; border:1px solid #ddd; cursor:pointer;" title="'.$prod_title.'">'.$prod_display.'</td>';
+        if($es_primera_caja || $sin_caja)
+            $html .= '<td class="celda_prod" data-codigo="'.$codigo_linea.'" data-caja="'.($sin_caja ? 0 : $num_caja).'" data-ff="'.(int)$codigo_ff.'" style="padding:2px 4px; border:1px solid #ddd; cursor:pointer;" title="'.$prod_title.'">'.$prod_display.'</td>';
         else
             $html .= '<td style="padding:2px 4px; border:1px solid #ddd;" title="'.$prod_title.'">'.$prod_display.'</td>';
         // VARIEDAD editable, siempre en mayuscula.
@@ -5788,12 +6434,11 @@ function _render_grid_factura($link, $codigo_ff, $finca, $codigo_consolidado = 0
         // Columna ALERTA: icono warning naranja clickeable si hay alerta, icono check verde si no.
         if(trim($alerta_raw) != "")
             {
-            // Escape para uso dentro de onclick="messageBox('...')".
-            $alerta_js = str_replace(array("\\", "'", "\r\n", "\n", "\r"),
-                                     array("\\\\", "\\'", "\\n", "\\n", "\\n"),
-                                     $alerta_raw);
-            $alerta_js = htmlspecialchars($alerta_js, ENT_QUOTES, "UTF-8");
-            $html .= '<td style="padding:2px 4px; text-align:center; border:1px solid #ddd;"><a onclick="messageBox(\''.$alerta_js.'\');" style="cursor:pointer; color:#cc7700;" title="Ver alerta"><i class="icon-warning"></i></a></td>';
+            // El texto de la IA va como argumento JS (texto_js_dsft) y el
+            // messageBox lo recibe escapado: se muestra tal cual, sin
+            // interpretar HTML (#073).
+            $alerta_js = texto_js_dsft($alerta_raw);
+            $html .= '<td style="padding:2px 4px; text-align:center; border:1px solid #ddd;"><a onclick="messageBox(escapar_html_dsft('.$alerta_js.'));" style="cursor:pointer; color:#cc7700;" title="Ver alerta"><i class="icon-warning"></i></a></td>';
             }
         else
             {
@@ -5854,8 +6499,8 @@ function _render_grid_factura($link, $codigo_ff, $finca, $codigo_consolidado = 0
             $html .= ' data-entregada="'.($entregada ? 1 : 0).'" data-guia="'.htmlspecialchars($numero_guia_caja, ENT_QUOTES, "UTF-8").'"';
             $html .= ' style="cursor:pointer; color:#88010e; margin-right:4px;" title="Borrar caja '.$num_caja.' completa"><i class="icon-cancel" style="font-size:11px;"></i></a>';
 
-            $tipo_caja_js = htmlspecialchars(addslashes($tipo_caja), ENT_QUOTES, "UTF-8");
-            $html .= '<a onclick="agregar_linea_a_caja('.(int)$codigo_ff.', '.$num_caja.', \''.$tipo_caja_js.'\');" style="cursor:pointer; color:#2e7d32; margin-right:4px;" title="Agregar linea a esta caja"><i class="icon-plus" style="font-size:10px;"></i></a>';
+            $tipo_caja_js = texto_js_dsft($tipo_caja);
+            $html .= '<a onclick="agregar_linea_a_caja('.(int)$codigo_ff.', '.$num_caja.', '.$tipo_caja_js.');" style="cursor:pointer; color:#2e7d32; margin-right:4px;" title="Agregar linea a esta caja"><i class="icon-plus" style="font-size:10px;"></i></a>';
             }
         $html .= '<a onclick="eliminar_linea_detalle('.$codigo_linea.', '.(int)$codigo_ff.');" style="cursor:pointer; color:#88010e;" title="Eliminar linea"><i class="icon-minus" style="font-size:10px;"></i></a>';
         $html .= '</td>';
@@ -5876,6 +6521,7 @@ function _render_grid_factura($link, $codigo_ff, $finca, $codigo_consolidado = 0
 function actualizar_celda_detalle_dsft($codigo, $campo, $valor)
     {
     global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
     $codigo = (int)$codigo;
     if($codigo <= 0)
         return "Codigo invalido";
@@ -5928,7 +6574,7 @@ function actualizar_celda_detalle_dsft($codigo, $campo, $valor)
         WHERE CODIGO = ".$codigo;
     $r = mysqli_query($link, $sql);
     if(!$r)
-        return "Error SQL: ".mysqli_error($link);
+        return "No se pudo grabar el cambio";
 
     // Si cambio el precio o los tallos, recalcular PRECIOTOTAL.
     if($campo == "PRECIOUNITARIO" || $campo == "TALLOSTOTAL")
@@ -6003,19 +6649,27 @@ function eliminar_linea_detalle_dsft($codigo)
 // Restaura el detalle de una factura usando el JSON original guardado en
 // factura_finca.RESPUESTACLAUDE (la respuesta cruda de la IA). NO vuelve a
 // llamar a Claude/Haiku: solo reusa lo que la IA dijo la primera vez.
-// Borra detalle_factura_finca actual y vuelve a insertar desde el JSON.
+// Borra detalle_factura_finca actual y vuelve a insertar desde el JSON, en una
+// transaccion (si falla un INSERT, la factura queda como estaba). Si la
+// factura tiene un tipo de producto confirmado, las lineas nuevas lo toman.
 // Retorna "OK|N" donde N es el numero de lineas reinsertadas, o un mensaje
 // de error.
 function regenerar_detalle_factura_dsft($codigo_ff)
     {
     global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
     $codigo_ff = (int)$codigo_ff;
     if($codigo_ff <= 0)
         return "Codigo invalido";
 
     // 1) Leer el JSON definitivo (ya limpio y estructurado, guardado al
-    //    finalizar el procesamiento de Haiku/OCR/formateador).
-    $sql = "SELECT RESPUESTACLAUDE2 FROM factura_finca WHERE CODIGO = ".$codigo_ff;
+    //    finalizar el procesamiento de Haiku/OCR/formateador) y el tipo de
+    //    producto confirmado en la cabecera.
+    $sql = "SELECT
+        RESPUESTACLAUDE2 AS RESPUESTACLAUDE2,
+        CODIGOTIPOPRODUCTO AS CODIGOTIPOPRODUCTO
+        FROM factura_finca
+        WHERE CODIGO = ".$codigo_ff;
     $res = mysqli_query($link, $sql);
     if(!$res || mysqli_num_rows($res) == 0)
         return "Factura no encontrada";
@@ -6029,7 +6683,36 @@ function regenerar_detalle_factura_dsft($codigo_ff)
     if(!$arreglo || !isset($arreglo["CAJAS"]))
         return "JSON definitivo invalido o sin CAJAS";
 
-    // 3) Eliminar el detalle actual.
+    // Con un tipo confirmado en la cabecera, las lineas nuevas lo toman (codigo
+    // y texto, igual que confirmar_tipo_producto_dsft): si no, la factura
+    // quedaba confirmada con todas sus lineas sin tipo (#073). Un tipo que ya
+    // no existe se ignora y las lineas quedan como las lee la IA.
+    $codigo_tipo = (int)$fila["CODIGOTIPOPRODUCTO"];
+    $nombre_tipo = "";
+    if($codigo_tipo > 0)
+        {
+        $sql_tipo = "SELECT
+            NOMBRE AS NOMBRE
+            FROM tipo_producto
+            WHERE CODIGO = ".$codigo_tipo;
+        $resultado_tipo = mysqli_query($link, $sql_tipo);
+        if(!$resultado_tipo)
+            return "ERROR: No se pudo regenerar la factura";
+        if(mysqli_num_rows($resultado_tipo) == 0)
+            $codigo_tipo = 0;
+        else
+            {
+            $fila_tipo   = mysqli_fetch_assoc($resultado_tipo);
+            $nombre_tipo = (string)$fila_tipo["NOMBRE"];
+            }
+        }
+
+    // 3) Todo en una transaccion (#073): si falla un INSERT se deshace todo y
+    //    la factura queda como estaba, no a medias.
+    if(!mysqli_begin_transaction($link))
+        return "ERROR: No se pudo regenerar la factura";
+
+    // Eliminar el detalle actual.
     // El detalle se rehace desde cero y la numeracion de cajas arranca de nuevo,
     // asi que TODAS las anotaciones de caja_factura_finca de esta factura quedan
     // obsoletas. Sin este borrado quedan huerfanas: invisibles en el grid pero
@@ -6037,10 +6720,18 @@ function regenerar_detalle_factura_dsft($codigo_ff)
     // guia es propia del consolidado y se elimina al quitarla). Es lo que el
     // dialogo de regenerar ya advierte que se pierde.
     $sql_cajas = "DELETE FROM caja_factura_finca WHERE CODIGOFACTURAFINCA = ".$codigo_ff;
-    mysqli_query($link, $sql_cajas);
+    if(!mysqli_query($link, $sql_cajas))
+        {
+        mysqli_rollback($link);
+        return "ERROR: No se pudo regenerar la factura";
+        }
 
     $sql_del = "DELETE FROM detalle_factura_finca WHERE CODIGOFACTURAFINCA = ".$codigo_ff;
-    mysqli_query($link, $sql_del);
+    if(!mysqli_query($link, $sql_del))
+        {
+        mysqli_rollback($link);
+        return "ERROR: No se pudo regenerar la factura";
+        }
 
     // 4) Re-insertar lineas desde el JSON (misma logica que el flujo
     //    original de inserta_detalle_factura_finca).
@@ -6071,12 +6762,18 @@ function regenerar_detalle_factura_dsft($codigo_ff)
             $precio_u     = (isset($L["PRECIO_UNITARIO"]) && $L["PRECIO_UNITARIO"] !== null) ? (float)$L["PRECIO_UNITARIO"] : "NULL";
             $precio_t     = (isset($L["PRECIO_TOTAL"]) && $L["PRECIO_TOTAL"] !== null) ? (float)$L["PRECIO_TOTAL"] : "NULL";
             $alerta       = (isset($L["ALERTA"]) && $L["ALERTA"] !== null) ? "'".mysqli_real_escape_string($link, (string)$L["ALERTA"])."'" : "NULL";
+            $valor_tipo   = "NULL";
+            if($codigo_tipo > 0)
+                {
+                $producto   = mysqli_real_escape_string($link, $nombre_tipo);
+                $valor_tipo = (string)$codigo_tipo;
+                }
 
             $sql_ins = "INSERT INTO detalle_factura_finca (
                 CODIGO, ESTADO, CODIGOFACTURAFINCA, NUMEROCAJA, TIPOCAJA,
                 INDICELINEA, PRODUCTO, VARIEDAD, LARGO, GRADO,
                 TALLOSPORRAMO, RAMOS, TALLOSTOTAL,
-                PRECIOUNITARIO, PRECIOTOTAL, ALERTA,
+                PRECIOUNITARIO, PRECIOTOTAL, ALERTA, CODIGOTIPOPRODUCTO,
                 CODIGOUSUARIOREGISTRA, FECHAREGISTRO
             ) VALUES (
                 0, 1, ".$codigo_ff.",
@@ -6086,16 +6783,24 @@ function regenerar_detalle_factura_dsft($codigo_ff)
                 '".$producto."', '".$variedad."',
                 ".$largo.", ".$grado.",
                 ".$tallos_ramo.", ".$ramos.", ".$tallos_total.",
-                ".$precio_u.", ".$precio_t.", ".$alerta.",
+                ".$precio_u.", ".$precio_t.", ".$alerta.", ".$valor_tipo.",
                 0, NOW()
             )";
-  
-            $r = mysqli_query($link, $sql_ins);
-            if($r)
-                $lineas_ok++;
+
+            if(!mysqli_query($link, $sql_ins))
+                {
+                mysqli_rollback($link);
+                return "ERROR: No se pudo regenerar la factura (falló la línea ".$indice_linea."); quedó como estaba";
+                }
+            $lineas_ok++;
             }
         }
 
+    if(!mysqli_commit($link))
+        {
+        mysqli_rollback($link);
+        return "ERROR: No se pudo regenerar la factura";
+        }
     return "OK|".$lineas_ok;
     }
 
@@ -6103,6 +6808,7 @@ function regenerar_detalle_factura_dsft($codigo_ff)
 function _siguiente_indice_linea($codigo_ff)
     {
     global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
     $sql = "SELECT COALESCE(MAX(INDICELINEA),0) AS MAXI FROM detalle_factura_finca WHERE CODIGOFACTURAFINCA = ".(int)$codigo_ff;
     $res = mysqli_query($link, $sql);
     if(!$res)
@@ -6203,6 +6909,7 @@ function _tipo_producto_linea_nueva($codigo_ff, $numero_caja)
 function agregar_linea_a_caja_dsft($codigo_ff, $numero_caja, $tipo_caja)
     {
     global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
     $codigo_ff   = (int)$codigo_ff;
     $numero_caja = (int)$numero_caja;
     if($codigo_ff <= 0 || $numero_caja <= 0)
@@ -6236,10 +6943,14 @@ function agregar_linea_a_caja_dsft($codigo_ff, $numero_caja, $tipo_caja)
     }
 
 // Agrega una caja nueva al detalle: NUMEROCAJA = max+1 y TIPOCAJA elegido
-// por la usuaria (FB/HB/QB/OB).
+// por la usuaria (FB/HB/QB/OB). En una transaccion borra antes cualquier
+// anotacion vieja de ese numero en caja_factura_finca (#073): una caja borrada
+// a mano o por una regeneracion vieja podia dejar su entrega o su guia, y la
+// caja nueva la heredaba.
 function agregar_caja_detalle_dsft($codigo_ff, $tipo_caja)
     {
     global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
     $codigo_ff = (int)$codigo_ff;
     if($codigo_ff <= 0)
         return "Factura invalida";
@@ -6248,18 +6959,32 @@ function agregar_caja_detalle_dsft($codigo_ff, $tipo_caja)
     if($tipo_caja == "")
         return "Tipo de caja invalido";
 
-    // Siguiente NUMEROCAJA.
-    $sql_max_caja = "SELECT COALESCE(MAX(NUMEROCAJA),0) AS MAXI FROM detalle_factura_finca WHERE CODIGOFACTURAFINCA = ".$codigo_ff;
+    if(!mysqli_begin_transaction($link))
+        return "ERROR: No se pudo agregar la caja";
+
+    // Siguiente NUMEROCAJA (FOR UPDATE: dos altas a la vez no toman el mismo).
+    $sql_max_caja = "SELECT COALESCE(MAX(NUMEROCAJA),0) AS MAXI FROM detalle_factura_finca WHERE CODIGOFACTURAFINCA = ".$codigo_ff." FOR UPDATE";
     $res_max_caja = mysqli_query($link, $sql_max_caja);
-    $max_caja     = 0;
-    if($res_max_caja)
+    if(!$res_max_caja)
         {
-        $fila_mc = mysqli_fetch_assoc($res_max_caja);
-        if($fila_mc)
-            $max_caja = (int)$fila_mc["MAXI"];
+        mysqli_rollback($link);
+        return "ERROR: No se pudo agregar la caja";
         }
+    $max_caja = 0;
+    $fila_mc  = mysqli_fetch_assoc($res_max_caja);
+    if($fila_mc)
+        $max_caja = max(0, (int)$fila_mc["MAXI"]);
     $nuevo_caja = $max_caja + 1;
     $nuevo_ind  = _siguiente_indice_linea($codigo_ff);
+
+    $sql_anotacion = "DELETE FROM caja_factura_finca
+        WHERE CODIGOFACTURAFINCA = ".$codigo_ff."
+          AND NUMEROCAJA = ".$nuevo_caja;
+    if(!mysqli_query($link, $sql_anotacion))
+        {
+        mysqli_rollback($link);
+        return "ERROR: No se pudo agregar la caja";
+        }
 
     $tipo_caja_sql = mysqli_real_escape_string($link, $tipo_caja);
 
@@ -6277,9 +7002,16 @@ function agregar_caja_detalle_dsft($codigo_ff, $tipo_caja)
     $sql = "INSERT INTO detalle_factura_finca
         (CODIGOFACTURAFINCA, NUMEROCAJA, TIPOCAJA, INDICELINEA, ESTADO, FECHAREGISTRO".$columnas_tipo.")
         VALUES (".$codigo_ff.", ".$nuevo_caja.", '".$tipo_caja_sql."', ".$nuevo_ind.", 1, NOW()".$valores_tipo.")";
-    $r = mysqli_query($link, $sql);
-    if(!$r)
-        return "Error SQL: ".mysqli_error($link);
+    if(!mysqli_query($link, $sql))
+        {
+        mysqli_rollback($link);
+        return "ERROR: No se pudo agregar la caja";
+        }
+    if(!mysqli_commit($link))
+        {
+        mysqli_rollback($link);
+        return "ERROR: No se pudo agregar la caja";
+        }
     return "OK";
     }
 
@@ -6289,6 +7021,7 @@ function agregar_caja_detalle_dsft($codigo_ff, $tipo_caja)
 function confirmar_finca_factura_dsft($codigo_ff, $codigo_finca)
     {
     global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
     $codigo_ff    = (int)$codigo_ff;
     $codigo_finca = (int)$codigo_finca;
     if($codigo_ff <= 0 || $codigo_finca <= 0)
@@ -6305,25 +7038,96 @@ function confirmar_finca_factura_dsft($codigo_ff, $codigo_finca)
     return "OK";
     }
 
+// Texto del SI / NO antes de confirmar (o cambiar) el tipo de producto de una
+// factura (#073). Lo arma el servidor porque dice cuantas lineas vivas cambian
+// de tipo y cuantas de ellas tenian otro tipo puesto por caja (doble clic en
+// PROD), que se pierde. Valida que el tipo exista. Devuelve HTML o
+// "ERROR: ...".
+function render_confirma_tipo_producto_dsft($codigo_ff, $codigo_tipo)
+    {
+    global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
+
+    $codigo_ff   = (int)$codigo_ff;
+    $codigo_tipo = (int)$codigo_tipo;
+    if($codigo_ff <= 0)
+        return "ERROR: Factura inválida";
+    if($codigo_tipo <= 0)
+        return "ERROR: Seleccione un tipo de producto";
+
+    $sql_tipo = "SELECT
+        NOMBRE AS NOMBRE
+        FROM tipo_producto
+        WHERE CODIGO = ".$codigo_tipo;
+    $resultado_tipo = mysqli_query($link, $sql_tipo);
+    if(!$resultado_tipo)
+        return "ERROR: No se pudo leer el tipo de producto";
+    if(mysqli_num_rows($resultado_tipo) == 0)
+        return "ERROR: Tipo no encontrado";
+    $fila_tipo   = mysqli_fetch_assoc($resultado_tipo);
+    $nombre_tipo = htmlspecialchars(strtoupper(trim((string)$fila_tipo["NOMBRE"])), ENT_QUOTES, "UTF-8");
+
+    $sql = "SELECT
+        COUNT(*) AS LINEAS,
+        SUM(CASE WHEN COALESCE(CODIGOTIPOPRODUCTO, 0) <> ".$codigo_tipo." THEN 1 ELSE 0 END) AS CAMBIAN,
+        SUM(CASE WHEN COALESCE(CODIGOTIPOPRODUCTO, 0) > 0 AND CODIGOTIPOPRODUCTO <> ".$codigo_tipo." THEN 1 ELSE 0 END) AS OTROTIPO
+        FROM detalle_factura_finca
+        WHERE CODIGOFACTURAFINCA = ".$codigo_ff."
+          AND ESTADO >= 0";
+    $resultado = mysqli_query($link, $sql);
+    if(!$resultado || mysqli_num_rows($resultado) == 0)
+        return "ERROR: No se pudieron contar las líneas de la factura";
+    $fila      = mysqli_fetch_assoc($resultado);
+    $lineas    = (int)$fila["LINEAS"];
+    $cambian   = (int)$fila["CAMBIAN"];
+    $otro_tipo = (int)$fila["OTROTIPO"];
+
+    $html = '<p>¿Confirmar el tipo de producto <strong>'.$nombre_tipo.'</strong> en esta factura?</p>';
+    if($lineas == 0)
+        $html .= '<p>La factura no tiene líneas.</p>';
+    else if($cambian == 0)
+        $html .= '<p>'.(($lineas == 1) ? 'Su línea ya tiene' : 'Sus <strong>'.$lineas.'</strong> líneas ya tienen').' ese tipo.</p>';
+    else
+        $html .= '<p>Cambia el tipo de <strong>'.$cambian.'</strong> de '.(($lineas == 1) ? '1 línea' : $lineas.' líneas').'.</p>';
+    if($otro_tipo > 0)
+        $html .= '<p style="color:#88010e;"><strong>'.$otro_tipo.'</strong> '.(($otro_tipo == 1) ? 'línea tiene otro tipo puesto por caja y lo pierde' : 'líneas tienen otro tipo puesto por caja y lo pierden').'.</p>';
+    return $html;
+    }
+
 // Asigna el TIPO DE PRODUCTO a una factura_finca. Usado por el select + boton
-// "Confirmar/Cambiar" de tipo del header de cada tarjeta en detalle_consolidado_dsft.
+// "Confirmar/Cambiar" de tipo del header de cada tarjeta en detalle_consolidado_dsft,
+// despues del SI / NO de render_confirma_tipo_producto_dsft. Valida que el tipo
+// exista y escribe la cabecera y las lineas vivas en una transaccion (#073):
+// antes, si fallaba el segundo UPDATE, la cabecera quedaba confirmada con las
+// lineas sin cambiar. Los errores no llevan el texto de MySQL.
 function confirmar_tipo_producto_dsft($codigo_ff, $codigo_tipo)
     {
     global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
     $codigo_ff   = (int)$codigo_ff;
     $codigo_tipo = (int)$codigo_tipo;
     if($codigo_ff <= 0 || $codigo_tipo <= 0)
-        return "Parametros invalidos";
+        return "ERROR: Parámetros inválidos";
 
     // Nombre del tipo, para escribirlo tambien en el detalle.
-    $sql_nombre  = "SELECT NOMBRE FROM tipo_producto WHERE CODIGO = ".$codigo_tipo;
-    $res_nombre  = mysqli_query($link, $sql_nombre);
-    $nombre_tipo = "";
-    if($res_nombre && mysqli_num_rows($res_nombre) > 0)
-        {
-        $fila_nombre = mysqli_fetch_assoc($res_nombre);
-        $nombre_tipo = (string)$fila_nombre["NOMBRE"];
-        }
+    $sql_nombre = "SELECT NOMBRE AS NOMBRE FROM tipo_producto WHERE CODIGO = ".$codigo_tipo;
+    $res_nombre = mysqli_query($link, $sql_nombre);
+    if(!$res_nombre)
+        return "ERROR: No se pudo confirmar el tipo de producto";
+    if(mysqli_num_rows($res_nombre) == 0)
+        return "ERROR: Tipo no encontrado";
+    $fila_nombre = mysqli_fetch_assoc($res_nombre);
+    $nombre_tipo = mysqli_real_escape_string($link, (string)$fila_nombre["NOMBRE"]);
+
+    $sql_existe = "SELECT CODIGO AS CODIGO FROM factura_finca WHERE CODIGO = ".$codigo_ff;
+    $res_existe = mysqli_query($link, $sql_existe);
+    if(!$res_existe)
+        return "ERROR: No se pudo confirmar el tipo de producto";
+    if(mysqli_num_rows($res_existe) == 0)
+        return "ERROR: Factura no encontrada";
+
+    if(!mysqli_begin_transaction($link))
+        return "ERROR: No se pudo confirmar el tipo de producto";
 
     // Cabecera.
     $sql1 = "UPDATE factura_finca
@@ -6331,21 +7135,30 @@ function confirmar_tipo_producto_dsft($codigo_ff, $codigo_tipo)
             FECHAMODIFICACION = NOW(),
             CODIGOUSUARIOMODIFICA = 0
         WHERE CODIGO = ".$codigo_ff;
-    $r1 = mysqli_query($link, $sql1);
-    if(!$r1)
-        return mysqli_error($link);
+    if(!mysqli_query($link, $sql1))
+        {
+        mysqli_rollback($link);
+        return "ERROR: No se pudo confirmar el tipo de producto";
+        }
 
-    // TODAS las lineas del detalle de esa factura.
-    $nombre_tipo = mysqli_real_escape_string($link, $nombre_tipo);
+    // TODAS las lineas vivas del detalle de esa factura (las que cuenta el SI / NO).
     $sql2 = "UPDATE detalle_factura_finca
         SET PRODUCTO = '".$nombre_tipo."',
             CODIGOTIPOPRODUCTO = ".$codigo_tipo.",
             FECHAMODIFICACION = NOW()
-        WHERE CODIGOFACTURAFINCA = ".$codigo_ff;
-    $r2 = mysqli_query($link, $sql2);
-    if(!$r2)
-        return mysqli_error($link);
+        WHERE CODIGOFACTURAFINCA = ".$codigo_ff."
+          AND ESTADO >= 0";
+    if(!mysqli_query($link, $sql2))
+        {
+        mysqli_rollback($link);
+        return "ERROR: No se pudo confirmar el tipo de producto";
+        }
 
+    if(!mysqli_commit($link))
+        {
+        mysqli_rollback($link);
+        return "ERROR: No se pudo confirmar el tipo de producto";
+        }
     return "OK";
     }
 
@@ -6356,29 +7169,165 @@ function confirmar_tipo_producto_dsft($codigo_ff, $codigo_tipo)
 // que devuelven la sugerencia para que la cabecera vuelva a mostrarla.
 // ----------------------------------------------------------------------------
 
-// Finca sugerida: el proveedor (codigo_tipo_proveedor = 1) cuyo nombre coincide
-// exacto, sin importar mayusculas ni espacios de los extremos, con el texto
-// FINCA que leyo la IA. 0 si no hay texto o no hay coincidencia.
-function finca_sugerida_dsft($texto_finca)
+// Finca sugerida para la cabecera de una factura (#075), con las relaciones de
+// la consola "Nombres de fincas". Gana la primera regla que da UNA sola finca
+// del sistema (codigo_tipo_proveedor = 1); si una regla da varias, o ninguna,
+// se pasa a la siguiente:
+//   1. Nombre relacionado: el nombre leido tiene una relacion activa en
+//      finca_nombre_leido con su misma clave (clave_texto_finca_dsft, igual que
+//      la consola).
+//   2. RUC de un nombre relacionado: el RUC de la factura es el RUC del nombre
+//      (regla de la mitad, ruc_en_la_mitad_dsft) de nombres ya relacionados, y
+//      todos apuntan a la misma finca.
+//   3. RUC del catalogo: una sola finca tiene ese RUC.
+//   4. Nombre exacto: el nombre o el nombre comercial de una sola finca es el
+//      nombre leido (normalizar_nombre_finca_dsft en los dos lados).
+// Los RUC, los leidos y los del catalogo, pasan por ruc_normalizado_dsft. En
+// $motivo deja el texto del title del selector ("Sugerida por ..."); 0 y
+// $motivo vacio si ninguna regla da una sola finca. Solo pre-selecciona: no
+// graba nada. Los datos se leen una vez por pedido (datos_finca_sugerida_dsft
+// y rucs_nombres_relacionados_dsft).
+function finca_sugerida_dsft($texto_finca, $ruc, &$motivo)
     {
-    global $link;
-    mysqli_report(MYSQLI_REPORT_OFF);
-
-    $texto_finca = strtoupper(trim((string)$texto_finca));
-    if($texto_finca == "")
+    $motivo = "";
+    $nombre = normalizar_nombre_finca_dsft($texto_finca);
+    $ruc    = ruc_normalizado_dsft($ruc);
+    if($nombre == "" && $ruc == "")
         return 0;
-    $texto_finca = mysqli_real_escape_string($link, $texto_finca);
-
-    $sql = "SELECT codigo_proveedor AS CODIGO
-        FROM proveedor
-        WHERE codigo_tipo_proveedor = 1
-          AND UPPER(TRIM(nombre_proveedor)) = '".$texto_finca."'
-        LIMIT 1";
-    $resultado = mysqli_query($link, $sql);
-    if(!$resultado || mysqli_num_rows($resultado) == 0)
+    $datos = datos_finca_sugerida_dsft();
+    if($datos === false)
         return 0;
-    $fila = mysqli_fetch_assoc($resultado);
-    return (int)$fila["CODIGO"];
+
+    // 1. Nombre relacionado.
+    $clave = clave_texto_finca_dsft($nombre);
+    if($clave != "" && isset($datos["RELACIONES"][$clave]))
+        {
+        $motivo = "Sugerida por nombre relacionado";
+        return $datos["RELACIONES"][$clave];
+        }
+
+    if($ruc != "")
+        {
+        // 2. RUC de un nombre relacionado.
+        $codigo = finca_unica_dsft(rucs_nombres_relacionados_dsft(), $ruc);
+        if($codigo > 0)
+            {
+            $motivo = "Sugerida por RUC de un nombre relacionado";
+            return $codigo;
+            }
+        // 3. RUC del catalogo.
+        $codigo = finca_unica_dsft($datos["RUCCATALOGO"], $ruc);
+        if($codigo > 0)
+            {
+            $motivo = "Sugerida por RUC del catálogo";
+            return $codigo;
+            }
+        }
+
+    // 4. Nombre exacto.
+    $codigo = ($nombre != "") ? finca_unica_dsft($datos["NOMBREEXACTO"], $nombre) : 0;
+    if($codigo > 0)
+        {
+        $motivo = "Sugerida por nombre exacto";
+        return $codigo;
+        }
+    return 0;
+    }
+
+// Codigo de la finca si $mapa[$clave] ({codigo => codigo}) tiene una sola; si
+// no tiene ninguna, tiene varias o $mapa no es un arreglo, 0.
+function finca_unica_dsft($mapa, $clave)
+    {
+    if(!is_array($mapa) || !isset($mapa[$clave]) || count($mapa[$clave]) != 1)
+        return 0;
+    $codigos = array_values($mapa[$clave]);
+    return (int)$codigos[0];
+    }
+
+// Datos de las reglas 1, 3 y 4 de finca_sugerida_dsft, leidos una sola vez por
+// pedido (static): el detalle de un consolidado de 30 facturas hace estas dos
+// consultas una vez, no 30. Solo fincas del sistema:
+//   RELACIONES:   clave del nombre => finca (relaciones_nombres_finca_dsft),
+//                 solo las que apuntan a una finca que existe.
+//   RUCCATALOGO:  RUC => {codigo => codigo} de las fincas con ese RUC.
+//   NOMBREEXACTO: nombre normalizado => {codigo => codigo}, por nombre o por
+//                 nombre comercial.
+// false si falla una consulta.
+function datos_finca_sugerida_dsft()
+    {
+    static $datos = null;
+    if($datos !== null)
+        return $datos;
+
+    $fincas     = fincas_sistema_dsft();
+    $relaciones = relaciones_nombres_finca_dsft();
+    if($fincas === false || $relaciones === false)
+        {
+        $datos = false;
+        return $datos;
+        }
+
+    $datos = array("RELACIONES" => array(), "RUCCATALOGO" => array(), "NOMBREEXACTO" => array());
+    $claves       = array_keys($relaciones);
+    $total_claves = count($claves);
+    for($i=1; $i<=$total_claves; $i++)
+        {
+        $codigo = $relaciones[$claves[$i-1]];
+        if(isset($fincas[$codigo]))
+            $datos["RELACIONES"][$claves[$i-1]] = $codigo;
+        }
+
+    $codigos      = array_keys($fincas);
+    $total_fincas = count($codigos);
+    for($i=1; $i<=$total_fincas; $i++)
+        {
+        $finca  = $fincas[$codigos[$i-1]];
+        $codigo = (int)$finca["CODIGO"];
+        if($finca["RUC"] != "")
+            $datos["RUCCATALOGO"][$finca["RUC"]][$codigo] = $codigo;
+        $nombre = normalizar_nombre_finca_dsft($finca["NOMBRE"]);
+        if($nombre != "")
+            $datos["NOMBREEXACTO"][$nombre][$codigo] = $codigo;
+        $comercial = normalizar_nombre_finca_dsft($finca["COMERCIAL"]);
+        if($comercial != "")
+            $datos["NOMBREEXACTO"][$comercial][$codigo] = $codigo;
+        }
+    return $datos;
+    }
+
+// Regla 2 de finca_sugerida_dsft: RUC del nombre (el que muestra la consola:
+// nombres_leidos_fincas_dsft, con la regla de la mitad) => {codigo => codigo}
+// de las fincas de los nombres ya relacionados que tienen ese RUC. Lee todas
+// las facturas, asi que se arma recien cuando una factura llega a esta regla,
+// y una sola vez por pedido (static). false si falla una consulta.
+function rucs_nombres_relacionados_dsft()
+    {
+    static $rucs = null;
+    if($rucs !== null)
+        return $rucs;
+
+    $datos   = datos_finca_sugerida_dsft();
+    $nombres = nombres_leidos_fincas_dsft();
+    if($datos === false || $nombres === false)
+        {
+        $rucs = false;
+        return $rucs;
+        }
+
+    $rucs          = array();
+    $textos        = array_keys($nombres);
+    $total_nombres = count($textos);
+    for($i=1; $i<=$total_nombres; $i++)
+        {
+        $texto = (string)$textos[$i-1];
+        $ruc   = $nombres[$texto]["RUC"];
+        $clave = clave_texto_finca_dsft($texto);
+        if($ruc == "" || !isset($datos["RELACIONES"][$clave]))
+            continue;
+        $codigo = $datos["RELACIONES"][$clave];
+        $rucs[$ruc][$codigo] = $codigo;
+        }
+    return $rucs;
     }
 
 // Tipo de producto sugerido para una factura: el del producto mas frecuente de
@@ -6456,8 +7405,9 @@ function render_quitar_confirmado_dsft($que, $codigo_ff, $activo)
 
 // Quita la finca confirmada de una factura: CODIGOFINCA vuelve a NULL y la
 // factura queda como recien leida. Graba el usuario y la fecha de la
-// modificacion. Devuelve "OK|<finca sugerida>" (la del auto-match, 0 si no hay)
-// para que la cabecera vuelva a pre-seleccionarla con el boton rojo Confirmar.
+// modificacion. Devuelve "OK|<finca sugerida>|<motivo>" (la del auto-match,
+// finca_sugerida_dsft; 0 y sin motivo si no hay) para que la cabecera vuelva a
+// pre-seleccionarla con el boton rojo Confirmar y su title.
 function quitar_finca_factura_dsft($codigo_ff, $codigo_usuario)
     {
     global $link;
@@ -6469,7 +7419,8 @@ function quitar_finca_factura_dsft($codigo_ff, $codigo_usuario)
         return "ERROR: Factura inválida";
 
     // Los mensajes de error no llevan el texto de MySQL.
-    $sql_factura = "SELECT FINCA AS FINCA
+    $sql_factura = "SELECT FINCA AS FINCA,
+        RUCFINCA AS RUCFINCA
         FROM factura_finca
         WHERE CODIGO = ".$codigo_ff;
     $resultado_factura = mysqli_query($link, $sql_factura);
@@ -6486,7 +7437,9 @@ function quitar_finca_factura_dsft($codigo_ff, $codigo_usuario)
         WHERE CODIGO = ".$codigo_ff;
     if(!mysqli_query($link, $sql))
         return "ERROR: No se pudo quitar la finca";
-    return "OK|".finca_sugerida_dsft($fila_factura["FINCA"]);
+    $motivo   = "";
+    $sugerida = finca_sugerida_dsft($fila_factura["FINCA"], $fila_factura["RUCFINCA"], $motivo);
+    return "OK|".$sugerida."|".$motivo;
     }
 
 // Texto del SI / NO antes de quitar el tipo de producto. Lo arma el servidor
@@ -6580,34 +7533,301 @@ function quitar_tipo_producto_factura_dsft($codigo_ff, $codigo_usuario)
 
 // Cambia el PRODUCTO (y CODIGOTIPOPRODUCTO) de TODAS las lineas de una caja. Usado
 // por el doble-click en la celda PROD del grid (select inline de tipo_producto).
-function cambiar_producto_caja_dsft($codigo_ff, $numero_caja, $codigo_tipo)
+// Una linea sin numero de caja (#073) no es una caja: con $numero_caja = 0 se
+// cambia SOLO esa linea ($codigo_linea), que tiene que ser de la factura y
+// seguir sin numero. Antes el NULL no coincidia con NUMEROCAJA = 0 y no
+// cambiaba nada.
+function cambiar_producto_caja_dsft($codigo_ff, $numero_caja, $codigo_tipo, $codigo_linea = 0)
     {
     global $link;
-    $codigo_ff   = (int)$codigo_ff;
-    $numero_caja = (int)$numero_caja;
-    $codigo_tipo = (int)$codigo_tipo;
+    mysqli_report(MYSQLI_REPORT_OFF);
+    $codigo_ff    = (int)$codigo_ff;
+    $numero_caja  = (int)$numero_caja;
+    $codigo_tipo  = (int)$codigo_tipo;
+    $codigo_linea = (int)$codigo_linea;
     if($codigo_ff <= 0 || $codigo_tipo <= 0)
-        return "Parametros invalidos";
+        return "ERROR: Parámetros inválidos";
+    if($numero_caja <= 0 && $codigo_linea <= 0)
+        return "ERROR: Línea inválida";
 
     // Nombre del tipo.
-    $sql_n = "SELECT NOMBRE FROM tipo_producto WHERE CODIGO = ".$codigo_tipo;
+    $sql_n = "SELECT NOMBRE AS NOMBRE FROM tipo_producto WHERE CODIGO = ".$codigo_tipo;
     $res_n = mysqli_query($link, $sql_n);
-    if(!$res_n || mysqli_num_rows($res_n) == 0)
-        return "Tipo no encontrado";
+    if(!$res_n)
+        return "ERROR: No se pudo cambiar el producto";
+    if(mysqli_num_rows($res_n) == 0)
+        return "ERROR: Tipo no encontrado";
     $fila_n = mysqli_fetch_assoc($res_n);
     $nombre = mysqli_real_escape_string($link, (string)$fila_n["NOMBRE"]);
 
-    // Todas las lineas de esa caja.
+    if($numero_caja > 0)
+        {
+        // Todas las lineas de esa caja.
+        $filtro = "CODIGOFACTURAFINCA = ".$codigo_ff."
+          AND NUMEROCAJA = ".$numero_caja;
+        }
+    else
+        {
+        // Solo la linea sin numero de caja.
+        $filtro = "CODIGO = ".$codigo_linea."
+          AND CODIGOFACTURAFINCA = ".$codigo_ff."
+          AND (NUMEROCAJA IS NULL OR NUMEROCAJA <= 0)";
+        }
     $sql = "UPDATE detalle_factura_finca
         SET PRODUCTO = '".$nombre."',
             CODIGOTIPOPRODUCTO = ".$codigo_tipo.",
             FECHAMODIFICACION = NOW()
-        WHERE CODIGOFACTURAFINCA = ".$codigo_ff."
-          AND NUMEROCAJA = ".$numero_caja;
-    $r = mysqli_query($link, $sql);
-    if(!$r)
-        return mysqli_error($link);
+        WHERE ".$filtro;
+    if(!mysqli_query($link, $sql))
+        return "ERROR: No se pudo cambiar el producto";
+    if($numero_caja <= 0 && mysqli_affected_rows($link) == 0)
+        {
+        // 0 filas: la linea no existe, es de otra factura, ya tiene numero de
+        // caja o ya tenia ese mismo tipo. Solo el ultimo caso es correcto.
+        $sql_verifica = "SELECT CODIGO AS CODIGO
+            FROM detalle_factura_finca
+            WHERE ".$filtro."
+              AND CODIGOTIPOPRODUCTO = ".$codigo_tipo;
+        $res_verifica = mysqli_query($link, $sql_verifica);
+        if(!$res_verifica || mysqli_num_rows($res_verifica) == 0)
+            return "ERROR: La línea ya no está sin número de caja; recargue la factura";
+        }
     return "OK";
+    }
+
+// ----------------------------------------------------------------------------
+// NUMERAR UNA LINEA SIN NUMERO DE CAJA (#073)
+//
+// Doble clic en el "S/N" del grid: la linea pasa a una caja que ya existe en
+// la misma factura (y toma su TIPOCAJA) o a una caja nueva (MAX + 1, con el
+// tipo elegido). Solo para lineas sin numero (NUMEROCAJA vacio o 0).
+// ----------------------------------------------------------------------------
+
+// Contenido del dialogo: datos de la linea, select de cajas de la factura (mas
+// "Caja nueva") y select de tipo para la caja nueva. Devuelve HTML o
+// "ERROR: ...".
+function render_numerar_linea_dsft($codigo_linea)
+    {
+    global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
+
+    $codigo_linea = (int)$codigo_linea;
+    if($codigo_linea <= 0)
+        return "ERROR: Línea inválida";
+
+    $sql_linea = "SELECT
+        CODIGOFACTURAFINCA AS CODIGOFACTURAFINCA,
+        NUMEROCAJA AS NUMEROCAJA,
+        TIPOCAJA AS TIPOCAJA,
+        VARIEDAD AS VARIEDAD,
+        LARGO AS LARGO,
+        TALLOSTOTAL AS TALLOSTOTAL
+        FROM detalle_factura_finca
+        WHERE CODIGO = ".$codigo_linea."
+          AND ESTADO >= 0";
+    $resultado_linea = mysqli_query($link, $sql_linea);
+    if(!$resultado_linea)
+        return "ERROR: No se pudo leer la línea";
+    if(mysqli_num_rows($resultado_linea) == 0)
+        return "ERROR: La línea no existe";
+    $linea = mysqli_fetch_assoc($resultado_linea);
+    if((int)$linea["NUMEROCAJA"] > 0)
+        return "ERROR: La línea ya tiene número de caja; recargue la factura";
+    $codigo_ff = (int)$linea["CODIGOFACTURAFINCA"];
+
+    // Cajas con numero de la factura, con su tipo (el de su primera linea).
+    $sql_cajas = "SELECT
+        NUMEROCAJA AS NUMEROCAJA,
+        SUBSTRING_INDEX(GROUP_CONCAT(TIPOCAJA ORDER BY INDICELINEA SEPARATOR ','), ',', 1) AS TIPOCAJA,
+        COUNT(*) AS LINEAS
+        FROM detalle_factura_finca
+        WHERE CODIGOFACTURAFINCA = ".$codigo_ff."
+          AND ESTADO >= 0
+          AND NUMEROCAJA > 0
+        GROUP BY NUMEROCAJA
+        ORDER BY NUMEROCAJA";
+    $resultado_cajas = mysqli_query($link, $sql_cajas);
+    if(!$resultado_cajas)
+        return "ERROR: No se pudieron leer las cajas de la factura";
+
+    $sql_nueva = "SELECT
+        COALESCE(MAX(NUMEROCAJA), 0) + 1 AS NUEVA
+        FROM detalle_factura_finca
+        WHERE CODIGOFACTURAFINCA = ".$codigo_ff;
+    $resultado_nueva = mysqli_query($link, $sql_nueva);
+    $caja_nueva      = 1;
+    if($resultado_nueva && mysqli_num_rows($resultado_nueva) > 0)
+        {
+        $fila_nueva = mysqli_fetch_assoc($resultado_nueva);
+        $caja_nueva = max(1, (int)$fila_nueva["NUEVA"]);
+        }
+
+    $detalle = array();
+    if(trim((string)$linea["VARIEDAD"]) != "")
+        $detalle[] = '<strong>'.htmlspecialchars(strtoupper((string)$linea["VARIEDAD"]), ENT_QUOTES, "UTF-8").'</strong>';
+    if((int)$linea["LARGO"] > 0)
+        $detalle[] = (int)$linea["LARGO"].' cm';
+    if($linea["TALLOSTOTAL"] !== null)
+        $detalle[] = (int)$linea["TALLOSTOTAL"].' tallos';
+
+    $html  = '<p style="font-size:12px;">Línea: '.((count($detalle) > 0) ? implode(' &middot; ', $detalle) : 'sin datos').'</p>';
+    $html .= '<table style="width:100%; font-size:12px;">';
+    $html .= '<tr><td style="text-align:right; padding-right:5px; width:35%;">CAJA:</td><td>';
+    $html .= '<select id="id_numerar_caja" style="width:95%; font-size:12px;" onchange="numerar_linea_cambio_caja();">';
+    $html .= '<option value="">-- SELECCIONE --</option>';
+    $numero_cajas = mysqli_num_rows($resultado_cajas);
+    for($i=1; $i<=$numero_cajas; $i++)
+        {
+        $caja        = mysqli_fetch_assoc($resultado_cajas);
+        $tipo        = strtoupper(trim((string)$caja["TIPOCAJA"]));
+        $lineas_caja = (int)$caja["LINEAS"];
+        $texto       = 'Caja '.(int)$caja["NUMEROCAJA"].(($tipo != "") ? ' ('.$tipo.')' : '')
+                     .' - '.(($lineas_caja == 1) ? '1 línea' : $lineas_caja.' líneas');
+        $html .= '<option value="'.(int)$caja["NUMEROCAJA"].'">'.htmlspecialchars($texto, ENT_QUOTES, "UTF-8").'</option>';
+        }
+    $html .= '<option value="0">Caja nueva ('.$caja_nueva.')</option>';
+    $html .= '</select></td></tr>';
+    // El tipo solo se elige para la caja nueva: una caja existente conserva el suyo.
+    $tipo_linea = _valida_tipo_caja($linea["TIPOCAJA"]);
+    $tipos      = array(1 => "FB", "HB", "QB", "OB", "EB");
+    $html .= '<tr id="id_numerar_fila_tipo" style="display:none;"><td style="text-align:right; padding-right:5px;">TIPO DE CAJA:</td><td>';
+    $html .= '<select id="id_numerar_tipo" style="width:95%; font-size:12px;">';
+    $html .= '<option value="">-- SELECCIONE --</option>';
+    for($i=1; $i<=5; $i++)
+        $html .= '<option value="'.$tipos[$i].'"'.(($tipos[$i] == $tipo_linea) ? ' selected' : '').'>'.$tipos[$i].'</option>';
+    $html .= '</select></td></tr>';
+    $html .= '</table>';
+    return $html;
+    }
+
+// Numera una linea sin numero de caja. $numero_caja > 0 = una caja que ya
+// existe en la misma factura (la linea toma su TIPOCAJA); 0 = caja nueva
+// (MAX + 1) con $tipo_caja. En una transaccion: la caja nueva borra antes
+// cualquier anotacion vieja de ese numero (entrega o guia de una caja
+// borrada), igual que agregar_caja_detalle_dsft. Devuelve "OK|<numero>" o
+// "ERROR: ...".
+function numerar_linea_caja_dsft($codigo_linea, $numero_caja, $tipo_caja, $codigo_usuario)
+    {
+    global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
+
+    // Vacio = no eligio caja (el 0 es "Caja nueva"): mismo mensaje que el JS.
+    if(trim((string)$numero_caja) == "")
+        return "ERROR: Por favor seleccione una caja";
+    $codigo_linea   = (int)$codigo_linea;
+    $numero_caja    = (int)$numero_caja;
+    $codigo_usuario = (int)$codigo_usuario;
+    if($codigo_linea <= 0)
+        return "ERROR: Línea inválida";
+    if($numero_caja < 0)
+        return "ERROR: Por favor seleccione una caja";
+    if($numero_caja == 0)
+        {
+        $tipo_caja = _valida_tipo_caja($tipo_caja);
+        if($tipo_caja == "")
+            return "ERROR: Por favor seleccione el tipo de la caja nueva";
+        }
+
+    $sql_linea = "SELECT
+        CODIGOFACTURAFINCA AS CODIGOFACTURAFINCA,
+        NUMEROCAJA AS NUMEROCAJA
+        FROM detalle_factura_finca
+        WHERE CODIGO = ".$codigo_linea."
+          AND ESTADO >= 0";
+    $resultado_linea = mysqli_query($link, $sql_linea);
+    if(!$resultado_linea)
+        return "ERROR: No se pudo numerar la línea";
+    if(mysqli_num_rows($resultado_linea) == 0)
+        return "ERROR: La línea no existe";
+    $linea = mysqli_fetch_assoc($resultado_linea);
+    if((int)$linea["NUMEROCAJA"] > 0)
+        return "ERROR: La línea ya tiene número de caja; recargue la factura";
+    $codigo_ff = (int)$linea["CODIGOFACTURAFINCA"];
+
+    if(!mysqli_begin_transaction($link))
+        return "ERROR: No se pudo numerar la línea";
+
+    if($numero_caja > 0)
+        {
+        // Caja existente de la misma factura: tiene que tener lineas vivas.
+        $sql_caja = "SELECT
+            TIPOCAJA AS TIPOCAJA
+            FROM detalle_factura_finca
+            WHERE CODIGOFACTURAFINCA = ".$codigo_ff."
+              AND NUMEROCAJA = ".$numero_caja."
+              AND ESTADO >= 0
+            ORDER BY INDICELINEA
+            LIMIT 1
+            FOR UPDATE";
+        $resultado_caja = mysqli_query($link, $sql_caja);
+        if(!$resultado_caja)
+            {
+            mysqli_rollback($link);
+            return "ERROR: No se pudo numerar la línea";
+            }
+        if(mysqli_num_rows($resultado_caja) == 0)
+            {
+            mysqli_rollback($link);
+            return "ERROR: La caja ".$numero_caja." no existe en esta factura";
+            }
+        $fila_caja  = mysqli_fetch_assoc($resultado_caja);
+        $tipo_final = strtoupper(trim((string)$fila_caja["TIPOCAJA"]));
+        $numero_final = $numero_caja;
+        }
+    else
+        {
+        // Caja nueva: MAX + 1 sobre todas las lineas de la factura (FOR UPDATE
+        // para que dos numeraciones a la vez no tomen el mismo numero).
+        $sql_maximo = "SELECT
+            COALESCE(MAX(NUMEROCAJA), 0) AS MAXIMO
+            FROM detalle_factura_finca
+            WHERE CODIGOFACTURAFINCA = ".$codigo_ff."
+            FOR UPDATE";
+        $resultado_maximo = mysqli_query($link, $sql_maximo);
+        if(!$resultado_maximo || mysqli_num_rows($resultado_maximo) == 0)
+            {
+            mysqli_rollback($link);
+            return "ERROR: No se pudo numerar la línea";
+            }
+        $fila_maximo  = mysqli_fetch_assoc($resultado_maximo);
+        $numero_final = max(0, (int)$fila_maximo["MAXIMO"]) + 1;
+        $tipo_final   = $tipo_caja;
+
+        $sql_anotacion = "DELETE FROM caja_factura_finca
+            WHERE CODIGOFACTURAFINCA = ".$codigo_ff."
+              AND NUMEROCAJA = ".$numero_final;
+        if(!mysqli_query($link, $sql_anotacion))
+            {
+            mysqli_rollback($link);
+            return "ERROR: No se pudo numerar la línea";
+            }
+        }
+
+    $valor_tipo = ($tipo_final != "") ? "'".mysqli_real_escape_string($link, $tipo_final)."'" : "NULL";
+    $sql_actualiza = "UPDATE detalle_factura_finca SET
+        NUMEROCAJA            = ".$numero_final.",
+        TIPOCAJA              = ".$valor_tipo.",
+        CODIGOUSUARIOMODIFICA = ".$codigo_usuario.",
+        FECHAMODIFICACION     = NOW()
+        WHERE CODIGO = ".$codigo_linea."
+          AND (NUMEROCAJA IS NULL OR NUMEROCAJA <= 0)";
+    if(!mysqli_query($link, $sql_actualiza))
+        {
+        mysqli_rollback($link);
+        return "ERROR: No se pudo numerar la línea";
+        }
+    if(mysqli_affected_rows($link) != 1)
+        {
+        // Otra persona la numero mientras tanto.
+        mysqli_rollback($link);
+        return "ERROR: La línea ya tiene número de caja; recargue la factura";
+        }
+    if(!mysqli_commit($link))
+        {
+        mysqli_rollback($link);
+        return "ERROR: No se pudo numerar la línea";
+        }
+    return "OK|".$numero_final;
     }
 
 // Desasocia una factura del consolidado al que esta asignada (no la borra).
@@ -6636,6 +7856,7 @@ function limpiar_guias_factura_dsft($codigo_ff)
 function quitar_factura_consolidado_dsft($codigo_ff)
     {
     global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
     $codigo_ff = (int)$codigo_ff;
     if($codigo_ff <= 0)
         return "Codigo invalido";
@@ -6647,7 +7868,7 @@ function quitar_factura_consolidado_dsft($codigo_ff)
         WHERE CODIGO = ".$codigo_ff;
     $r = mysqli_query($link, $sql);
     if(!$r)
-        return "Error SQL: ".mysqli_error($link);
+        return "No se pudo quitar la factura del consolidado";
 
     // Las guias eran del consolidado del que se acaba de sacar la factura.
     limpiar_guias_factura_dsft($codigo_ff);
@@ -6662,6 +7883,7 @@ function quitar_factura_consolidado_dsft($codigo_ff)
 function crear_factura_manual_dsft($codigo_consolidado, $codigo_finca, $nombre_finca, $nfac)
     {
     global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
     $codigo_consolidado = (int)$codigo_consolidado;
     $codigo_finca       = (int)$codigo_finca;
     if($codigo_consolidado <= 0)
@@ -6695,6 +7917,7 @@ function crear_factura_manual_dsft($codigo_consolidado, $codigo_finca, $nombre_f
 function subir_archivo_factura_dsft()
     {
     global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
     $codigo_consolidado = (int)$_POST["codigo_consolidado"];
 
     if(!isset($_FILES["archivo"]) || $_FILES["archivo"]["error"] != 0)
@@ -6703,7 +7926,9 @@ function subir_archivo_factura_dsft()
     $nombre_archivo = $_FILES["archivo"]["name"];
     $tmp_path       = $_FILES["archivo"]["tmp_name"];
     $tamano         = (int)$_FILES["archivo"]["size"];
-    $mimetype       = $_FILES["archivo"]["type"];
+    // MIMETYPE por la extension (#073), no el que manda el navegador.
+    $tipo_archivo   = tipo_archivo_por_extension_dsft($nombre_archivo);
+    $mimetype       = $tipo_archivo["MIME"];
 
     $binario = file_get_contents($tmp_path);
     if($binario === false)
@@ -6752,6 +7977,7 @@ function subir_archivo_factura_dsft()
 function asignar_consolidado_factura_dsft($codigo_adj, $codigo_consolidado, $codigo_finca, $nombre_finca)
     {
     global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
     $codigo_adj         = (int)$codigo_adj;
     $codigo_consolidado = (int)$codigo_consolidado;
     $codigo_finca       = (int)$codigo_finca;
@@ -6792,6 +8018,7 @@ function asignar_consolidado_factura_dsft($codigo_adj, $codigo_consolidado, $cod
 function asignar_consolidado_post_ia_dsft($codigo_adj, $codigo_consolidado)
     {
     global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
     $codigo_adj         = (int)$codigo_adj;
     $codigo_consolidado = (int)$codigo_consolidado;
     if($codigo_adj <= 0 || $codigo_consolidado <= 0)
@@ -6827,6 +8054,7 @@ function asignar_consolidado_post_ia_dsft($codigo_adj, $codigo_consolidado)
 function opciones_marcaciones_por_cliente_dsft($codigo_cliente)
     {
     global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
     $codigo_cliente = (int)$codigo_cliente;
     $html = '<option value="0">-- SELECCIONE --</option>';
     if($codigo_cliente <= 0)
@@ -6992,12 +8220,15 @@ function agregar_guia_consolidado_dsft($codigo_consolidado, $valor, $codigo_usua
     $codigo_guia = crear_guia_en_consolidado_dsft($codigo_consolidado, $numero, $fecha_sql, $codigo_usuario);
     if($codigo_guia <= 0)
         {
-        $error = mysqli_error($link);
         mysqli_rollback($link);
-        return "Error SQL al crear la guía: ".$error;
+        return "No se pudo crear la guía";
         }
 
-    mysqli_commit($link);
+    if(!mysqli_commit($link))
+        {
+        mysqli_rollback($link);
+        return "No se pudo crear la guía";
+        }
     return "OK";
     }
 
@@ -7019,6 +8250,29 @@ function editar_guia_dsft($codigo_guia, $codigo_consolidado, $numero, $fecha, $c
     // La guia tiene que pertenecer a ESTE consolidado: no se confia en el dialogo.
     if(guia_pertenece_consolidado_dsft($codigo_consolidado, $codigo_guia) == 0)
         return "Esa guía no pertenece a este consolidado";
+
+    // Si la guia tambien esta vinculada a otro consolidado (datos de la version
+    // que reutilizaba la guia por numero), editarla aca la cambiaria tambien
+    // alla: no se edita y se avisa cual es (#073).
+    $sql_otros = "SELECT CODIGOCONSOLIDADO AS CODIGOCONSOLIDADO
+        FROM guia_consolidado
+        WHERE CODIGOGUIA = ".$codigo_guia."
+          AND CODIGOCONSOLIDADO <> ".$codigo_consolidado."
+        ORDER BY CODIGOCONSOLIDADO";
+    $res_otros = mysqli_query($link, $sql_otros);
+    if(!$res_otros)
+        return "No se pudo editar la guía";
+    $total_otros = mysqli_num_rows($res_otros);
+    if($total_otros > 0)
+        {
+        $otros = array();
+        for($o=1; $o<=$total_otros; $o++)
+            {
+            $fila_otro = mysqli_fetch_assoc($res_otros);
+            $otros[]   = (int)$fila_otro["CODIGOCONSOLIDADO"];
+            }
+        return "No se puede editar: esta guía también está en el consolidado ".implode(", ", $otros);
+        }
 
     $numero_nuevo = normaliza_numero_guia_dsft($numero);
     if($numero_nuevo == "")
@@ -7042,7 +8296,7 @@ function editar_guia_dsft($codigo_guia, $codigo_consolidado, $numero, $fecha, $c
         FECHAMODIFICACION     = NOW()
         WHERE CODIGO = ".$codigo_guia;
     if(!mysqli_query($link, $sql))
-        return "Error SQL: ".mysqli_error($link);
+        return "No se pudo editar la guía";
     return "OK";
     }
 
@@ -7160,10 +8414,11 @@ function render_transferir_consolidados_dsft($nivel, $codigo_ff, $codigo_consoli
                 {
                 $codigo_guia = (int)$guias[$g]["CODIGO"];
                 $numero      = htmlspecialchars((string)$guias[$g]["NUMEROGUIA"], ENT_QUOTES, "UTF-8");
-                $numero_js   = htmlspecialchars(addslashes((string)$guias[$g]["NUMEROGUIA"]), ENT_QUOTES, "UTF-8");
+                $numero_js   = texto_js_dsft((string)$guias[$g]["NUMEROGUIA"]);
                 $fecha_g     = trim((string)$guias[$g]["FECHAVUELO"]);
                 $texto_fecha = htmlspecialchars(texto_fecha_vuelo_dsft($fecha_g), ENT_QUOTES, "UTF-8");
-                $html .= '<a onclick="sel_guia_transferir_con_guia('.$codigo.', '.$codigo_guia.', \''.$numero_js.'\', \''.$texto_fecha.'\');"';
+                $fecha_js    = texto_js_dsft(texto_fecha_vuelo_dsft($fecha_g));
+                $html .= '<a onclick="sel_guia_transferir_con_guia('.$codigo.', '.$codigo_guia.', '.$numero_js.', '.$fecha_js.');"';
                 $html .= ' style="cursor:pointer; color:#2e7d32; font-size:11px; display:inline-block; margin-right:10px;"';
                 $html .= ' title="Transferir y asignar esta guía">'.$numero.' <span style="color:#888;">('.$texto_fecha.')</span></a>';
                 }
@@ -7217,16 +8472,17 @@ function render_selector_guias_dsft($nivel, $codigo_ff, $numero_caja, $codigo_co
             {
             $codigo_guia = (int)$guias[$i]["CODIGO"];
             $numero      = htmlspecialchars((string)$guias[$i]["NUMEROGUIA"], ENT_QUOTES, "UTF-8");
-            $numero_js   = htmlspecialchars(addslashes((string)$guias[$i]["NUMEROGUIA"]), ENT_QUOTES, "UTF-8");
+            $numero_js   = texto_js_dsft((string)$guias[$i]["NUMEROGUIA"]);
             $fecha_g     = trim((string)$guias[$i]["FECHAVUELO"]);
             $texto_fecha = htmlspecialchars(texto_fecha_vuelo_dsft($fecha_g), ENT_QUOTES, "UTF-8");
+            $fecha_js    = texto_js_dsft(texto_fecha_vuelo_dsft($fecha_g));
             $cajas       = (int)$guias[$i]["CAJAS"];
             $es_actual   = ($codigo_guia_actual > 0 && $codigo_guia == $codigo_guia_actual);
             $bg          = ($i % 2 == 0) ? "#fff" : "#fafafa";
 
             $html .= '<tr style="background:'.$bg.';">';
             $html .= '<td style="padding:4px 6px; border:1px solid #e0e0e0;">';
-            $html .= '<a onclick="sel_guia_asignar('.$codigo_guia.', \''.$numero_js.'\', \''.$texto_fecha.'\');"';
+            $html .= '<a onclick="sel_guia_asignar('.$codigo_guia.', '.$numero_js.', '.$fecha_js.');"';
             $html .= ' style="cursor:pointer; color:#88010e; font-weight:bold;" title="Asignar esta guía">'.$numero.'</a>';
             $html .= '</td>';
             $html .= '<td style="padding:4px 6px; border:1px solid #e0e0e0; color:#666;">'.$texto_fecha.'</td>';
@@ -7246,7 +8502,7 @@ function render_selector_guias_dsft($nivel, $codigo_ff, $numero_caja, $codigo_co
             // En factura y consolidado, en las guias que usa alguna caja, y quita
             // ESA guia nada mas (sel_guia_quitar_una pide SI / NO).
             $html .= '<td style="padding:4px 6px; border:1px solid #e0e0e0; text-align:center; width:56px; white-space:nowrap;">';
-            $html .= '<a onclick="sel_guia_asignar('.$codigo_guia.', \''.$numero_js.'\', \''.$texto_fecha.'\');"';
+            $html .= '<a onclick="sel_guia_asignar('.$codigo_guia.', '.$numero_js.', '.$fecha_js.');"';
             $html .= ' style="cursor:pointer; color:#88010e; margin-right:10px;" title="Asignar esta guía"><i class="icon-forward"></i></a>';
             if($nivel == "caja")
                 {
@@ -7259,7 +8515,7 @@ function render_selector_guias_dsft($nivel, $codigo_ff, $numero_caja, $codigo_co
                 {
                 $cajas_guia = isset($cajas_nivel[$codigo_guia]) ? (int)$cajas_nivel[$codigo_guia] : 0;
                 if($cajas_guia > 0)
-                    $html .= '<a onclick="sel_guia_quitar_una('.$codigo_guia.', \''.$numero_js.'\', '.$cajas_guia.');" style="cursor:pointer; color:#c62828;" title="Quitar esta guía"><i class="icon-remove"></i></a>';
+                    $html .= '<a onclick="sel_guia_quitar_una('.$codigo_guia.', '.$numero_js.', '.$cajas_guia.');" style="cursor:pointer; color:#c62828;" title="Quitar esta guía"><i class="icon-remove"></i></a>';
                 else
                     $html .= '<span style="color:#bdbdbd; cursor:default;" title="Ninguna caja de '.(($nivel == "factura") ? 'esta factura' : 'este consolidado').' tiene esta guía"><i class="icon-remove"></i></span>';
                 }
@@ -7361,8 +8617,9 @@ function render_confirma_transferencia_dsft($nivel, $codigo_ff, $codigo_origen, 
 
     if($nivel == "consolidado")
         {
-        $conteo   = cuenta_cajas_con_guia_consolidado_dsft($codigo_origen);
-        $facturas = (int)$conteo["FACTURAS"];
+        // Todas las facturas del consolidado, tambien las que no tienen lineas
+        // (una factura manual vacia tambien se transfiere, #073).
+        $facturas = facturas_del_consolidado_dsft($codigo_origen);
         $que      = ($facturas == 1) ? 'la <strong>1</strong> factura de este consolidado'
                                      : 'las <strong>'.$facturas.'</strong> facturas de este consolidado';
         }
@@ -7390,6 +8647,26 @@ function render_confirma_transferencia_dsft($nivel, $codigo_ff, $codigo_origen, 
     if(count($avisos) > 0)
         $html .= '<p style="color:#88010e;"><strong>Atención:</strong> '.implode('; ', $avisos).'.</p>';
     return $html;
+    }
+
+// Cuantas facturas tiene un consolidado, con o sin lineas: las mismas que mueve
+// transferir_consolidado_dsft.
+function facturas_del_consolidado_dsft($codigo_consolidado)
+    {
+    global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
+
+    $codigo_consolidado = (int)$codigo_consolidado;
+    if($codigo_consolidado <= 0)
+        return 0;
+    $sql = "SELECT COUNT(*) AS FACTURAS
+        FROM factura_finca
+        WHERE CODIGOCONSOLIDADO = ".$codigo_consolidado;
+    $res = mysqli_query($link, $sql);
+    if(!$res || mysqli_num_rows($res) == 0)
+        return 0;
+    $fila = mysqli_fetch_assoc($res);
+    return (int)$fila["FACTURAS"];
     }
 
 // Numero de una factura_finca, para los textos.
@@ -7430,6 +8707,7 @@ function numero_factura_finca_dsft($codigo_ff)
 function crear_guia_en_consolidado_dsft($codigo_consolidado, $numero, $fecha_sql, $codigo_usuario)
     {
     global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
     $codigo_consolidado = (int)$codigo_consolidado;
     $codigo_usuario     = (int)$codigo_usuario;
     $numero_sql         = mysqli_real_escape_string($link, $numero);
@@ -7484,6 +8762,7 @@ function tiene_invoice_consolidado_dsft($codigo_consolidado)
 function _transferir_factura_sin_tx($codigo_ff, $codigo_destino, $modo, $codigo_guia_destino, $codigo_usuario)
     {
     global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
     $codigo_ff           = (int)$codigo_ff;
     $codigo_destino      = (int)$codigo_destino;
     $codigo_guia_destino = (int)$codigo_guia_destino;
@@ -7496,7 +8775,7 @@ function _transferir_factura_sin_tx($codigo_ff, $codigo_destino, $modo, $codigo_
         FECHAMODIFICACION     = NOW()
         WHERE CODIGO = ".$codigo_ff;
     if(!mysqli_query($link, $sql_ff))
-        return "ERROR: ".mysqli_error($link);
+        return "ERROR: No se pudo transferir";
 
     // 2) Las guias de sus cajas, segun el modo.
     if($modo == "sin_guia")
@@ -7509,7 +8788,7 @@ function _transferir_factura_sin_tx($codigo_ff, $codigo_destino, $modo, $codigo_
             WHERE CODIGOFACTURAFINCA = ".$codigo_ff."
               AND CODIGOGUIA IS NOT NULL";
         if(!mysqli_query($link, $sql))
-            return "ERROR: ".mysqli_error($link);
+            return "ERROR: No se pudo transferir";
         return "OK|".mysqli_affected_rows($link);
         }
 
@@ -7518,15 +8797,18 @@ function _transferir_factura_sin_tx($codigo_ff, $codigo_destino, $modo, $codigo_
         if(guia_pertenece_consolidado_dsft($codigo_destino, $codigo_guia_destino) == 0)
             return "ERROR: Esa guía no pertenece al consolidado de destino";
 
-        // Todas las cajas de la factura, creando el registro si no existia.
+        // Todas las cajas con numero de la factura, creando el registro si no
+        // existia (nunca la "caja 0" de las lineas sin numero, #073).
         $sql_cajas = "SELECT DISTINCT NUMEROCAJA AS NUMEROCAJA
             FROM detalle_factura_finca
             WHERE CODIGOFACTURAFINCA = ".$codigo_ff."
               AND ESTADO >= 0
+              AND NUMEROCAJA IS NOT NULL
+              AND NUMEROCAJA > 0
             ORDER BY NUMEROCAJA";
         $res_cajas = mysqli_query($link, $sql_cajas);
         if(!$res_cajas)
-            return "ERROR: ".mysqli_error($link);
+            return "ERROR: No se pudo transferir";
         $total = mysqli_num_rows($res_cajas);
         if($total == 0)
             return "OK|0";
@@ -7547,7 +8829,7 @@ function _transferir_factura_sin_tx($codigo_ff, $codigo_destino, $modo, $codigo_
             CODIGOUSUARIOMODIFICA = ".$codigo_usuario.",
             FECHAMODIFICACION     = NOW()";
         if(!mysqli_query($link, $sql))
-            return "ERROR: ".mysqli_error($link);
+            return "ERROR: No se pudo transferir";
         return "OK|".$total;
         }
 
@@ -7561,7 +8843,7 @@ function _transferir_factura_sin_tx($codigo_ff, $codigo_destino, $modo, $codigo_
           AND c.CODIGOGUIA IS NOT NULL";
     $res_usadas = mysqli_query($link, $sql_usadas);
     if(!$res_usadas)
-        return "ERROR: ".mysqli_error($link);
+        return "ERROR: No se pudo transferir";
 
     $total_usadas = mysqli_num_rows($res_usadas);
     $usadas       = array();
@@ -7591,7 +8873,7 @@ function _transferir_factura_sin_tx($codigo_ff, $codigo_destino, $modo, $codigo_
             WHERE CODIGOFACTURAFINCA = ".$codigo_ff."
               AND CODIGOGUIA = ".$usadas[$i]["CODIGOGUIA"];
         if(!mysqli_query($link, $sql_rep))
-            return "ERROR: ".mysqli_error($link);
+            return "ERROR: No se pudo transferir";
         $tocadas += mysqli_affected_rows($link);
         }
     return "OK|".$tocadas;
@@ -7619,14 +8901,21 @@ function transferir_factura_dsft($codigo_ff, $codigo_consolidado_destino, $modo,
     if(consolidado_existe_dsft($codigo_destino) == 0)
         return "ERROR: El consolidado de destino no existe";
 
-    mysqli_begin_transaction($link);
+    if(!mysqli_begin_transaction($link))
+        return "ERROR: No se pudo transferir";
     $r = _transferir_factura_sin_tx($codigo_ff, $codigo_destino, $modo, $codigo_guia_destino, $codigo_usuario);
     if(substr($r, 0, 2) != "OK")
         {
         mysqli_rollback($link);
         return $r;
         }
-    mysqli_commit($link);
+    // El commit se verifica (#073): si falla, no se informa una transferencia
+    // que no quedo hecha.
+    if(!mysqli_commit($link))
+        {
+        mysqli_rollback($link);
+        return "ERROR: No se pudo transferir";
+        }
 
     $partes = explode("|", $r);
     return "OK|1|".(isset($partes[1]) ? $partes[1] : 0);
@@ -7658,7 +8947,7 @@ function transferir_consolidado_dsft($codigo_origen, $codigo_destino, $modo, $co
         ORDER BY CODIGO";
     $res_ff = mysqli_query($link, $sql_ff);
     if(!$res_ff)
-        return "ERROR: ".mysqli_error($link);
+        return "ERROR: No se pudo transferir";
     $total_ff = mysqli_num_rows($res_ff);
     if($total_ff == 0)
         return "ERROR: El consolidado de origen no tiene facturas";
@@ -7670,7 +8959,8 @@ function transferir_consolidado_dsft($codigo_origen, $codigo_destino, $modo, $co
         $facturas[] = (int)$fila["CODIGO"];
         }
 
-    mysqli_begin_transaction($link);
+    if(!mysqli_begin_transaction($link))
+        return "ERROR: No se pudo transferir";
     $cajas = 0;
     for($i=0; $i<$total_ff; $i++)
         {
@@ -7683,7 +8973,11 @@ function transferir_consolidado_dsft($codigo_origen, $codigo_destino, $modo, $co
         $partes = explode("|", $r);
         $cajas += (isset($partes[1]) ? (int)$partes[1] : 0);
         }
-    mysqli_commit($link);
+    if(!mysqli_commit($link))
+        {
+        mysqli_rollback($link);
+        return "ERROR: No se pudo transferir";
+        }
     return "OK|".$total_ff."|".$cajas;
     }
 
@@ -7758,7 +9052,7 @@ function render_guias_consolidado_dsft($codigo_consolidado)
         $fecha       = trim((string)$guias[$i]["FECHAVUELO"]);
         $cajas       = (int)$guias[$i]["CAJAS"];
         $bg          = ($i % 2 == 0) ? "#fff" : "#f9f9f9";
-        $numero_js   = htmlspecialchars(addslashes((string)$guias[$i]["NUMEROGUIA"]), ENT_QUOTES, "UTF-8");
+        $numero_js   = texto_js_dsft((string)$guias[$i]["NUMEROGUIA"]);
 
         // data-fecha lo usa el filtro del cliente.
         $html .= '<tr class="fila_guia" data-fecha="'.htmlspecialchars($fecha, ENT_QUOTES, "UTF-8").'" style="background:'.$bg.';">';
@@ -7773,7 +9067,7 @@ function render_guias_consolidado_dsft($codigo_consolidado)
 
         // Lapiz: editar numero y fecha.
         $html .= '<td style="padding:4px 6px; border:1px solid #ddd; text-align:center; width:28px;">';
-        $html .= '<a onclick="editar_guia_dialogo('.$codigo_guia.', \''.$numero_js.'\', \''.htmlspecialchars($fecha, ENT_QUOTES, "UTF-8").'\');"';
+        $html .= '<a onclick="editar_guia_dialogo('.$codigo_guia.', '.$numero_js.', '.texto_js_dsft($fecha).');"';
         $html .= ' style="cursor:pointer; color:#88010e;" title="Editar número y fecha"><i class="icon-pencil"></i></a>';
         $html .= '</td>';
 
@@ -7786,7 +9080,7 @@ function render_guias_consolidado_dsft($codigo_consolidado)
             }
         else
             {
-            $html .= '<a onclick="quitar_guia_dialogo('.$codigo_guia.', \''.$numero_js.'\');"';
+            $html .= '<a onclick="quitar_guia_dialogo('.$codigo_guia.', '.$numero_js.');"';
             $html .= ' style="cursor:pointer; color:#c62828;" title="Quitar la guía '.$numero.'"><i class="icon-remove"></i></a>';
             }
         $html .= '</td>';
@@ -7804,16 +9098,19 @@ function quitar_guia_consolidado_dsft($codigo_consolidado, $codigo_guia)
     $codigo_consolidado = (int)$codigo_consolidado;
     $codigo_guia        = (int)$codigo_guia;
     if($codigo_consolidado <= 0 || $codigo_guia <= 0)
-        return "Codigos invalidos";
+        return "Guía o consolidado inválido";
 
-    // Si alguna caja tiene esta guia asignada, no se puede quitar del
-    // consolidado: quedaria apuntando a una guia que ya no le pertenece.
-    // Mismo criterio que con las medidas en uso.
-    // Se cuentan solo las cajas que TODAVIA tienen lineas. Una regeneracion
-    // borra el detalle de golpe sin pasar por eliminar_linea_detalle_dsft, asi
-    // que pueden quedar filas de cajas que ya no existen; si se contaran, la
-    // guia quedaria bloqueada para siempre sin ninguna caja visible que la use.
-    // Mismo criterio defensivo que los demas contadores del modulo.
+    // La guia tiene que ser de ESTE consolidado (#073). Antes se borraba el
+    // registro aunque fuera de otro, y las cajas de ese otro quedaban
+    // apuntando a una guia que ya no existia.
+    if(guia_pertenece_consolidado_dsft($codigo_consolidado, $codigo_guia) == 0)
+        return "Esa guía no pertenece a este consolidado";
+
+    // Si alguna caja con lineas vivas de este consolidado tiene esta guia, no
+    // se puede quitar: quedaria apuntando a una guia que ya no le pertenece.
+    // Mismo criterio que con las medidas en uso. Solo cuentan las cajas con
+    // numero que TODAVIA tienen lineas: las anotaciones sueltas (de una
+    // regeneracion o de la vieja "caja 0") se limpian abajo, no bloquean.
     $sql_uso = "SELECT COUNT(DISTINCT CONCAT(d.CODIGOFACTURAFINCA, '-', d.NUMEROCAJA)) AS CAJAS
         FROM detalle_factura_finca d
         INNER JOIN factura_finca ff ON d.CODIGOFACTURAFINCA = ff.CODIGO
@@ -7822,10 +9119,11 @@ function quitar_guia_consolidado_dsft($codigo_consolidado, $codigo_guia)
                AND c.NUMEROCAJA = d.NUMEROCAJA
         WHERE ff.CODIGOCONSOLIDADO = ".$codigo_consolidado."
           AND d.ESTADO >= 0
+          AND d.NUMEROCAJA > 0
           AND c.CODIGOGUIA = ".$codigo_guia;
     $res_uso = mysqli_query($link, $sql_uso);
     if(!$res_uso)
-        return "Error SQL: ".mysqli_error($link);
+        return "No se pudo quitar la guía";
     $fila_uso = mysqli_fetch_assoc($res_uso);
     $cajas    = (int)$fila_uso["CAJAS"];
     if($cajas > 0)
@@ -7836,30 +9134,66 @@ function quitar_guia_consolidado_dsft($codigo_consolidado, $codigo_guia)
         return "No se puede quitar la guía ".$numero_guia.": ".$cajas." caja".(($cajas == 1) ? "" : "s")." la ".(($cajas == 1) ? "tiene" : "tienen")." asignada";
         }
 
-    // La guia es propia de este consolidado, asi que se borra el vinculo Y el
-    // registro: dejarlo suelto no tendria dueno. En transaccion para no quedar
-    // a medias.
-    mysqli_begin_transaction($link);
+    // Todo en una transaccion, para no quedar a medias:
+    //   1) se borra el vinculo con este consolidado;
+    //   2) las anotaciones de cajas de este consolidado que tengan la guia
+    //      (sin lineas vivas, si no habria bloqueado arriba) quedan sin guia;
+    //   3) el registro de la guia se borra solo si ningun otro consolidado
+    //      sigue vinculado a ella, y en ese caso ninguna anotacion de caja
+    //      puede quedar apuntandole.
+    if(!mysqli_begin_transaction($link))
+        return "No se pudo quitar la guía";
 
-    $sql = "DELETE FROM guia_consolidado
+    $sql_vinculo = "DELETE FROM guia_consolidado
         WHERE CODIGOGUIA = ".$codigo_guia."
           AND CODIGOCONSOLIDADO = ".$codigo_consolidado;
-    if(!mysqli_query($link, $sql))
+    if(!mysqli_query($link, $sql_vinculo) || mysqli_affected_rows($link) < 1)
         {
-        $error = mysqli_error($link);
         mysqli_rollback($link);
-        return "Error SQL: ".$error;
+        return "No se pudo quitar la guía";
         }
 
-    $sql_guia = "DELETE FROM guia WHERE CODIGO = ".$codigo_guia;
-    if(!mysqli_query($link, $sql_guia))
+    $sql_anotaciones = "UPDATE caja_factura_finca c
+        INNER JOIN factura_finca ff ON ff.CODIGO = c.CODIGOFACTURAFINCA
+        SET c.CODIGOGUIA = NULL,
+            c.FECHAMODIFICACION = NOW()
+        WHERE ff.CODIGOCONSOLIDADO = ".$codigo_consolidado."
+          AND c.CODIGOGUIA = ".$codigo_guia;
+    if(!mysqli_query($link, $sql_anotaciones))
         {
-        $error = mysqli_error($link);
         mysqli_rollback($link);
-        return "Error SQL: ".$error;
+        return "No se pudo quitar la guía";
         }
 
-    mysqli_commit($link);
+    $sql_otros = "SELECT COUNT(*) AS OTROS
+        FROM guia_consolidado
+        WHERE CODIGOGUIA = ".$codigo_guia;
+    $res_otros = mysqli_query($link, $sql_otros);
+    if(!$res_otros)
+        {
+        mysqli_rollback($link);
+        return "No se pudo quitar la guía";
+        }
+    $fila_otros = mysqli_fetch_assoc($res_otros);
+    if((int)$fila_otros["OTROS"] == 0)
+        {
+        $sql_resto = "UPDATE caja_factura_finca SET
+            CODIGOGUIA        = NULL,
+            FECHAMODIFICACION = NOW()
+            WHERE CODIGOGUIA = ".$codigo_guia;
+        $sql_guia  = "DELETE FROM guia WHERE CODIGO = ".$codigo_guia;
+        if(!mysqli_query($link, $sql_resto) || !mysqli_query($link, $sql_guia))
+            {
+            mysqli_rollback($link);
+            return "No se pudo quitar la guía";
+            }
+        }
+
+    if(!mysqli_commit($link))
+        {
+        mysqli_rollback($link);
+        return "No se pudo quitar la guía";
+        }
     return "OK";
     }
 
@@ -7886,11 +9220,13 @@ function quitar_guia_consolidado_dsft($codigo_consolidado, $codigo_guia)
 // fecha al final, igual que el dialogo GUIAS) y las cajas vivas agrupadas por
 // su guia. Cada caja tiene a lo sumo una fila en caja_factura_finca (UNIQUE
 // factura + caja), asi que cae en un solo grupo y COUNT(DISTINCT factura,
-// caja) no se infla; una linea sin NUMEROCAJA no es caja (COUNT(DISTINCT a, b)
-// la descarta).
+// caja) no se infla. Una linea sin numero de caja (NUMEROCAJA vacio o 0) no
+// es caja y no sale en ningun packing (#073): se cuentan aparte, en SINCAJA,
+// para avisarlo.
 // Devuelve array(
 //   "GUIAS"   => array(1 => array("CODIGO", "NUMEROGUIA", "FECHAVUELO", "CAJAS"), 2 => ...),
-//   "CAJAS"   => total de cajas del consolidado,
+//   "CAJAS"   => total de cajas con numero del consolidado,
+//   "SINCAJA" => lineas vivas sin numero de caja,
 //   "SINGUIA" => cajas sin guia (sin fila en caja_factura_finca o con
 //                CODIGOGUIA vacio: las mismas que cuenta la columna G),
 //   "AJENAS"  => cajas con una guia que no es de este consolidado. No deberia
@@ -7905,7 +9241,7 @@ function datos_packing_guias_dsft($codigo_consolidado)
     mysqli_report(MYSQLI_REPORT_OFF);
 
     $codigo_consolidado = (int)$codigo_consolidado;
-    $datos = array("GUIAS" => array(), "CAJAS" => 0, "SINGUIA" => 0, "AJENAS" => 0);
+    $datos = array("GUIAS" => array(), "CAJAS" => 0, "SINGUIA" => 0, "AJENAS" => 0, "SINCAJA" => 0);
     if($codigo_consolidado <= 0)
         return $datos;
 
@@ -7931,10 +9267,24 @@ function datos_packing_guias_dsft($codigo_consolidado)
               AND c.NUMEROCAJA = d.NUMEROCAJA
         WHERE ff.CODIGOCONSOLIDADO = ".$codigo_consolidado."
           AND d.ESTADO >= 0
+          AND d.NUMEROCAJA > 0
         GROUP BY c.CODIGOGUIA";
     $resultado_cajas = mysqli_query($link, $sql_cajas);
     if(!$resultado_cajas)
         return false;
+
+    $sql_sin_caja = "SELECT
+        COUNT(*) AS LINEAS
+        FROM detalle_factura_finca d
+        INNER JOIN factura_finca ff ON d.CODIGOFACTURAFINCA = ff.CODIGO
+        WHERE ff.CODIGOCONSOLIDADO = ".$codigo_consolidado."
+          AND d.ESTADO >= 0
+          AND COALESCE(d.NUMEROCAJA, 0) <= 0";
+    $resultado_sin_caja = mysqli_query($link, $sql_sin_caja);
+    if(!$resultado_sin_caja || mysqli_num_rows($resultado_sin_caja) == 0)
+        return false;
+    $fila_sin_caja    = mysqli_fetch_assoc($resultado_sin_caja);
+    $datos["SINCAJA"] = (int)$fila_sin_caja["LINEAS"];
 
     // Cajas por guia, en memoria. El grupo NULL (sin fila o sin guia) y el
     // grupo 0 son cajas sin guia: con guia = CODIGOGUIA > 0, como en la G.
@@ -7978,8 +9328,9 @@ function datos_packing_guias_dsft($codigo_consolidado)
 // Hay un registro por generacion: el ultimo es el CODIGO mas alto de cada
 // guia. Indexado por CODIGOGUIA; si la guia quedo en NULL, por "N" + numero.
 // No trae las columnas de archivo, solo si estan (EXCEL y PDF, 1 o 0). La
-// fecha se graba con NOW(), que en MySQL esta en UTC: se muestra en hora de
-// Ecuador restando 5 horas (Ecuador no tiene horario de verano). Cada entrada:
+// fecha se graba con NOW() en la conexion de la consola, que funciones.php ya
+// deja en la hora de Ecuador (SET time_zone): se muestra tal cual. Antes se
+// restaban 5 horas y salia 5 horas antes (#073). Cada entrada:
 // CODIGO, CODIGOGUIA, NUMEROGUIA y FECHAVUELO (copiados al generar: sirven
 // para mostrar en gris las guias ya borradas que tenian un packing, que no
 // vienen en datos_packing_guias_dsft), TOTALCAJAS, FECHA (aaaa-mm-dd hh:mm),
@@ -8001,7 +9352,7 @@ function ultimos_packings_consolidado_dsft($codigo_consolidado)
         p.NUMEROGUIA AS NUMEROGUIA,
         p.FECHAVUELO AS FECHAVUELO,
         p.TOTALCAJAS AS TOTALCAJAS,
-        DATE_FORMAT(DATE_SUB(p.FECHAREGISTRO, INTERVAL 5 HOUR), '%Y-%m-%d %H:%i') AS FECHA,
+        DATE_FORMAT(p.FECHAREGISTRO, '%Y-%m-%d %H:%i') AS FECHA,
         u.username_usuario AS USUARIO,
         IF(p.ARCHIVOXLSX IS NULL, 0, 1) AS EXCEL,
         IF(p.ARCHIVOPDF IS NULL, 0, 1) AS PDF
@@ -8171,6 +9522,13 @@ function seccion_packing_guias_dsft($codigo_consolidado, $datos, $packings)
         $texto = ($sin_guia == 1) ? "1 caja sin guía: no sale en ningún packing" : $sin_guia." cajas sin guía: no salen en ningún packing";
         $html .= '<div style="margin-bottom:6px; font-size:12px; color:#c62828;">&#9888; '.$texto.'</div>';
         }
+    // Lineas sin numero de caja (#073): no son cajas de ninguna guia.
+    $sin_caja = isset($datos["SINCAJA"]) ? (int)$datos["SINCAJA"] : 0;
+    if($sin_caja > 0)
+        {
+        $texto = ($sin_caja == 1) ? "1 línea sin número de caja: no sale en ningún packing" : $sin_caja." líneas sin número de caja: no salen en ningún packing";
+        $html .= '<div style="margin-bottom:6px; font-size:12px; color:#c62828;">&#9888; '.$texto.'</div>';
+        }
     $ajenas = (int)$datos["AJENAS"];
     if($ajenas > 0)
         {
@@ -8215,6 +9573,7 @@ function render_packing_guias_dsft($codigo_consolidado)
 function lista_guias_consolidado_dsft($codigo_consolidado)
     {
     global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
     $codigo_consolidado = (int)$codigo_consolidado;
     if($codigo_consolidado <= 0)
         return "";
@@ -8226,7 +9585,7 @@ function lista_guias_consolidado_dsft($codigo_consolidado)
         ORDER BY g.NUMEROGUIA";
     $resultado = mysqli_query($link, $sql);
     if(!$resultado)
-        return '<div style="color:#88010e; font-size:11px;">Error SQL: '.htmlspecialchars(mysqli_error($link)).'</div>';
+        return '<div style="color:#88010e; font-size:11px;">No se pudieron cargar las guías</div>';
 
     $numero = mysqli_num_rows($resultado);
     if($numero == 0)
@@ -8286,6 +9645,7 @@ function _ind_orden_tipo_producto($campo, $orden_valido, $direccion_valida)
 function lista_tipo_producto_dsft($campo_orden = "NOMBRE", $direccion_orden = "ASC")
     {
     global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
 
     // Validar campo y direccion contra lista blanca.
     $campos_permitidos = array(1=>"CODIGO", 2=>"NOMBRE", 3=>"NOMBREINGLES", 4=>"ESTADO");
@@ -8372,6 +9732,7 @@ function lista_tipo_producto_dsft($campo_orden = "NOMBRE", $direccion_orden = "A
 function devuelve_tipo_producto_dsft($codigo)
     {
     global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
     $codigo = (int)$codigo;
     if($codigo == 0)
         return json_encode(array("ERROR" => "Codigo invalido"));
@@ -8400,6 +9761,7 @@ function devuelve_tipo_producto_dsft($codigo)
 function grabar_tipo_producto_dsft($codigo, $nombre, $nombre_ingles, $nombre_ruso, $observaciones, $estado, $codigo_usuario)
     {
     global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
 
     // Validacion: NOMBRE obligatorio (identica al JS).
     $nombre = strtoupper(trim((string)$nombre));
@@ -8465,6 +9827,7 @@ function grabar_tipo_producto_dsft($codigo, $nombre, $nombre_ingles, $nombre_rus
 function elimina_tipo_producto_dsft($codigo, $codigo_usuario)
     {
     global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
     $codigo         = (int)$codigo;
     $codigo_usuario = (int)$codigo_usuario;
     if($codigo == 0)
@@ -8498,6 +9861,7 @@ function _ind_orden_tipo_cobro($campo, $orden_valido, $direccion_valida)
 function lista_tipo_cobro_dsft($campo_orden = "NOMBRE", $direccion_orden = "ASC")
     {
     global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
 
     // Validar campo y direccion contra lista blanca.
     $campos_permitidos = array(1=>"CODIGO", 2=>"NOMBRE", 3=>"NOMBREINGLES", 4=>"ESTADO");
@@ -8580,6 +9944,7 @@ function lista_tipo_cobro_dsft($campo_orden = "NOMBRE", $direccion_orden = "ASC"
 function devuelve_tipo_cobro_dsft($codigo)
     {
     global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
     $codigo = (int)$codigo;
     if($codigo == 0)
         return json_encode(array("ERROR" => "Codigo invalido"));
@@ -8608,6 +9973,7 @@ function devuelve_tipo_cobro_dsft($codigo)
 function grabar_tipo_cobro_dsft($codigo, $nombre, $nombre_ingles, $nombre_ruso, $observaciones, $estado, $codigo_usuario)
     {
     global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
 
     // Validacion: NOMBRE obligatorio (identica al JS).
     $nombre = strtoupper(trim((string)$nombre));
@@ -8673,6 +10039,7 @@ function grabar_tipo_cobro_dsft($codigo, $nombre, $nombre_ingles, $nombre_ruso, 
 function elimina_tipo_cobro_dsft($codigo, $codigo_usuario)
     {
     global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
     $codigo         = (int)$codigo;
     $codigo_usuario = (int)$codigo_usuario;
     if($codigo == 0)
@@ -8708,6 +10075,7 @@ function elimina_tipo_cobro_dsft($codigo, $codigo_usuario)
 function datos_cabecera_excel_consolidado_dsft($codigo_consolidado)
     {
     global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
     $codigo_consolidado = (int)$codigo_consolidado;
     $sql_cons = "SELECT c.CODIGO AS CODIGO,
         c.FECHACONSOLIDADO AS FECHACONSOLIDADO,
@@ -8823,7 +10191,8 @@ function cabecera_excel_consolidado_dsft($spreadsheet, $sheet, $cabecera)
 // precios, PRECIOUNITARIO y PRECIOTOTAL. Que linea lleva el FB lo decide quien
 // llama. $columnas sale de columnas_excel_consolidado_dsft: sin PRECIO no van
 // ST PRICE ni TOTAL. Devuelve la fila siguiente (FILA), el resumen de cada
-// seccion (RESUMEN: PRODUCTO, FULLES, PIEZAS, TALLOS y COSTO) y las filas con
+// seccion (RESUMEN: PRODUCTO, FULLES, PIEZAS, TALLOS, con los de las lineas
+// sin medida, y COSTO) y las filas con
 // relleno de color (RELLENOS), que el fondo blanco pisa y hay que volver a
 // pintar al cerrar la hoja.
 // El total de FB de cada seccion va como numero exacto, mostrado con 2
@@ -8923,14 +10292,19 @@ function secciones_excel_consolidado_dsft($sheet, $grupos, $cms, $columnas, $fil
                 $sheet->getStyle($col_precio.$fila_actual.':'.$col_ultima.$fila_actual)->getNumberFormat()->setFormatCode('#,##0.00');
                 }
 
-            // Acumular totales de la seccion.
+            // Acumular totales de la seccion. Los tallos de una linea sin medida
+            // (LARGO vacio o 0) no tienen columna, pero suman en los tallos del
+            // producto y en TOTAL STEMS, igual que en el invoice (#073).
             if($fb !== "")
                 $total_fb += (float)$fb;
-            if($largo !== null && $tallos !== null)
+            if($tallos !== null)
                 {
-                $idx_cm = array_search($largo, $cms);
-                if($idx_cm !== false)
-                    $total_cms_grupo[$idx_cm] += $tallos;
+                if($largo !== null && $largo > 0)
+                    {
+                    $idx_cm = array_search($largo, $cms);
+                    if($idx_cm !== false)
+                        $total_cms_grupo[$idx_cm] += $tallos;
+                    }
                 $total_tallos_grupo += $tallos;
                 }
             if($con_precios && $lin["PRECIOTOTAL"] !== null)
@@ -9032,7 +10406,9 @@ function cerrar_hoja_excel_dsft($sheet, $col_ultima, $ultima_fila, $filas_con_re
 // PDF de un .xlsx por Google Drive: lo sube convertido a Google Sheet, lo
 // exporta como PDF y lo borra de Drive (tambien si algo falla a mitad de
 // camino). Es el camino del PDF del consolidado y del packing por guia. El
-// .xlsx local no se toca: lo borra quien llama.
+// .xlsx local no se toca: lo borra quien llama. Si el PDF salio pero no se
+// pudo borrar el temporal de Drive, igual devuelve el PDF y lo anota en el log
+// de PHP.
 // Devuelve array("OK" => true, "PDF" => binario) o array("OK" => false,
 // "ERROR" => texto de la excepcion). Ese texto no es para la usuaria: el
 // consolidado lo muestra como siempre y el packing da un aviso propio.
@@ -9084,7 +10460,16 @@ function pdf_desde_xlsx_drive_dsft($ruta_xlsx, $nombre_drive)
             'alt' => 'media'
             ));
         $pdf_body = $pdf_content->getBody()->getContents();
-        $drive->files->delete($file_id);
+        // El PDF ya esta: si falla el borrado del temporal de Drive, se anota
+        // en el log y se devuelve igual (#073: antes se perdia el PDF).
+        try
+            {
+            $drive->files->delete($file_id);
+            }
+        catch(\Throwable $e_borrar)
+            {
+            error_log("pdf_desde_xlsx_drive_dsft: no se pudo borrar de Drive el temporal ".$file_id." (".$nombre_drive."): ".$e_borrar->getMessage());
+            }
         return array("OK" => true, "PDF" => $pdf_body, "ERROR" => "");
         }
     catch(\Throwable $e)
@@ -9107,6 +10492,7 @@ function pdf_desde_xlsx_drive_dsft($ruta_xlsx, $nombre_drive)
 function generar_consolidado_dsft($codigo_consolidado, $formato = "xlsx")
     {
     global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
     $codigo_consolidado = (int)$codigo_consolidado;
     $formato            = strtolower(trim((string)$formato));
 
@@ -9137,7 +10523,8 @@ function generar_consolidado_dsft($codigo_consolidado, $formato = "xlsx")
 
     // 2) Detalle de todas las facturas del consolidado, agrupado por PRODUCTO.
     // ORDENGRUPO viene de tipo_producto.CAMPOE1 (ROSAS=1, SPRAY=2, CLAVEL=3...),
-    // 99 si el PRODUCTO no matchea ningun tipo. Se usa un SUBQUERY con MIN (no un
+    // 99 si el PRODUCTO no matchea ningun tipo o si su tipo no tiene orden
+    // configurado (CAMPOE1 vacio o 0, NULLIF: antes el 0 lo ponia primero). Se usa un SUBQUERY con MIN (no un
     // JOIN) para NO multiplicar lineas cuando un PRODUCTO matchea varios tipos.
     $sql_det = "SELECT
         d.CODIGO, d.CODIGOFACTURAFINCA, d.NUMEROCAJA, d.TIPOCAJA,
@@ -9145,7 +10532,7 @@ function generar_consolidado_dsft($codigo_consolidado, $formato = "xlsx")
         d.PRECIOUNITARIO, d.PRECIOTOTAL,
         ff.FINCA,
         COALESCE((
-            SELECT MIN(tp.CAMPOE1)
+            SELECT MIN(NULLIF(tp.CAMPOE1, 0))
             FROM tipo_producto tp
             WHERE UPPER(TRIM(tp.NOMBRE)) = UPPER(TRIM(d.PRODUCTO))
                OR UPPER(TRIM(tp.NOMBREINGLES)) = UPPER(TRIM(d.PRODUCTO))
@@ -9336,8 +10723,14 @@ function generar_consolidado_dsft($codigo_consolidado, $formato = "xlsx")
     $filas_con_relleno[] = array('FILA' => $fila_actual, 'COLUMNA' => 'K', 'COLOR' => 'F0F0F0');
 
     // Filas vacias, fondo blanco, rellenos y area de impresion. La super total
-    // es la ultima fila con datos ($fila_actual, no se incremento despues).
-    cerrar_hoja_excel_dsft($sheet, $columnas["ULTIMA"], $fila_actual, $filas_con_relleno);
+    // es la ultima fila con datos ($fila_actual, no se incremento despues). El
+    // area llega al menos a la K: la tabla resumen ocupa A:K y, con menos de 6
+    // medidas, la ultima columna de la tabla queda antes y el resumen salia
+    // cortado (#073).
+    $col_hoja = $columnas["ULTIMA"];
+    if(\PhpOffice\PhpSpreadsheet\Cell\Coordinate::columnIndexFromString($col_hoja) < 11)
+        $col_hoja = 'K';
+    cerrar_hoja_excel_dsft($sheet, $col_hoja, $fila_actual, $filas_con_relleno);
 
     // 4) Salida segun formato. Limpiar TODO buffer previo para no corromper el
     // binario (xlsx/pdf) con whitespace/warnings de los includes.
@@ -9500,8 +10893,9 @@ function datos_packing_excel_dsft($codigo_consolidado, $codigo_guia)
         }
 
     // Lineas vivas de las cajas del consolidado que tienen esta guia. El JOIN a
-    // caja_factura_finca deja afuera las cajas sin guia y las lineas sin
-    // NUMEROCAJA (no son cajas). Cada caja queda junta: finca, factura, caja.
+    // caja_factura_finca deja afuera las cajas sin guia, y d.NUMEROCAJA > 0 las
+    // lineas sin numero de caja (no son cajas, aunque quede una fila vieja de
+    // la caja 0). Cada caja queda junta: finca, factura, caja.
     $sql_lineas = "SELECT
         d.CODIGOFACTURAFINCA AS CODIGOFACTURAFINCA,
         d.NUMEROCAJA AS NUMEROCAJA,
@@ -9518,6 +10912,7 @@ function datos_packing_excel_dsft($codigo_consolidado, $codigo_guia)
                AND c.NUMEROCAJA = d.NUMEROCAJA
         WHERE ff.CODIGOCONSOLIDADO = ".$codigo_consolidado."
           AND d.ESTADO >= 0
+          AND d.NUMEROCAJA > 0
           AND c.CODIGOGUIA = ".$codigo_guia."
         ORDER BY ff.FINCA, d.CODIGOFACTURAFINCA, d.NUMEROCAJA, d.INDICELINEA, d.CODIGO";
     $resultado_lineas = mysqli_query($link, $sql_lineas);
@@ -9560,15 +10955,21 @@ function datos_packing_excel_dsft($codigo_consolidado, $codigo_guia)
         }
 
     // Orden de las secciones: CAMPOE1 y nombre del tipo; OTRO siempre al final.
+    // Un tipo sin orden configurado (CAMPOE1 vacio o 0) va despues de los que
+    // tienen orden y antes de OTRO (#073): antes el 0 lo ponia primero.
     $codigos_tipo = array_keys($por_tipo);
     usort($codigos_tipo, function($a, $b) use ($tipos)
         {
+        if($a == $b)
+            return 0;
         if($a == 0)
             return 1;
         if($b == 0)
             return -1;
-        if($tipos[$a]["ORDEN"] != $tipos[$b]["ORDEN"])
-            return ($tipos[$a]["ORDEN"] < $tipos[$b]["ORDEN"]) ? -1 : 1;
+        $orden_a = ($tipos[$a]["ORDEN"] > 0) ? $tipos[$a]["ORDEN"] : PHP_INT_MAX;
+        $orden_b = ($tipos[$b]["ORDEN"] > 0) ? $tipos[$b]["ORDEN"] : PHP_INT_MAX;
+        if($orden_a != $orden_b)
+            return ($orden_a < $orden_b) ? -1 : 1;
         return strcmp($tipos[$a]["NOMBRE"], $tipos[$b]["NOMBRE"]);
         });
 
@@ -9749,6 +11150,7 @@ function resumen_packing_guia_dsft($codigo_consolidado, $codigo_guia)
                AND c.NUMEROCAJA = d.NUMEROCAJA
         WHERE ff.CODIGOCONSOLIDADO = ".$codigo_consolidado."
           AND d.ESTADO >= 0
+          AND d.NUMEROCAJA > 0
           AND c.CODIGOGUIA = ".$codigo_guia;
     $resultado = mysqli_query($link, $sql);
     if(!$resultado)
@@ -9956,6 +11358,7 @@ function _fmt_fb_fc($fb)
 function verifica_factura_cliente_dsft($codigo_consolidado)
     {
     global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
     $codigo_consolidado = (int)$codigo_consolidado;
     $respuesta = array();
     if($codigo_consolidado <= 0)
@@ -10011,6 +11414,7 @@ function verifica_factura_cliente_dsft($codigo_consolidado)
 function eliminar_factura_cliente_fisico_dsft($codigo_factura_cliente)
     {
     global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
     $codigo_factura_cliente = (int)$codigo_factura_cliente;
     if($codigo_factura_cliente <= 0)
         return "Codigo invalido";
@@ -10036,6 +11440,7 @@ function eliminar_factura_cliente_fisico_dsft($codigo_factura_cliente)
 function crear_o_abrir_factura_cliente_dsft($codigo_consolidado)
     {
     global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
     $codigo_consolidado = (int)$codigo_consolidado;
     if($codigo_consolidado <= 0)
         return "ERROR: Consolidado invalido";
@@ -10057,9 +11462,34 @@ function crear_o_abrir_factura_cliente_dsft($codigo_consolidado)
     return crear_factura_cliente_nueva_dsft($codigo_consolidado);
     }
 
+// Libera un bloqueo con nombre tomado con GET_LOCK (nada si el nombre esta
+// vacio). Los bloqueos son de la conexion: se liberan en todos los caminos de
+// salida, aunque al cerrar la conexion MySQL tambien los suelta.
+function liberar_bloqueo_dsft($nombre_bloqueo)
+    {
+    global $link;
+    if($nombre_bloqueo == "")
+        return;
+    mysqli_query($link, "SELECT RELEASE_LOCK('".mysqli_real_escape_string($link, $nombre_bloqueo)."')");
+    }
+
+// Deshace la transaccion abierta, libera el bloqueo y devuelve el mensaje:
+// cierre comun de los errores de crear_factura_cliente_nueva_dsft.
+function _error_crear_invoice_dsft($nombre_bloqueo, $mensaje)
+    {
+    global $link;
+    mysqli_rollback($link);
+    liberar_bloqueo_dsft($nombre_bloqueo);
+    return $mensaje;
+    }
+
 // Crea SIEMPRE un invoice nuevo para el consolidado, SIN verificar si ya
 // existe. Se usa desde el boton "Crear Nuevo" (permite invoices adicionales).
 // crear_o_abrir_factura_cliente_dsft delega aqui cuando no hay ninguno.
+// Todo va en una transaccion que verifica cada INSERT (#073): si falla uno, no
+// queda un invoice a medias. El correlativo NUMEROINVOICE se calcula con un
+// GET_LOCK por cliente, asi dos invoices creados a la vez para el mismo
+// cliente no toman el mismo numero. Los errores no llevan el texto de MySQL.
 function crear_factura_cliente_nueva_dsft($codigo_consolidado, $codigo_usuario = 0)
     {
     global $link;
@@ -10067,7 +11497,7 @@ function crear_factura_cliente_nueva_dsft($codigo_consolidado, $codigo_usuario =
     // PHP 8.1+ pone mysqli en modo excepciones por defecto: una query que falla
     // lanza mysqli_sql_exception y, sin try/catch, tumba la peticion con un fatal
     // 500 (pagina en blanco). Lo apagamos para que las queries devuelvan false y
-    // los if(!$r) de abajo devuelvan el error SQL real al navegador.
+    // los if(!$r) de abajo devuelvan el error.
     mysqli_report(MYSQLI_REPORT_OFF);
 
     $codigo_consolidado = (int)$codigo_consolidado;
@@ -10122,6 +11552,27 @@ function crear_factura_cliente_nueva_dsft($codigo_consolidado, $codigo_usuario =
     $valor_fechaconsolidado    = (trim($fechaconsolidado) == "") ? "NULL" : "'".$fechaconsolidado_esc."'";
     $valor_marcacion     = ($codigo_marcacion > 0) ? $codigo_marcacion : "NULL";
 
+    // Bloqueo del correlativo del cliente: se toma ANTES de leer el maximo y se
+    // suelta despues del COMMIT, asi el segundo invoice simultaneo espera (hasta
+    // 10 segundos) y lee el numero ya grabado por el primero.
+    $nombre_bloqueo = "";
+    if($codigo_cliente > 0)
+        {
+        $nombre_bloqueo   = "dsft_numero_invoice_".$codigo_cliente;
+        $resultado_bloqueo = mysqli_query($link, "SELECT GET_LOCK('".$nombre_bloqueo."', 10) AS BLOQUEO");
+        $fila_bloqueo      = ($resultado_bloqueo) ? mysqli_fetch_assoc($resultado_bloqueo) : null;
+        if(!$fila_bloqueo || (int)$fila_bloqueo["BLOQUEO"] != 1)
+            {
+            liberar_bloqueo_dsft($nombre_bloqueo);
+            return "ERROR: Se está creando otro invoice de este cliente; intente de nuevo en unos segundos";
+            }
+        }
+    if(!mysqli_begin_transaction($link))
+        {
+        liberar_bloqueo_dsft($nombre_bloqueo);
+        return "ERROR: No se pudo crear el invoice";
+        }
+
     // NUMEROINVOICE correlativo POR CLIENTE: CODIGOCLIENTE + 5 digitos (00001,
     // 00002, ...). factura_cliente NO tiene CODIGOCLIENTE; el cliente se obtiene
     // via JOIN a consolidado (fc.CODIGOCONSOLIDADO = c.CODIGO). Se toma el maximo
@@ -10138,8 +11589,10 @@ function crear_factura_cliente_nueva_dsft($codigo_consolidado, $codigo_usuario =
               AND fc.NUMEROINVOICE != ''
               AND fc.NUMEROINVOICE LIKE '".$codigo_cliente."%'";
         $res_max = mysqli_query($link, $sql_max);
-        $ultimo  = 0;
-        if($res_max && mysqli_num_rows($res_max) > 0)
+        if(!$res_max)
+            return _error_crear_invoice_dsft($nombre_bloqueo, "ERROR: No se pudo crear el invoice");
+        $ultimo = 0;
+        if(mysqli_num_rows($res_max) > 0)
             {
             $fila_max = mysqli_fetch_assoc($res_max);
             $ultimo   = (int)$fila_max["ULTIMO"];
@@ -10164,8 +11617,10 @@ function crear_factura_cliente_nueva_dsft($codigo_consolidado, $codigo_usuario =
     )";
     $r = mysqli_query($link, $sql_ins);
     if(!$r)
-        return "ERROR: al crear invoice: ".mysqli_error($link);
+        return _error_crear_invoice_dsft($nombre_bloqueo, "ERROR: No se pudo crear el invoice");
     $codigo_factura_cliente = (int)mysqli_insert_id($link);
+    if($codigo_factura_cliente <= 0)
+        return _error_crear_invoice_dsft($nombre_bloqueo, "ERROR: No se pudo crear el invoice");
 
     // 5) Copiar todas las lineas del consolidado a detalle_factura_cliente.
     // Mismo orden que el Excel del consolidado: secciones por ORDENGRUPO
@@ -10181,7 +11636,7 @@ function crear_factura_cliente_nueva_dsft($codigo_consolidado, $codigo_usuario =
         d.NUMEROCAJA AS NUMEROCAJA, d.TIPOCAJA AS TIPOCAJA, d.INDICELINEA AS INDICELINEA,
         ff.FINCA AS FINCA,
         COALESCE((
-            SELECT MIN(tp.CAMPOE1)
+            SELECT MIN(NULLIF(tp.CAMPOE1, 0))
             FROM tipo_producto tp
             WHERE UPPER(TRIM(tp.NOMBRE)) = UPPER(TRIM(d.PRODUCTO))
                OR UPPER(TRIM(tp.NOMBREINGLES)) = UPPER(TRIM(d.PRODUCTO))
@@ -10193,8 +11648,10 @@ function crear_factura_cliente_nueva_dsft($codigo_consolidado, $codigo_usuario =
         WHERE ff.CODIGOCONSOLIDADO = ".$codigo_consolidado."
           AND d.ESTADO >= 0
         ORDER BY ORDENGRUPO, d.PRODUCTO, ff.FINCA, d.CODIGOFACTURAFINCA, d.NUMEROCAJA, d.INDICELINEA, d.CODIGO";
-    $res_det   = mysqli_query($link, $sql_det);
-    $total_det = ($res_det) ? mysqli_num_rows($res_det) : 0;
+    $res_det = mysqli_query($link, $sql_det);
+    if(!$res_det)
+        return _error_crear_invoice_dsft($nombre_bloqueo, "ERROR: No se pudo leer el detalle del consolidado");
+    $total_det = mysqli_num_rows($res_det);
 
     $indice_global = 0;
     $cajas_vistas  = array();
@@ -10247,7 +11704,8 @@ function crear_factura_cliente_nueva_dsft($codigo_consolidado, $codigo_usuario =
             ".$precio_u.", ".$precio_t.", 0, ".$fb.", ".$num_caja.", '".$tipo_caja."', ".$indice_global.",
             0, NOW()
         )";
-        mysqli_query($link, $sql_ins_det);
+        if(!mysqli_query($link, $sql_ins_det))
+            return _error_crear_invoice_dsft($nombre_bloqueo, "ERROR: No se pudo crear el invoice (falló la línea ".$indice_global.")");
         }
 
     // 6) Totales de detalle en la cabecera (flores, fulles, tallos).
@@ -10257,9 +11715,11 @@ function crear_factura_cliente_nueva_dsft($codigo_consolidado, $codigo_usuario =
         FROM detalle_factura_cliente
         WHERE CODIGOFACTURACLIENTE = ".$codigo_factura_cliente."
           AND ESTADO >= 0";
-    $res_tot      = mysqli_query($link, $sql_tot);
+    $res_tot = mysqli_query($link, $sql_tot);
+    if(!$res_tot)
+        return _error_crear_invoice_dsft($nombre_bloqueo, "ERROR: No se pudo crear el invoice");
     $total_flores = 0;
-    if($res_tot && mysqli_num_rows($res_tot) > 0)
+    if(mysqli_num_rows($res_tot) > 0)
         {
         $ft           = mysqli_fetch_assoc($res_tot);
         $total_flores = (float)$ft["TOTALFLORES"];
@@ -10279,21 +11739,30 @@ function crear_factura_cliente_nueva_dsft($codigo_consolidado, $codigo_usuario =
             ".$monto_comision.", ".$porcentaje.", ".$total_flores.",
             0, NOW()
         )";
-        mysqli_query($link, $sql_com);
+        if(!mysqli_query($link, $sql_com))
+            return _error_crear_invoice_dsft($nombre_bloqueo, "ERROR: No se pudo crear el invoice");
         }
 
-    // 8) Recalcular todos los totales de la cabecera (incluye cobros).
-    recalcular_totales_factura_cliente_dsft($codigo_factura_cliente);
+    // 8) Recalcular todos los totales de la cabecera (incluye cobros), dentro
+    // de la misma transaccion.
+    if(recalcular_totales_factura_cliente_dsft($codigo_factura_cliente) != "OK")
+        return _error_crear_invoice_dsft($nombre_bloqueo, "ERROR: No se pudo crear el invoice");
 
+    if(!mysqli_commit($link))
+        return _error_crear_invoice_dsft($nombre_bloqueo, "ERROR: No se pudo crear el invoice");
+    liberar_bloqueo_dsft($nombre_bloqueo);
     return (string)$codigo_factura_cliente;
     }
 
 // Recalcula TOTALFLORES, TOTALFULLES, TOTALTALLOS, TOTALCOBROS y TOTALINVOICE
 // de una factura_cliente. Ademas refresca los cobros por porcentaje (ej.
-// COMISION) contra el nuevo total de flores.
+// COMISION) contra el nuevo total de flores. Devuelve "OK" o "ERROR: ..." si
+// falla una consulta (crear_factura_cliente_nueva_dsft lo mira para deshacer
+// el invoice; los demas llamadores lo ignoran, como antes).
 function recalcular_totales_factura_cliente_dsft($codigo_factura_cliente)
     {
     global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
     $codigo_factura_cliente = (int)$codigo_factura_cliente;
     if($codigo_factura_cliente <= 0)
         return "ERROR: Invoice invalido";
@@ -10306,6 +11775,8 @@ function recalcular_totales_factura_cliente_dsft($codigo_factura_cliente)
         WHERE CODIGOFACTURACLIENTE = ".$codigo_factura_cliente."
           AND ESTADO >= 0";
     $res_det      = mysqli_query($link, $sql_det);
+    if(!$res_det)
+        return "ERROR: No se pudieron recalcular los totales";
     $total_flores = 0;
     $total_fulles = 0;
     $total_tallos = 0;
@@ -10326,7 +11797,8 @@ function recalcular_totales_factura_cliente_dsft($codigo_factura_cliente)
         WHERE CODIGOFACTURACLIENTE = ".$codigo_factura_cliente."
           AND ESTADO >= 0
           AND PORCENTAJE > 0";
-    mysqli_query($link, $sql_pct);
+    if(!mysqli_query($link, $sql_pct))
+        return "ERROR: No se pudieron recalcular los totales";
 
     // Total de cobros.
     $sql_cob = "SELECT SUM(MONTO) AS TOTALCOBROS
@@ -10334,6 +11806,8 @@ function recalcular_totales_factura_cliente_dsft($codigo_factura_cliente)
         WHERE CODIGOFACTURACLIENTE = ".$codigo_factura_cliente."
           AND ESTADO >= 0";
     $res_cob      = mysqli_query($link, $sql_cob);
+    if(!$res_cob)
+        return "ERROR: No se pudieron recalcular los totales";
     $total_cobros = 0;
     if($res_cob && mysqli_num_rows($res_cob) > 0)
         {
@@ -10351,16 +11825,21 @@ function recalcular_totales_factura_cliente_dsft($codigo_factura_cliente)
         TOTALINVOICE      = ".$total_invoice.",
         FECHAMODIFICACION = NOW()
         WHERE CODIGO = ".$codigo_factura_cliente;
-    mysqli_query($link, $sql_upd);
+    if(!mysqli_query($link, $sql_upd))
+        return "ERROR: No se pudieron recalcular los totales";
 
     return "OK";
     }
 
 // Actualiza un campo editable del header del invoice: NUMEROINVOICE o
-// FECHAINVOICE (SHIP DATE). Lista blanca de campos.
+// FECHAVUELO (SHIP DATE). Lista blanca de campos. SHIP DATE es la fecha de
+// vuelo, la que muestran la consola, el Excel y el PDF; FECHAINVOICE queda
+// como la fecha de creacion y ya no se edita (#073: antes la consola grababa
+// FECHAINVOICE y mostraba FECHAVUELO, y el cambio no se veia).
 function actualizar_cabecera_factura_cliente_dsft($codigo_factura_cliente, $campo, $valor)
     {
     global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
     $codigo_factura_cliente = (int)$codigo_factura_cliente;
     if($codigo_factura_cliente <= 0)
         return "ERROR: Invoice invalido";
@@ -10370,7 +11849,7 @@ function actualizar_cabecera_factura_cliente_dsft($codigo_factura_cliente, $camp
         {
         $valor_sql = "'".mysqli_real_escape_string($link, strtoupper(trim((string)$valor)))."'";
         }
-    else if($campo == "FECHAINVOICE")
+    else if($campo == "FECHAVUELO")
         {
         $valor = trim((string)$valor);
         if($valor != "" && !preg_match('/^\d{4}-\d{2}-\d{2}$/', $valor))
@@ -10386,9 +11865,9 @@ function actualizar_cabecera_factura_cliente_dsft($codigo_factura_cliente, $camp
         ".$campo." = ".$valor_sql.",
         FECHAMODIFICACION = NOW()
         WHERE CODIGO = ".$codigo_factura_cliente;
-    $r = mysqli_query($link, $sql);
-    if(!$r)
-        return "ERROR: ".mysqli_error($link);
+    // Sin el texto de MySQL: puede traer nombres de la base.
+    if(!mysqli_query($link, $sql))
+        return "ERROR: No se pudo grabar el cambio";
     return "OK";
     }
 
@@ -10400,6 +11879,7 @@ function actualizar_cabecera_factura_cliente_dsft($codigo_factura_cliente, $camp
 function actualizar_celda_detalle_factura_cliente_dsft($codigo, $campo, $valor)
     {
     global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
     $codigo = (int)$codigo;
     if($codigo <= 0)
         return "ERROR: Linea invalida";
@@ -10466,6 +11946,7 @@ function actualizar_celda_detalle_factura_cliente_dsft($codigo, $campo, $valor)
 function agregar_cobro_factura_cliente_dsft($codigo_factura_cliente, $codigo_tipo_cobro, $monto)
     {
     global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
     $codigo_factura_cliente = (int)$codigo_factura_cliente;
     $codigo_tipo_cobro      = (int)$codigo_tipo_cobro;
     if($codigo_factura_cliente <= 0)
@@ -10506,6 +11987,7 @@ function agregar_cobro_factura_cliente_dsft($codigo_factura_cliente, $codigo_tip
 function eliminar_cobro_factura_cliente_dsft($codigo_cobro)
     {
     global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
     $codigo_cobro = (int)$codigo_cobro;
     if($codigo_cobro <= 0)
         return "ERROR: Cobro invalido";
@@ -10534,6 +12016,7 @@ function eliminar_cobro_factura_cliente_dsft($codigo_cobro)
 function lista_cobros_factura_cliente_dsft($codigo_factura_cliente)
     {
     global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
     $codigo_factura_cliente = (int)$codigo_factura_cliente;
     if($codigo_factura_cliente <= 0)
         return "Invoice invalido";
@@ -10606,6 +12089,7 @@ function lista_cobros_factura_cliente_dsft($codigo_factura_cliente)
 function render_totales_factura_cliente_dsft($codigo_factura_cliente)
     {
     global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
     $codigo_factura_cliente = (int)$codigo_factura_cliente;
     if($codigo_factura_cliente <= 0)
         return "";
@@ -10628,7 +12112,7 @@ function render_totales_factura_cliente_dsft($codigo_factura_cliente)
     // Steems y flores por grupo de producto.
     $sql_grp = "SELECT
         COALESCE((
-            SELECT MIN(tp.CAMPOE1)
+            SELECT MIN(NULLIF(tp.CAMPOE1, 0))
             FROM tipo_producto tp
             WHERE UPPER(TRIM(tp.NOMBRE)) = UPPER(TRIM(d.PRODUCTO))
                OR UPPER(TRIM(tp.NOMBREINGLES)) = UPPER(TRIM(d.PRODUCTO))
@@ -10729,6 +12213,7 @@ function render_totales_factura_cliente_dsft($codigo_factura_cliente)
 function detalle_factura_cliente_dsft($codigo_factura_cliente)
     {
     global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
     $codigo_factura_cliente = (int)$codigo_factura_cliente;
     if($codigo_factura_cliente <= 0)
         return "Invoice invalido";
@@ -10742,7 +12227,7 @@ function detalle_factura_cliente_dsft($codigo_factura_cliente)
         d.PRECIOUNITARIO AS PRECIOUNITARIO, d.PRECIOTOTAL AS PRECIOTOTAL,
         d.FB AS FB, d.NUMEROCAJA AS NUMEROCAJA, d.TIPOCAJA AS TIPOCAJA,
         COALESCE((
-            SELECT MIN(tp.CAMPOE1)
+            SELECT MIN(NULLIF(tp.CAMPOE1, 0))
             FROM tipo_producto tp
             WHERE UPPER(TRIM(tp.NOMBRE)) = UPPER(TRIM(d.PRODUCTO))
                OR UPPER(TRIM(tp.NOMBREINGLES)) = UPPER(TRIM(d.PRODUCTO))
@@ -10882,6 +12367,7 @@ function detalle_factura_cliente_dsft($codigo_factura_cliente)
 function generar_excel_factura_cliente_dsft($codigo_factura_cliente, $formato = "xlsx")
     {
     global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
     $codigo_factura_cliente = (int)$codigo_factura_cliente;
     $formato                = strtolower(trim((string)$formato));
 
@@ -10916,7 +12402,7 @@ function generar_excel_factura_cliente_dsft($codigo_factura_cliente, $formato = 
         d.LARGO AS LARGO, d.TALLOSTOTAL AS TALLOSTOTAL, d.FB AS FB,
         d.PRECIOUNITARIO AS PRECIOUNITARIO, d.PRECIOTOTAL AS PRECIOTOTAL,
         COALESCE((
-            SELECT MIN(tp.CAMPOE1)
+            SELECT MIN(NULLIF(tp.CAMPOE1, 0))
             FROM tipo_producto tp
             WHERE UPPER(TRIM(tp.NOMBRE)) = UPPER(TRIM(d.PRODUCTO))
                OR UPPER(TRIM(tp.NOMBREINGLES)) = UPPER(TRIM(d.PRODUCTO))
@@ -11216,7 +12702,7 @@ function generar_excel_factura_cliente_dsft($codigo_factura_cliente, $formato = 
     // Steems y flores por producto (mismo query que render_totales).
     $sql_grp = "SELECT
         COALESCE((
-            SELECT MIN(tp.CAMPOE1)
+            SELECT MIN(NULLIF(tp.CAMPOE1, 0))
             FROM tipo_producto tp
             WHERE UPPER(TRIM(tp.NOMBRE)) = UPPER(TRIM(d.PRODUCTO))
                OR UPPER(TRIM(tp.NOMBREINGLES)) = UPPER(TRIM(d.PRODUCTO))
@@ -11525,4 +13011,672 @@ function generar_pdf_factura_cliente_dsft($codigo_factura_cliente)
     {
     generar_excel_factura_cliente_dsft($codigo_factura_cliente, "pdf");
     exit;
+    }
+
+// ============================================================================
+// NOMBRES DE FINCAS (#074): relacionar los nombres de finca que lee la IA
+// (factura_finca.FINCA) con las fincas del sistema (proveedor con
+// codigo_tipo_proveedor = 1), en la tabla finca_nombre_leido. Una fila por
+// nombre leido; un nombre pertenece a una sola finca. Relacionar = insertar la
+// fila o reactivarla (ESTADO 1); cambiar de finca = actualizar CODIGOFINCA;
+// quitar = ESTADO -1. Lo usa consola_fincas_nombres.php.
+// ============================================================================
+
+// Mayusculas sin depender de mbstring (el PHP 5.6 local no lo tiene): con
+// mbstring, mb_strtoupper; sin el, strtoupper mas las letras con tilde.
+function mayusculas_dsft($texto)
+    {
+    $texto = utf8_valido_dsft($texto);
+    if(function_exists('mb_strtoupper'))
+        return mb_strtoupper($texto, 'UTF-8');
+    return strtr(strtoupper($texto), array(
+        'á' => 'Á', 'é' => 'É', 'í' => 'Í', 'ó' => 'Ó', 'ú' => 'Ú', 'ü' => 'Ü', 'ñ' => 'Ñ'
+        ));
+    }
+
+// Nombre de finca normalizado: mayusculas, sin espacios al inicio ni al final
+// y un solo espacio entre palabras. Es la forma en que se agrupan los nombres
+// leidos y se guardan en finca_nombre_leido.NOMBRELEIDO.
+function normalizar_nombre_finca_dsft($texto)
+    {
+    $texto = mayusculas_dsft((string)$texto);
+    $texto = preg_replace('/\s+/u', ' ', $texto);
+    return trim((string)$texto);
+    }
+
+// Cedula ecuatoriana de 10 digitos: el tercer digito de 0 a 5 y el digito
+// verificador correcto (modulo 10: coeficientes 2,1,2,1... sobre los 9
+// primeros, restando 9 a los productos mayores que 9). Un celular como
+// 0968524756 no pasa (tercer digito 6).
+function cedula_valida_dsft($cedula)
+    {
+    $cedula = (string)$cedula;
+    if(!preg_match('/^\d{10}$/', $cedula))
+        return false;
+    if((int)$cedula[2] > 5)
+        return false;
+    $suma = 0;
+    for($i=1; $i<=9; $i++)
+        {
+        $producto = (int)$cedula[$i-1] * (($i % 2 == 1) ? 2 : 1);
+        if($producto > 9)
+            $producto -= 9;
+        $suma += $producto;
+        }
+    $verificador = (10 - $suma % 10) % 10;
+    return ($verificador == (int)$cedula[9]);
+    }
+
+// RUC normalizado: sin espacios ni guiones; con 10 digitos se le agrega "001"
+// solo si es una cedula valida (cedula_valida_dsft). Si no queda un RUC de 13
+// digitos devuelve "": la IA a veces pone en el RUC la guia, la DAE, el numero
+// de factura o un celular.
+function ruc_normalizado_dsft($texto)
+    {
+    $ruc = preg_replace('/[\s\-]+/', '', (string)$texto);
+    if(preg_match('/^\d{10}$/', $ruc))
+        {
+        if(!cedula_valida_dsft($ruc))
+            return "";
+        $ruc .= "001";
+        }
+    if(!preg_match('/^\d{13}$/', $ruc))
+        return "";
+    return $ruc;
+    }
+
+// Regla de la mitad: un RUC es el de un nombre leido si esta en al menos la
+// mitad de las facturas de ese nombre ($veces de $facturas). Una factura suelta
+// con el RUC de otra finca no alcanza. La usan el RUC que muestra la consola
+// (nombres_leidos_fincas_dsft), la sugerencia por RUC de la consola
+// (tipo_sugerencia_finca_nombre_dsft) y, a traves del RUC del nombre, la finca
+// sugerida del consolidado (finca_sugerida_dsft).
+function ruc_en_la_mitad_dsft($veces, $facturas)
+    {
+    $veces = (int)$veces;
+    return ($veces > 0 && $veces * 2 >= (int)$facturas);
+    }
+
+// Clave para comparar nombres sin importar tildes, espacios ni signos.
+function clave_texto_finca_dsft($texto)
+    {
+    $texto = normalizar_nombre_finca_dsft($texto);
+    $texto = strtr($texto, array(
+        'Á' => 'A', 'É' => 'E', 'Í' => 'I', 'Ó' => 'O', 'Ú' => 'U', 'Ü' => 'U', 'Ñ' => 'N',
+        'À' => 'A', 'È' => 'E', 'Ì' => 'I', 'Ò' => 'O', 'Ù' => 'U', 'Ç' => 'C'
+        ));
+    return trim(preg_replace('/[^A-Z0-9]+/', ' ', $texto));
+    }
+
+// Clave de un nombre de finca para buscar parecidos: sin tildes, signos ni
+// espacios y sin las palabras comunes (tipo de sociedad, flores, fincas...).
+// Las letras sueltas seguidas se unen antes de comparar, asi "S.A." queda "SA"
+// y "C.L." queda "CL" (se quitan), pero la "A" de "FINCA A" se conserva y no se
+// confunde con "FINCA B". Si sin las palabras comunes no queda casi nada, se
+// usa el nombre completo sin espacios.
+function clave_nombre_finca_dsft($texto)
+    {
+    $comunes = array(
+        "CIA", "CIALTDA", "LTDA", "LIMITADA", "SA", "SAS", "CL", "CA", "SOCIEDAD", "CIVIL", "COMERCIAL",
+        "ANONIMA", "COMPANIA", "COMPANY", "CO", "CORP", "CORPORACION", "INC", "LLC", "GROUP", "GRUPO",
+        "FLORICOLA", "FLORICULTURA", "AGRICOLA", "AGROINDUSTRIAL", "AGROPECUARIA", "FLOWERS", "FLOWER",
+        "FLORES", "ROSES", "ROSE", "ROSAS", "FARMS", "FARM", "GARDEN", "GARDENS", "EXPORT", "EXPORTS",
+        "EXPORTADORA", "EXPORTACIONES", "PLANTACIONES", "PLANTACION", "PLANTATIONS", "PLANTATION",
+        "ECUADOR", "EC", "DE", "DEL", "LA", "LAS", "LOS", "EL", "Y", "THE", "AND"
+        );
+    $texto    = clave_texto_finca_dsft($texto);
+    $palabras = ($texto == "") ? array() : explode(" ", $texto);
+    $total    = count($palabras);
+
+    // Letras sueltas seguidas -> una sola palabra.
+    $unidas = array();
+    $letras = "";
+    for($i=1; $i<=$total; $i++)
+        {
+        $palabra = $palabras[$i-1];
+        if(strlen($palabra) == 1)
+            {
+            $letras .= $palabra;
+            continue;
+            }
+        if($letras != "")
+            {
+            $unidas[] = $letras;
+            $letras   = "";
+            }
+        $unidas[] = $palabra;
+        }
+    if($letras != "")
+        $unidas[] = $letras;
+
+    $clave       = "";
+    $completa    = "";
+    $total_unidas = count($unidas);
+    for($i=1; $i<=$total_unidas; $i++)
+        {
+        $completa .= $unidas[$i-1];
+        if(in_array($unidas[$i-1], $comunes, true))
+            continue;
+        $clave .= $unidas[$i-1];
+        }
+    if(strlen($clave) < 3)
+        return $completa;
+    return $clave;
+    }
+
+// Dos claves de nombre de finca son parecidas si son iguales, si una contiene
+// a la otra (la mas corta con 6 letras o mas) o si casi coinciden (85 % o mas
+// por distancia de edicion, con 5 letras o mas). Mejor pocas sugerencias
+// buenas que muchas.
+function claves_finca_parecidas_dsft($clave_a, $clave_b)
+    {
+    $clave_a = (string)$clave_a;
+    $clave_b = (string)$clave_b;
+    if($clave_a == "" || $clave_b == "")
+        return false;
+    if($clave_a == $clave_b)
+        return (strlen($clave_a) >= 3);
+    $corta = (strlen($clave_a) <= strlen($clave_b)) ? $clave_a : $clave_b;
+    $larga = (strlen($clave_a) <= strlen($clave_b)) ? $clave_b : $clave_a;
+    if(strlen($corta) >= 6 && strpos($larga, $corta) !== false)
+        return true;
+    if(strlen($corta) >= 5 && strlen($larga) <= 255)
+        {
+        $parecido = 1 - levenshtein($corta, $larga) / strlen($larga);
+        if($parecido >= 0.85)
+            return true;
+        }
+    return false;
+    }
+
+// Nombres de finca leidos en todas las facturas, agrupados en PHP por su nombre
+// normalizado. Por cada nombre: FACTURAS, RUC (el RUC valido mas leido, solo
+// si esta en al menos la mitad de sus facturas; si no, vacio), RUCSVALIDOS (los
+// RUC validos, para la sugerencia) y RUCSLEIDOS (todo lo leido en RUCFINCA, con
+// cuantas veces, para el title). Indexado por nombre. false si falla la consulta.
+function nombres_leidos_fincas_dsft()
+    {
+    global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
+
+    $sql = "SELECT
+        FINCA AS FINCA,
+        RUCFINCA AS RUCFINCA
+        FROM factura_finca
+        WHERE FINCA IS NOT NULL
+          AND TRIM(FINCA) <> ''";
+    $resultado = mysqli_query($link, $sql);
+    if(!$resultado)
+        return false;
+
+    $nombres = array();
+    $total   = mysqli_num_rows($resultado);
+    for($i=1; $i<=$total; $i++)
+        {
+        $fila   = mysqli_fetch_assoc($resultado);
+        $nombre = normalizar_nombre_finca_dsft($fila["FINCA"]);
+        if($nombre == "")
+            continue;
+        if(!isset($nombres[$nombre]))
+            $nombres[$nombre] = array("FACTURAS" => 0, "RUCSVALIDOS" => array(), "RUCSLEIDOS" => array());
+        $nombres[$nombre]["FACTURAS"]++;
+        $leido = trim(utf8_valido_dsft((string)$fila["RUCFINCA"]));
+        if($leido == "")
+            continue;
+        if(!isset($nombres[$nombre]["RUCSLEIDOS"][$leido]))
+            $nombres[$nombre]["RUCSLEIDOS"][$leido] = 0;
+        $nombres[$nombre]["RUCSLEIDOS"][$leido]++;
+        $ruc = ruc_normalizado_dsft($leido);
+        if($ruc == "")
+            continue;
+        if(!isset($nombres[$nombre]["RUCSVALIDOS"][$ruc]))
+            $nombres[$nombre]["RUCSVALIDOS"][$ruc] = 0;
+        $nombres[$nombre]["RUCSVALIDOS"][$ruc]++;
+        }
+
+    // RUC mas leido (a igual cantidad, el menor, para que no cambie entre cargas).
+    // Queda solo si esta en al menos la mitad de las facturas del nombre
+    // (ruc_en_la_mitad_dsft), la misma regla que la sugerencia por RUC.
+    $claves       = array_keys($nombres);
+    $total_claves = count($claves);
+    for($i=1; $i<=$total_claves; $i++)
+        {
+        $validos = $nombres[$claves[$i-1]]["RUCSVALIDOS"];
+        $mejor   = "";
+        $rucs    = array_keys($validos);
+        $total_r = count($rucs);
+        for($r=1; $r<=$total_r; $r++)
+            {
+            $ruc = (string)$rucs[$r-1];
+            if($mejor == "" || $validos[$ruc] > $validos[$mejor] || ($validos[$ruc] == $validos[$mejor] && strcmp($ruc, $mejor) < 0))
+                $mejor = $ruc;
+            }
+        if($mejor != "" && !ruc_en_la_mitad_dsft($validos[$mejor], $nombres[$claves[$i-1]]["FACTURAS"]))
+            $mejor = "";
+        $nombres[$claves[$i-1]]["RUC"] = $mejor;
+        }
+    return $nombres;
+    }
+
+// Relaciones activas: clave del nombre (clave_texto_finca_dsft: sin tildes,
+// signos ni espacios de mas) => CODIGOFINCA. Asi "VALLEVERDE-FARMS S.A.S." y
+// "VALLEVERDE FARMS S.A.S." son el mismo nombre, igual que en
+// relacion_nombre_finca_dsft. Si quedaran dos filas activas con la misma clave
+// (antes del arreglo), manda la de menor CODIGO, la misma que usan relacionar y
+// quitar. false si falla la consulta.
+function relaciones_nombres_finca_dsft()
+    {
+    global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
+
+    $sql = "SELECT
+        NOMBRELEIDO AS NOMBRELEIDO,
+        CODIGOFINCA AS CODIGOFINCA
+        FROM finca_nombre_leido
+        WHERE ESTADO = 1
+        ORDER BY CODIGO";
+    $resultado = mysqli_query($link, $sql);
+    if(!$resultado)
+        return false;
+    $relaciones = array();
+    $total      = mysqli_num_rows($resultado);
+    for($i=1; $i<=$total; $i++)
+        {
+        $fila  = mysqli_fetch_assoc($resultado);
+        $clave = clave_texto_finca_dsft($fila["NOMBRELEIDO"]);
+        if(!isset($relaciones[$clave]))
+            $relaciones[$clave] = (int)$fila["CODIGOFINCA"];
+        }
+    return $relaciones;
+    }
+
+// Fincas del sistema: CODIGO, NOMBRE, COMERCIAL y RUC (normalizado; "" si no
+// es un RUC de 13 digitos). Indexado por codigo. false si falla la consulta.
+function fincas_sistema_dsft()
+    {
+    global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
+
+    $sql = "SELECT
+        codigo_proveedor AS CODIGO,
+        nombre_proveedor AS NOMBRE,
+        nombre_comercial_proveedor AS COMERCIAL,
+        identificacion_cuenta_bancaria_proveedor AS IDENTIFICACION
+        FROM proveedor
+        WHERE codigo_tipo_proveedor = 1
+        ORDER BY nombre_proveedor";
+    $resultado = mysqli_query($link, $sql);
+    if(!$resultado)
+        return false;
+    $fincas = array();
+    $total  = mysqli_num_rows($resultado);
+    for($i=1; $i<=$total; $i++)
+        {
+        $fila   = mysqli_fetch_assoc($resultado);
+        $codigo = (int)$fila["CODIGO"];
+        $fincas[$codigo] = array(
+            "CODIGO"    => $codigo,
+            "NOMBRE"    => trim(utf8_valido_dsft((string)$fila["NOMBRE"])),
+            "COMERCIAL" => trim(utf8_valido_dsft((string)$fila["COMERCIAL"])),
+            "RUC"       => ruc_normalizado_dsft($fila["IDENTIFICACION"])
+            );
+        }
+    return $fincas;
+    }
+
+// AJAX: los dos listados de la consola, en JSON.
+//   FINCAS:  [{CODIGO, NOMBRE, COMERCIAL, RUC, RELACIONADOS}]
+//   NOMBRES: [{NOMBRE, CLAVE, RUC, RUCSLEIDOS (texto para el title), FACTURAS,
+//              CODIGOFINCA (0 sin relacion)}]
+// CLAVE (clave_texto_finca_dsft): los nombres con la misma clave son el mismo
+// nombre (una sola fila en finca_nombre_leido); la consola los cambia juntos.
+// El contador lo arma la consola con estos datos. {"ERROR": "..."} si falla.
+function datos_fincas_nombres_dsft()
+    {
+    $fincas     = fincas_sistema_dsft();
+    $nombres    = nombres_leidos_fincas_dsft();
+    $relaciones = relaciones_nombres_finca_dsft();
+    if($fincas === false || $nombres === false || $relaciones === false)
+        return json_encode(array("ERROR" => "No se pudieron cargar los nombres de fincas"));
+
+    // Relaciones por finca (todas las activas, esten o no en las facturas).
+    $relacionados = array();
+    $claves_rel   = array_keys($relaciones);
+    $total_rel    = count($claves_rel);
+    for($i=1; $i<=$total_rel; $i++)
+        {
+        $codigo = $relaciones[$claves_rel[$i-1]];
+        if(!isset($relacionados[$codigo]))
+            $relacionados[$codigo] = 0;
+        $relacionados[$codigo]++;
+        }
+
+    $lista_fincas  = array();
+    $codigos       = array_keys($fincas);
+    $total_fincas  = count($codigos);
+    for($i=1; $i<=$total_fincas; $i++)
+        {
+        $finca = $fincas[$codigos[$i-1]];
+        $finca["RELACIONADOS"] = isset($relacionados[$finca["CODIGO"]]) ? $relacionados[$finca["CODIGO"]] : 0;
+        $lista_fincas[] = $finca;
+        }
+
+    $lista_nombres = array();
+    $textos        = array_keys($nombres);
+    $total_nombres = count($textos);
+    for($i=1; $i<=$total_nombres; $i++)
+        {
+        $texto  = (string)$textos[$i-1];
+        $nombre = $nombres[$texto];
+        // Title con todo lo leido en el RUC: primero los validos.
+        $leidos       = $nombre["RUCSLEIDOS"];
+        $validos_txt  = array();
+        $otros_txt    = array();
+        $claves_leido = array_keys($leidos);
+        $total_leido  = count($claves_leido);
+        for($r=1; $r<=$total_leido; $r++)
+            {
+            $leido = (string)$claves_leido[$r-1];
+            $parte = $leido." (".$leidos[$leido].")";
+            if(ruc_normalizado_dsft($leido) != "")
+                $validos_txt[] = $parte;
+            else
+                $otros_txt[] = $parte;
+            }
+        $rucs_leidos = (count($validos_txt) + count($otros_txt) == 0) ? "Sin RUC leído" : "RUC leídos: ".implode(", ", array_merge($validos_txt, $otros_txt));
+        $clave       = clave_texto_finca_dsft($texto);
+        $lista_nombres[] = array(
+            "NOMBRE"      => $texto,
+            "CLAVE"       => $clave,
+            "RUC"         => $nombre["RUC"],
+            "RUCSLEIDOS"  => $rucs_leidos,
+            "FACTURAS"    => $nombre["FACTURAS"],
+            "CODIGOFINCA" => isset($relaciones[$clave]) ? $relaciones[$clave] : 0
+            );
+        }
+    return json_encode(array("FINCAS" => $lista_fincas, "NOMBRES" => $lista_nombres));
+    }
+
+// Regla de sugerencia entre UNA finca y UN nombre leido (la misma en los dos
+// modos de la consola). Devuelve "RUC", "NOMBRE" o "".
+// RUC: el RUC de la finca aparece en al menos la mitad de las facturas de ese
+// nombre (una factura suelta con el RUC de otra finca no alcanza), asi el RUC
+// que muestra la consola para ese nombre es el de la finca; en $titulo deja
+// "RUC en N de M facturas".
+// NOMBRE: se parece al nombre o al nombre comercial de la finca
+// (claves_finca_parecidas_dsft). $finca trae ademas CLAVENOMBRE y
+// CLAVECOMERCIAL (clave_nombre_finca_dsft), calculadas una vez por finca.
+function tipo_sugerencia_finca_nombre_dsft($finca, $texto, $datos_nombre, $clave_texto, &$titulo)
+    {
+    $titulo   = "";
+    $con_ruc  = ($finca["RUC"] != "" && isset($datos_nombre["RUCSVALIDOS"][$finca["RUC"]])) ? (int)$datos_nombre["RUCSVALIDOS"][$finca["RUC"]] : 0;
+    $facturas = (int)$datos_nombre["FACTURAS"];
+    if(ruc_en_la_mitad_dsft($con_ruc, $facturas))
+        {
+        $titulo = "RUC en ".$con_ruc." de ".$facturas." ".(($facturas == 1) ? "factura" : "facturas");
+        return "RUC";
+        }
+    if(claves_finca_parecidas_dsft($clave_texto, $finca["CLAVENOMBRE"]) || claves_finca_parecidas_dsft($clave_texto, $finca["CLAVECOMERCIAL"]))
+        return "NOMBRE";
+    return "";
+    }
+
+// AJAX (modo POR FINCA): nombres leidos que se parecen a una finca, en JSON
+// {SUGERENCIAS: {NOMBRE: "RUC" o "NOMBRE"}, TITULOS: {NOMBRE: "RUC en N de M
+// facturas"}}, con tipo_sugerencia_finca_nombre_dsft. Se calcula para todos
+// los nombres; la consola deja afuera los que ya estan relacionados (con esta
+// finca van en RELACIONADAS, con otra no se sugieren). {"ERROR": "..."} si
+// falla.
+function sugerencias_nombres_finca_dsft($codigo_finca)
+    {
+    $codigo_finca = (int)$codigo_finca;
+    $fincas       = fincas_sistema_dsft();
+    if($fincas === false)
+        return json_encode(array("ERROR" => "No se pudieron cargar las fincas"));
+    if(!isset($fincas[$codigo_finca]))
+        return json_encode(array("ERROR" => "Finca inválida"));
+    $nombres = nombres_leidos_fincas_dsft();
+    if($nombres === false)
+        return json_encode(array("ERROR" => "No se pudieron cargar los nombres de fincas"));
+
+    $finca                   = $fincas[$codigo_finca];
+    $finca["CLAVENOMBRE"]    = clave_nombre_finca_dsft($finca["NOMBRE"]);
+    $finca["CLAVECOMERCIAL"] = clave_nombre_finca_dsft($finca["COMERCIAL"]);
+
+    $sugerencias   = array();
+    $titulos       = array();
+    $textos        = array_keys($nombres);
+    $total_nombres = count($textos);
+    for($i=1; $i<=$total_nombres; $i++)
+        {
+        $texto  = (string)$textos[$i-1];
+        $titulo = "";
+        $tipo   = tipo_sugerencia_finca_nombre_dsft($finca, $texto, $nombres[$texto], clave_nombre_finca_dsft($texto), $titulo);
+        if($tipo == "")
+            continue;
+        $sugerencias[$texto] = $tipo;
+        if($titulo != "")
+            $titulos[$texto] = $titulo;
+        }
+    return json_encode(array("SUGERENCIAS" => (object)$sugerencias, "TITULOS" => (object)$titulos));
+    }
+
+// AJAX (modo POR NOMBRE): fincas que se parecen a un nombre leido, en JSON
+// {SUGERENCIAS: {CODIGO: "RUC" o "NOMBRE"}, TITULOS: {CODIGO: "RUC en N de M
+// facturas"}}, con la misma regla (tipo_sugerencia_finca_nombre_dsft). La
+// consola pone la finca ya relacionada en RELACIONADA. {"ERROR": "..."} si
+// falla.
+function sugerencias_fincas_nombre_dsft($nombre)
+    {
+    $texto = normalizar_nombre_finca_dsft($nombre);
+    if($texto == "")
+        return json_encode(array("ERROR" => "Nombre inválido"));
+    $fincas = fincas_sistema_dsft();
+    if($fincas === false)
+        return json_encode(array("ERROR" => "No se pudieron cargar las fincas"));
+    $nombres = nombres_leidos_fincas_dsft();
+    if($nombres === false)
+        return json_encode(array("ERROR" => "No se pudieron cargar los nombres de fincas"));
+    // Un nombre que ya no esta en las facturas no tiene RUC leidos: solo se
+    // compara por nombre.
+    $datos_nombre = isset($nombres[$texto]) ? $nombres[$texto] : array("FACTURAS" => 0, "RUCSVALIDOS" => array());
+    $clave_texto  = clave_nombre_finca_dsft($texto);
+
+    $sugerencias  = array();
+    $titulos      = array();
+    $codigos      = array_keys($fincas);
+    $total_fincas = count($codigos);
+    for($i=1; $i<=$total_fincas; $i++)
+        {
+        $finca                   = $fincas[$codigos[$i-1]];
+        $finca["CLAVENOMBRE"]    = clave_nombre_finca_dsft($finca["NOMBRE"]);
+        $finca["CLAVECOMERCIAL"] = clave_nombre_finca_dsft($finca["COMERCIAL"]);
+        $titulo = "";
+        $tipo   = tipo_sugerencia_finca_nombre_dsft($finca, $texto, $datos_nombre, $clave_texto, $titulo);
+        if($tipo == "")
+            continue;
+        $sugerencias[$finca["CODIGO"]] = $tipo;
+        if($titulo != "")
+            $titulos[$finca["CODIGO"]] = $titulo;
+        }
+    return json_encode(array("SUGERENCIAS" => (object)$sugerencias, "TITULOS" => (object)$titulos));
+    }
+
+// Filas de finca_nombre_leido con la misma clave que el nombre
+// (clave_texto_finca_dsft), aunque esten escritas distinto: "VALLEVERDE-FARMS
+// S.A.S." y "VALLEVERDE FARMS S.A.S." son el mismo nombre. La tabla es chica:
+// se leen todas y se compara la clave en PHP. En $codigos_fila deja los CODIGO
+// de esas filas, primero la que manda (la activa de menor CODIGO o, si no hay
+// activa, la de menor CODIGO); vacio si no hay ninguna. Devuelve la finca de
+// esa fila si esta activa (0 si no), o false si falla la consulta.
+function relacion_nombre_finca_dsft($nombre, &$codigos_fila)
+    {
+    global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
+    $codigos_fila = array();
+    $sql = "SELECT
+        CODIGO AS CODIGO,
+        ESTADO AS ESTADO,
+        CODIGOFINCA AS CODIGOFINCA,
+        NOMBRELEIDO AS NOMBRELEIDO
+        FROM finca_nombre_leido
+        ORDER BY CODIGO";
+    $resultado = mysqli_query($link, $sql);
+    if(!$resultado)
+        return false;
+
+    $clave    = clave_texto_finca_dsft($nombre);
+    $activas  = array();
+    $quitadas = array();
+    $finca    = 0;
+    $total    = mysqli_num_rows($resultado);
+    for($i=1; $i<=$total; $i++)
+        {
+        $fila = mysqli_fetch_assoc($resultado);
+        if(clave_texto_finca_dsft($fila["NOMBRELEIDO"]) !== $clave)
+            continue;
+        if((int)$fila["ESTADO"] == 1)
+            {
+            if(count($activas) == 0)
+                $finca = (int)$fila["CODIGOFINCA"];
+            $activas[] = (int)$fila["CODIGO"];
+            }
+        else
+            $quitadas[] = (int)$fila["CODIGO"];
+        }
+    $codigos_fila = array_merge($activas, $quitadas);
+    return $finca;
+    }
+
+// Deja en ESTADO -1 las otras filas activas con la misma clave (duplicados que
+// pudo crear la version anterior), para que quede una sola. true si pudo.
+function quitar_duplicados_nombre_finca_dsft($codigos_fila, $codigo_usuario)
+    {
+    global $link;
+    $otros = array();
+    $total = count($codigos_fila);
+    for($i=2; $i<=$total; $i++)
+        $otros[] = (int)$codigos_fila[$i-1];
+    if(count($otros) == 0)
+        return true;
+    $sql = "UPDATE finca_nombre_leido SET
+        ESTADO                = -1,
+        CODIGOUSUARIOMODIFICA = ".(int)$codigo_usuario.",
+        FECHAMODIFICACION     = NOW()
+        WHERE CODIGO IN (".implode(",", $otros).")
+          AND ESTADO = 1";
+    return (bool)mysqli_query($link, $sql);
+    }
+
+// AJAX: relaciona un nombre leido con una finca. Actua sobre la fila con la
+// misma clave aunque este escrita distinto (relacion_nombre_finca_dsft): nunca
+// crea una segunda fila con la misma clave. Si el nombre ya esta con otra finca
+// y no viene $confirmar = 1, no cambia nada y devuelve "OTRA|<codigo de la
+// finca actual>" para que la consola pregunte SI / NO. Devuelve "OK" o
+// "ERROR: ..." (sin texto de MySQL). El usuario sale de la sesion (dispatch).
+function relacionar_nombre_finca_dsft($codigo_finca, $nombre, $confirmar, $codigo_usuario)
+    {
+    global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
+
+    $codigo_finca   = (int)$codigo_finca;
+    $codigo_usuario = (int)$codigo_usuario;
+    $nombre         = normalizar_nombre_finca_dsft($nombre);
+    if($nombre == "" || clave_texto_finca_dsft($nombre) == "")
+        return "ERROR: Nombre inválido";
+    if(strlen($nombre) > 255)
+        return "ERROR: El nombre es demasiado largo";
+    $fincas = fincas_sistema_dsft();
+    if($fincas === false)
+        return "ERROR: No se pudo guardar la relación";
+    if(!isset($fincas[$codigo_finca]))
+        return "ERROR: Finca inválida";
+
+    $codigos_fila = array();
+    $actual       = relacion_nombre_finca_dsft($nombre, $codigos_fila);
+    if($actual === false)
+        return "ERROR: No se pudo guardar la relación";
+    if($actual > 0 && $actual != $codigo_finca && (int)$confirmar != 1)
+        return "OTRA|".$actual;
+
+    if(!mysqli_begin_transaction($link))
+        return "ERROR: No se pudo guardar la relación";
+    if(count($codigos_fila) > 0)
+        {
+        // Fila existente (activa, de otra finca o quitada), aunque este escrita
+        // distinto: se deja activa con esta finca.
+        if($actual != $codigo_finca)
+            {
+            $sql = "UPDATE finca_nombre_leido SET
+                ESTADO                = 1,
+                CODIGOFINCA           = ".$codigo_finca.",
+                CODIGOUSUARIOMODIFICA = ".$codigo_usuario.",
+                FECHAMODIFICACION     = NOW()
+                WHERE CODIGO = ".(int)$codigos_fila[0];
+            if(!mysqli_query($link, $sql))
+                {
+                mysqli_rollback($link);
+                return "ERROR: No se pudo guardar la relación";
+                }
+            }
+        }
+    else
+        {
+        $sql = "INSERT INTO finca_nombre_leido
+            (ESTADO, CODIGOFINCA, NOMBRELEIDO, CODIGOUSUARIOREGISTRA, FECHAREGISTRO)
+            VALUES
+            (1, ".$codigo_finca.", '".mysqli_real_escape_string($link, $nombre)."', ".$codigo_usuario.", NOW())";
+        if(!mysqli_query($link, $sql))
+            {
+            mysqli_rollback($link);
+            return "ERROR: No se pudo guardar la relación";
+            }
+        }
+    if(!quitar_duplicados_nombre_finca_dsft($codigos_fila, $codigo_usuario) || !mysqli_commit($link))
+        {
+        mysqli_rollback($link);
+        return "ERROR: No se pudo guardar la relación";
+        }
+    return "OK";
+    }
+
+// AJAX: quita la relacion de un nombre leido con una finca (ESTADO -1), sobre
+// la fila con la misma clave aunque este escrita distinto (y sus duplicados
+// activos, si los hubiera). Solo si hoy esta con esa finca: si otra persona ya
+// lo cambio de finca, no lo toca. Devuelve "OK" o "ERROR: ...".
+function quitar_nombre_finca_dsft($codigo_finca, $nombre, $codigo_usuario)
+    {
+    global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
+
+    $codigo_finca   = (int)$codigo_finca;
+    $codigo_usuario = (int)$codigo_usuario;
+    $nombre         = normalizar_nombre_finca_dsft($nombre);
+    if($nombre == "" || clave_texto_finca_dsft($nombre) == "")
+        return "ERROR: Nombre inválido";
+    if($codigo_finca <= 0)
+        return "ERROR: Finca inválida";
+
+    $codigos_fila = array();
+    $actual       = relacion_nombre_finca_dsft($nombre, $codigos_fila);
+    if($actual === false)
+        return "ERROR: No se pudo quitar la relación";
+    if($actual == 0)
+        return "OK";
+    if($actual != $codigo_finca)
+        return "ERROR: Ese nombre ya está relacionado con otra finca; recargue la consola";
+
+    $codigos = array();
+    $total   = count($codigos_fila);
+    for($i=1; $i<=$total; $i++)
+        $codigos[] = (int)$codigos_fila[$i-1];
+    $sql = "UPDATE finca_nombre_leido SET
+        ESTADO                = -1,
+        CODIGOUSUARIOMODIFICA = ".$codigo_usuario.",
+        FECHAMODIFICACION     = NOW()
+        WHERE CODIGO IN (".implode(",", $codigos).")
+          AND ESTADO = 1";
+    if(!mysqli_query($link, $sql))
+        return "ERROR: No se pudo quitar la relación";
+    return "OK";
     }

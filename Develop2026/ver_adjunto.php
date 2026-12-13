@@ -8,8 +8,11 @@ require(__DIR__."/sesion_requerida_dsft.php");
 //  Sirve un adjunto guardado en archivo_correo (inline) para verlo/descargarlo.
 //  Uso:  ver_adjunto.php?codigo=123
 // ============================================================================
-
+ 
 include("variables_globales.php");
+// Solo por tipo_archivo_por_extension_dsft y cabecera_disposicion_dsft (#073):
+// funciones_v2.php no ejecuta nada al incluirse.
+require_once(__DIR__."/funciones_v2.php");
  
 // variables_globales.php solo define $link = NULL; abrir la conexion aqui
 // con las mismas credenciales (igual que funciones.php).
@@ -44,21 +47,18 @@ mysqli_stmt_bind_result($stmt, $nombrearchivo, $mimetype, $tamanobytes, $archivo
 mysqli_stmt_fetch($stmt);
 mysqli_stmt_close($stmt);
 
-// Content-Type: si viene vacio u octet-stream, deducir por extension.
-$ext = strtolower(pathinfo($nombrearchivo, PATHINFO_EXTENSION));
-$content_type = $mimetype;
-if($mimetype == "" || $mimetype == "application/octet-stream")
-    {
-    if($ext == "pdf")
-        $content_type = "application/pdf";
-    else if($ext == "xlsx")
-        $content_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
-    else if($ext == "xls")
-        $content_type = "application/vnd.ms-excel";
-    }
+// Tipo y forma de servirlo segun la EXTENSION del nombre, nunca el MIMETYPE
+// guardado (#073): lo declaraba quien mando el archivo, y un "x.pdf" guardado
+// como text/html se abria como pagina dentro del sistema, con la sesion de
+// quien lo miraba. El PDF se muestra (visores de correos y de consolidados);
+// el Excel y lo demas se descargan. nosniff: el navegador no adivina otro tipo.
+// Sin CSP sandbox: puede impedir que Chrome muestre el PDF.
+$tipo = tipo_archivo_por_extension_dsft($nombrearchivo);
 
-// Servir el binario sin nada antes ni despues.
-header('Content-Type: ' . $content_type);
-header('Content-Disposition: inline; filename="' . $nombrearchivo . '"');
-header('Content-Length: ' . $tamanobytes);
+// Servir el binario sin nada antes ni despues. El largo sale del binario, no
+// de TAMANOBYTES, que puede no coincidir.
+header('Content-Type: '.$tipo["MIME"]);
+header('X-Content-Type-Options: nosniff');
+header('Content-Disposition: '.cabecera_disposicion_dsft($tipo["DISPOSICION"], $nombrearchivo));
+header('Content-Length: '.strlen((string)$archivo));
 echo $archivo;

@@ -3,6 +3,13 @@
 // se abre en iframes y pestanas nuevas). Ver sesion_requerida_dsft.php.
 require(__DIR__."/sesion_requerida_dsft.php");
 
+// El cuerpo HTML del correo lo escribe quien lo manda (#073): la pagina se
+// abre en modo aislado (sandbox, sin scripts ni acceso a la sesion) y no carga
+// nada de afuera. allow-popups: los enlaces del correo abren en otra pestana
+// (<base target="_blank">), y esa pestana ya no queda aislada. Las imagenes
+// externas del correo dejan de cargarse. Va antes de cualquier salida.
+header("Content-Security-Policy: sandbox allow-popups allow-popups-to-escape-sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:");
+
 // ============================================================================
 //  ver_cuerpo.php
 //  Muestra el cuerpo de un correo de correo_facturas_fincas (cabecera + iframe).
@@ -61,6 +68,7 @@ else
 <html lang="es">
 <head>
 <meta charset="UTF-8" />
+<base target="_blank" />
 <title>Cuerpo del correo</title>
 <style>
     html, body { margin:0; padding:0; height:100%; font-family:-apple-system,"Segoe UI",Arial,sans-serif; }

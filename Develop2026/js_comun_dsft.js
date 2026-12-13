@@ -4,7 +4,7 @@
 //  Vive aca lo que usan VARIAS pantallas: el aviso breve, el selector de guias
 //  (asignar y transferir) y la ayuda del boton "?", para no duplicarlo en cada
 //  consola.
-//    
+//     
 //  Lo que depende de cada pantalla NO se asume: despues de asignar o transferir
 //  se llama a sel_guia_refrescar(), que delega en sel_guia_refrescar_consola()
 //  si la consola la definio. Cada consola decide que redibujar.
@@ -19,6 +19,47 @@
 function sel_guia_refrescar(info) {
     if (typeof sel_guia_refrescar_consola === "function")
         sel_guia_refrescar_consola(info);
+}
+
+// ===== TEXTOS DE DATOS EN HTML (#073) =====
+// Escapa un texto de datos (nombre de un adjunto, finca, guia, variedad...) para
+// insertarlo como HTML con .html(), messageBox o aviso_breve: se ve tal cual y
+// no se interpreta. Un adjunto llamado "<img src=x onerror=...>.pdf" ejecutaba
+// su codigo al armarse el dialogo.
+function escapar_html_dsft(texto) {
+    return String((texto === null || texto === undefined) ? "" : texto)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+}
+
+// ===== DIALOGO ENCIMA DE OTRO (#073) =====
+// css/dienersoft_comun.css fija ".ui-dialog { z-index: 1000 !important; }" para
+// todas las consolas: con todos en 1000 manda el orden en la pagina, y un
+// dialogo creado antes (por ejemplo el de editar una guia) quedaba detras del
+// de GUIAS aunque se abriera despues. jQuery UI no lo puede subir (pone el
+// z-index sin !important). Aca se le pone con !important al propio dialogo,
+// por encima del mas alto que este a la vista, y su capa modal justo debajo.
+// La regla global no se toca. Se llama en el "open" del dialogo.
+//   contenido: el div del dialogo (selector o elemento).
+function poner_dialogo_encima_dsft(contenido) {
+    var dialogo = $(contenido).dialog("widget");
+    if (dialogo.length == 0)
+        return;
+    var maximo = 1000;
+    $(".ui-dialog:visible").not(dialogo).each(function() {
+        var z = parseInt($(this).css("z-index"), 10);
+        if (!isNaN(z) && z > maximo)
+            maximo = z;
+    });
+    dialogo[0].style.setProperty("z-index", String(maximo + 2), "important");
+    if ($(contenido).dialog("option", "modal")) {
+        var capa = $(".ui-widget-overlay").last()[0];
+        if (capa)
+            capa.style.setProperty("z-index", String(maximo + 1), "important");
+    }
 }
 
 // ===== AVISO BREVE =====
@@ -268,7 +309,7 @@ function sel_guia_guardar_caja(d, codigo_guia, numero_guia) {
             return;
         }
         if (codigo_guia > 0)
-            aviso_breve("Caja " + d.numero_caja + " asignada a la guía " + numero_guia, d.origen);
+            aviso_breve("Caja " + d.numero_caja + " asignada a la guía " + escapar_html_dsft(numero_guia), d.origen);
         else
             aviso_breve("Caja " + d.numero_caja + " sin guía", d.origen);
         sel_guia_refrescar({
@@ -305,7 +346,7 @@ function sel_guia_guardar_masivo(d, codigo_guia, numero_guia) {
             return;
         }
         if (d.nivel == "factura") {
-            aviso_breve((codigo_guia > 0) ? "Factura asignada a la guía " + numero_guia :
+            aviso_breve((codigo_guia > 0) ? "Factura asignada a la guía " + escapar_html_dsft(numero_guia) :
                 "Guía quitada de la factura", d.origen);
             sel_guia_refrescar({
                 accion: "asignar",
@@ -315,7 +356,7 @@ function sel_guia_guardar_masivo(d, codigo_guia, numero_guia) {
             });
             return;
         }
-        aviso_breve((codigo_guia > 0) ? "Consolidado asignado a la guía " + numero_guia :
+        aviso_breve((codigo_guia > 0) ? "Consolidado asignado a la guía " + escapar_html_dsft(numero_guia) :
             "Guía quitada de todas las cajas", d.origen);
         sel_guia_refrescar({
             accion: "asignar",
@@ -387,7 +428,7 @@ function sel_guia_ejecutar_quitar_una(d, codigo_guia, numero_guia) {
         var cajas = (partes.length > 1) ? parseInt(partes[1]) : 0;
         if (isNaN(cajas))
             cajas = 0;
-        aviso_breve("Guía " + numero_guia + " quitada de " + ((cajas == 1) ? "1 caja" : cajas + " cajas"), d.origen);
+        aviso_breve("Guía " + escapar_html_dsft(numero_guia) + " quitada de " + ((cajas == 1) ? "1 caja" : cajas + " cajas"), d.origen);
         // Mismo refresco que al asignar: grid o detalle, icon-hash y columna G.
         sel_guia_refrescar({
             accion: "asignar",

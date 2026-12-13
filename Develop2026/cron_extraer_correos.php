@@ -6,7 +6,7 @@
 //  BUENA hasta hoy (minimo 2 dias hacia atras, maximo 10).
 //  SOLO extraccion de correos + adjuntos (NO procesa facturas con IA: eso
 //  sigue siendo manual, con revision humana, en otro flujo).
-//
+// 
 //  Corre CADA HORA. Si Gmail falla varios dias seguidos, la siguiente corrida
 //  buena recupera esos dias sola (hasta 10). El solape es seguro: los correos
 //  ya guardados se saltan sin pedirlos a Gmail (consulta IN por IDCORREO) y
@@ -40,9 +40,12 @@ include("funciones_v2.php");
 $link = mysqli_connect($ip_bd, $usuario_bd, $password_bd, $instancia_bd);
 mysqli_query($link, "SET CHARACTER SET utf8");
 
-// Rutas de lock y log (en /tmp: siempre escribible en el hosting).
-$ruta_lock = "/tmp/lock_cron_correos.txt";
+// Log del dia (en /tmp: siempre escribible en el hosting). Ya no hay archivo
+// de lock: el bloqueo es un GET_LOCK de MySQL dentro de
+// extraer_correos_facturas (#073), comun con el EXTRAER manual.
 $ruta_log  = "/tmp/cron_correos_".date("Ymd").".log";
+// Lock de archivo de la version anterior: ya no se usa; si quedo, se borra.
+$ruta_lock_viejo = "/tmp/lock_cron_correos.txt";
 
 // ----------------------------------------------------------------------------
 // Escribe una linea en el log del dia (append) y tambien a stdout (el cron
@@ -89,24 +92,15 @@ function dias_atras_ventana_cron($ruta, $fecha_hoy, $dias_minimo, $dias_maximo, 
     }
 
 // ----------------------------------------------------------------------------
-// LOCK: evita que dos corridas se solapen (importante con corridas horarias).
-// Si el lock tiene menos de 50 minutos, hay otra corrida activa -> salir.
-// Si tiene mas de 50 minutos, se considera huerfano y se continua.
+// BLOQUEO: dos corridas no se solapan (cron con cron, ni cron con el EXTRAER
+// manual). Lo toma extraer_correos_facturas con GET_LOCK en la conexion $link,
+// abierta toda la corrida: si hay otra extraccion en curso devuelve enseguida
+// con $ocupada en true y el cron sale con una linea en el log. Si el proceso
+// muere, MySQL suelta el bloqueo al cerrarse la conexion: no quedan locks
+// huerfanos (#073).
 // ----------------------------------------------------------------------------
-$segundos_lock = 50 * 60; // 50 minutos
-if(file_exists($ruta_lock))
-    {
-    $edad = time() - filemtime($ruta_lock);
-    if($edad < $segundos_lock)
-        {
-        log_cron($ruta_log, "SALTADO: ya hay una corrida activa (lock de ".$edad."s < ".$segundos_lock."s).");
-        exit(0);
-        }
-    log_cron($ruta_log, "AVISO: lock huerfano de ".$edad."s (> ".$segundos_lock."s). Se continua.");
-    }
-
-// Crear/renovar el lock.
-file_put_contents($ruta_lock, date("Y-m-d H:i:s")." pid=".getmypid());
+if(file_exists($ruta_lock_viejo))
+    @unlink($ruta_lock_viejo);
 
 // ----------------------------------------------------------------------------
 // Ventana: desde la fecha de la ultima corrida BUENA hasta hoy, minimo 2 dias
@@ -120,20 +114,36 @@ $dias_atras      = dias_atras_ventana_cron($ruta_ultima_ok, date("Y-m-d"), 2, 10
 $fecha_hasta     = date("Y-m-d");
 $fecha_desde     = date("Y-m-d", strtotime("-".$dias_atras." days"));
 
-// Tiempo maximo de la extraccion: margen bajo el lock de 50 minutos (si una
-// corrida lo pasara, la siguiente tomaria el lock como huerfano).
+// Tiempo maximo de la extraccion: 45 minutos, para terminar antes de la
+// corrida siguiente del cron (que igual saldria por el bloqueo).
 $segundos_maximos_extraccion = 45 * 60;
 
 // ----------------------------------------------------------------------------
-// Extraccion. try/catch/finally para que un fallo NO deje el lock colgado ni
-// mate el cron en silencio.
+// Extraccion. try/catch para que un fallo NO mate el cron en silencio (el
+// bloqueo lo libera extraer_correos_facturas, o MySQL al cerrar la conexion).
 // ----------------------------------------------------------------------------
 $termino_bien   = false;
+$ocupada        = false;
 $inicio_corrida = date("Y-m-d H:i:s");
 try
     {
+    // Si ya hay una extraccion en curso, sale con una sola linea en el log. La
+    // verificacion que manda es el GET_LOCK de extraer_correos_facturas: esto
+    // solo evita dejar un INICIO de una corrida que no va a correr.
+    $resultado_libre = mysqli_query($link, "SELECT IS_FREE_LOCK('dsft_extraccion_correos') AS LIBRE");
+    $fila_libre      = ($resultado_libre) ? mysqli_fetch_assoc($resultado_libre) : null;
+    if($fila_libre && $fila_libre["LIBRE"] !== null && (int)$fila_libre["LIBRE"] == 0)
+        {
+        log_cron($ruta_log, "SALTADO: hay una extraccion en curso (manual o de otra corrida del cron).");
+        exit(0);
+        }
     log_cron($ruta_log, "INICIO extraccion. Rango: ".$fecha_desde." a ".$fecha_hasta." (".$detalle_ventana.").");
-    $resultado = extraer_correos_facturas($fecha_desde, $fecha_hasta, $segundos_maximos_extraccion, $termino_bien);
+    $resultado = extraer_correos_facturas($fecha_desde, $fecha_hasta, $segundos_maximos_extraccion, $termino_bien, $ocupada);
+    if($ocupada)
+        {
+        log_cron($ruta_log, "SALTADO: hay una extraccion en curso (manual o de otra corrida del cron).");
+        exit(0);
+        }
     log_cron($ruta_log, "RESULTADO: ".$resultado);
 
     // Solo una corrida que termino bien mueve la ventana. Se guarda la hora de
@@ -152,12 +162,6 @@ try
 catch(\Throwable $e)
     {
     log_cron($ruta_log, "ERROR FATAL: ".$e->getMessage()." (".$e->getFile().":".$e->getLine().").");
-    }
-finally
-    {
-    // Siempre liberar el lock, haya o no error.
-    if(file_exists($ruta_lock))
-        unlink($ruta_lock);
     }
 
 exit(0);

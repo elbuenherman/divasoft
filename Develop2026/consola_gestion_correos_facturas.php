@@ -11,6 +11,8 @@ $usuario_web = $_SESSION['s_codigo'];
 // Los catalogos de FINCA y CONSOLIDADO, el listado real y el grabado se haran en la fase de funcionalidad.
 $fecha_hoy      = date("Y-m-d");
 $fecha_hora_hoy = date("Y-m-d H:i:s");
+// Titulo de la pestana: css_v4.php lo define recien despues del <title>.
+$titulo_hoja    = "DIVASOFT";
 
 // Las opciones del selector de consolidado ya NO se arman aca: las trae por
 // AJAX opciones_consolidado_filtro_dsft, atadas al rango del calendario. Es la
@@ -29,7 +31,7 @@ $fecha_hora_hoy = date("Y-m-d H:i:s");
 <link href="css/select2.min.css" rel="stylesheet" />
 <script src="js/select2.min.js"></script>
 <!-- JS compartido: aviso breve y selector de guias (asignar y transferir). -->
-<script src="js_comun_dsft.js?v=20261206b"></script>
+<script src="js_comun_dsft.js?v=20261212"></script>
 <style>
 body.metro {
     background-color: #edededff !important;
@@ -369,7 +371,10 @@ function ver_cuerpo_correo(codigo_correo, asunto)
         titulo = titulo + " - " + asunto;
         }
     $("#id_dialog_cuerpo").dialog("option", "title", titulo);
-    $("#id_dialog_cuerpo").html('<iframe src="ver_cuerpo.php?codigo=' + codigo_correo + '" style="width:100%; height:100%; border:none;"></iframe>');
+    // sandbox (#073): el cuerpo lo escribe quien manda el correo; no ejecuta
+    // nada y sus enlaces abren en otra pestana. ver_cuerpo.php manda ademas su
+    // propia politica de aislamiento.
+    $("#id_dialog_cuerpo").html('<iframe src="ver_cuerpo.php?codigo=' + parseInt(codigo_correo, 10) + '" sandbox="allow-popups allow-popups-to-escape-sandbox" style="width:100%; height:100%; border:none;"></iframe>');
     $("#id_dialog_cuerpo").dialog("open");
     }
 
@@ -382,7 +387,7 @@ function ver_adjunto_pdf(codigo_adjunto, nombre_archivo)
         titulo = titulo + ": " + nombre_archivo;
         }
     $("#id_dialog_pdf").dialog("option", "title", titulo);
-    $("#id_dialog_pdf").html('<iframe src="ver_adjunto.php?codigo=' + codigo_adjunto + '" style="width:100%; height:100%; border:none;"></iframe>');
+    $("#id_dialog_pdf").html('<iframe src="ver_adjunto.php?codigo=' + parseInt(codigo_adjunto, 10) + '" style="width:100%; height:100%; border:none;"></iframe>');
     $("#id_dialog_pdf").dialog("open");
     }
 
@@ -406,6 +411,14 @@ function extraer_correos()
         messageBox("Seleccione un rango de fechas");
         return;
         }
+    // Las mismas validaciones que extraer_correos_facturas en el servidor
+    // (#073): desde no posterior a hasta y como mucho 31 dias.
+    var mensaje = valida_rango_extraccion(rango[0], rango[1]);
+    if(mensaje != "OK")
+        {
+        messageBox(mensaje);
+        return;
+        }
     $("#id_dialog_confirma_factura").html(
         "<p>&iquest;Extraer de Gmail los correos del <strong>" + rango[0]
         + "</strong> al <strong>" + rango[1] + "</strong>?</p>");
@@ -425,13 +438,28 @@ function extraer_correos()
                     ejecutar_extraccion_correos(rango[0], rango[1]);
                     }
                 },
-                {
+                { 
                 text: "NO",
                 click: function() { $(this).dialog("close"); }
                 }
             ]
         }); 
     }       
+
+// Validacion del rango de EXTRAER, identica a la del servidor.
+function valida_rango_extraccion(fecha_desde, fecha_hasta)
+    {
+    var desde = new Date(fecha_desde + "T00:00:00Z");
+    var hasta = new Date(fecha_hasta + "T00:00:00Z");
+    if(isNaN(desde.getTime()) || isNaN(hasta.getTime()))
+        return "Por favor seleccione un rango de fechas válido";
+    if(desde > hasta)
+        return "La fecha desde no puede ser posterior a la fecha hasta";
+    var dias = Math.round((hasta - desde) / 86400000) + 1;
+    if(dias > 31)
+        return "El rango para extraer no puede superar 31 días";
+    return "OK";
+    }
 
 function ejecutar_extraccion_correos(fecha_desde, fecha_hasta)
     {
@@ -455,8 +483,8 @@ function ejecutar_extraccion_correos(fecha_desde, fecha_hasta)
                     // no parezca colgado.
                     var html = "";
                     if(p.mensaje)
-                        html += p.mensaje + "<br>";
-                    html += "Procesando dia: " + (p.dia_actual || "...") + "<br>";
+                        html += escapar_html_dsft(p.mensaje) + "<br>";
+                    html += "Procesando dia: " + escapar_html_dsft(p.dia_actual || "...") + "<br>";
                     html += "Correos: " + p.procesados + " procesados<br>";
                     html += "Guardados: " + p.guardados + " | Saltados: " + p.saltados;
                     if(p.total_dias)
@@ -684,8 +712,8 @@ function procesar_factura(codigo_adjunto, nombre_archivo)
     {
     $("#id_dialog_confirma_factura").html(
         "<p>Procesar factura con IA:</p>" +
-        "<p><strong>" + nombre_archivo + "</strong></p>" +
-        "<p>Codigo adjunto: " + codigo_adjunto + "</p>"
+        "<p><strong>" + escapar_html_dsft(nombre_archivo) + "</strong></p>" +
+        "<p>Codigo adjunto: " + parseInt(codigo_adjunto, 10) + "</p>"
         );
     $("#id_dialog_confirma_factura").dialog(
         {
@@ -722,7 +750,7 @@ function ejecutar_procesamiento_factura(codigo_adjunto, nombre_archivo)
                         + hora_inicio_proc.getMinutes().toString().padStart(2,'0') + ":"
                         + hora_inicio_proc.getSeconds().toString().padStart(2,'0');
     $("#id_progreso_extraccion").show().html(
-        "Iniciando procesamiento de " + nombre_archivo + "...<br>"
+        "Iniciando procesamiento de " + escapar_html_dsft(nombre_archivo) + "...<br>"
         + "<span style='font-size:12px; color:#555;'>Inicio: " + hora_inicio_str + "</span>"
         );
     $("#id_espera").show();
@@ -746,7 +774,7 @@ function ejecutar_procesamiento_factura(codigo_adjunto, nombre_archivo)
                               + ahora2.getSeconds().toString().padStart(2,'0');
                     var segs = Math.round((ahora2 - hora_inicio_proc) / 1000);
                     $("#id_progreso_extraccion").html(
-                        (p.mensaje || "Procesando...") + "<br>"
+                        (p.mensaje ? escapar_html_dsft(p.mensaje) : "Procesando...") + "<br>"
                         + "<span style='font-size:12px; color:#555;'>Inicio: "
                         + hora_inicio_str + " | Transcurrido: " + segs
                         + "s | Actualizado: " + hora2 + "</span>"
@@ -758,7 +786,7 @@ function ejecutar_procesamiento_factura(codigo_adjunto, nombre_archivo)
                     global_intervalo_progreso = null;
                     $("#id_progreso_extraccion").hide();
                     $("#id_espera").hide();
-                    var msg = p.mensaje || "Procesamiento completado";
+                    var msg = escapar_html_dsft(p.mensaje || "Procesamiento completado");
                     if(p.codigo_factura > 0)
                         msg += '<br><a href="ver_factura_finca.php?codigo='
                              + p.codigo_factura
@@ -772,7 +800,7 @@ function ejecutar_procesamiento_factura(codigo_adjunto, nombre_archivo)
                     global_intervalo_progreso = null;
                     $("#id_progreso_extraccion").hide();
                     $("#id_espera").hide();
-                    messageBox("Error: " + (p.mensaje || "Error desconocido"));
+                    messageBox("Error: " + escapar_html_dsft(p.mensaje || "Error desconocido"));
                     actualiza_listado();
                     }
                 }

@@ -10,6 +10,8 @@ $usuario_web = $_SESSION['s_codigo'];
 
 $fecha_hoy      = date("Y-m-d");
 $fecha_hora_hoy = date("Y-m-d H:i:s");
+// El <title> lo usa antes de incluir css_v4.php (que tambien lo define).
+$titulo_hoja    = "DIVASOFT";
 
 // Conectar a la BD para leer la cabecera del invoice y los catalogos inline.
 $link = mysqli_connect($ip_bd, $usuario_bd, $password_bd, $instancia_bd);
@@ -92,7 +94,7 @@ textarea, input[type="text"] {
 .ui-dialog { overflow: visible !important; }
 .ui-dialog .ui-dialog-content { overflow: visible !important; }
 
-/* Header del invoice. */
+/* Header del invoice. */ 
 .invoice_wrap {
     max-width: 1150px;
     margin: 15px 0 15px 5px;
@@ -228,10 +230,11 @@ $(document).on("click", ".celda_editable_fc", function()
 
     var valor_actual = td.text().trim();
     var alinear      = (td.hasClass("celda_cm_fc") || td.data("campo") == "PRECIOUNITARIO") ? "right" : "left";
-    var input = '<input type="text" value="' + valor_actual
-        + '" data-orig="' + valor_actual
-        + '" style="width:90%; font-size:11px; text-align:' + alinear + ';">';
-    td.html(input);
+    // El valor se pone con .val() y .attr(), no dentro del HTML: una variedad
+    // con comillas o "<" rompia el input o se interpretaba como HTML (#073).
+    var input = $('<input type="text" style="width:90%; font-size:11px;">');
+    input.css("text-align", alinear).val(valor_actual).attr("data-orig", valor_actual);
+    td.empty().append(input);
     td.find("input").focus().select();
     });
 
@@ -423,14 +426,16 @@ $(document).ready(function()
         dropdownParent: $("#id_dialog_agregar_cobro")
         });
 
-    flatpickr_shipdate = flatpickr("#id_fechainvoice",
+    // SHIP DATE = fecha de vuelo del invoice (FECHAVUELO), la que muestran el
+    // Excel y el PDF. FECHAINVOICE es la fecha de creacion y no se edita.
+    flatpickr_shipdate = flatpickr("#id_fechavuelo",
         {
         dateFormat: "Y-m-d",
         locale: "es",
         allowInput: false,
         onChange: function(selectedDates, dateStr, instance)
             {
-            guardar_cabecera("FECHAINVOICE", dateStr);
+            guardar_cabecera("FECHAVUELO", dateStr);
             }
         });
 
@@ -475,7 +480,7 @@ $(document).ready(function()
                         onblur="guardar_cabecera('NUMEROINVOICE', this.value);" />
                 </div>
                 <div><span class="etq">SHIP DATE:</span>
-                    <input type="text" id="id_fechainvoice" value="<?php echo $ship_date; ?>"
+                    <input type="text" id="id_fechavuelo" value="<?php echo $ship_date; ?>"
                         style="width:150px; background:#fff; cursor:pointer;" placeholder="Click para fecha" />
                 </div>
             </div>

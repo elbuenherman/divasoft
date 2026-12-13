@@ -1,0 +1,174 @@
+/* ============================================================================
+   inicio/inicio.css - Entrada a DivaSOFT 2.0 (login.php, #076).
+   Mismo estilo que divaflor.com: colores, tipografias locales (Bad Script,
+   Playfair Display, Open Sans) y las cuatro fotos del slider de la portada.
+   ============================================================================ */
+@font-face { font-family: 'Bad Script'; font-style: normal; font-weight: 400; font-display: swap; src: url(fuentes/bad-script-latin-400-normal.woff2) format('woff2'); }
+@font-face { font-family: 'Playfair Display'; font-style: normal; font-weight: 400; font-display: swap; src: url(fuentes/playfair-display-latin-400-normal.woff2) format('woff2'); }
+@font-face { font-family: 'Playfair Display'; font-style: normal; font-weight: 700; font-display: swap; src: url(fuentes/playfair-display-latin-700-normal.woff2) format('woff2'); }
+@font-face { font-family: 'Open Sans'; font-style: normal; font-weight: 300; font-display: swap; src: url(fuentes/open-sans-latin-300-normal.woff2) format('woff2'); }
+@font-face { font-family: 'Open Sans'; font-style: normal; font-weight: 400; font-display: swap; src: url(fuentes/open-sans-latin-400-normal.woff2) format('woff2'); }
+@font-face { font-family: 'Open Sans'; font-style: normal; font-weight: 600; font-display: swap; src: url(fuentes/open-sans-latin-600-normal.woff2) format('woff2'); }
+@font-face { font-family: 'Open Sans'; font-style: normal; font-weight: 700; font-display: swap; src: url(fuentes/open-sans-latin-700-normal.woff2) format('woff2'); }
+
+:root {
+    --rojo: #cb333b;
+    --rojo-oscuro: #a8272e;
+    --titulos: #1b1b1b;
+    --script: 'Bad Script', cursive;
+    --titulo: 'Playfair Display', Georgia, serif;
+    --cuerpo: 'Open Sans', Arial, sans-serif;
+    --margen: 4%;
+    }
+*, *::before, *::after { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+    font-family: var(--cuerpo);
+    background: #2a2223;
+    color: #fff;
+    -webkit-font-smoothing: antialiased;
+    overflow: hidden;
+    }
+
+/* ------------------------- Portada con el slider ------------------------- */
+.inicio { position: relative; height: 100vh; height: 100dvh; min-height: 560px; overflow: hidden; }
+.slide { position: absolute; inset: 0; opacity: 0; visibility: hidden; transition: opacity 1.2s ease, visibility 0s linear 1.2s; }
+.slide.activo { opacity: 1; visibility: visible; transition: opacity 1.2s ease; }
+.slide img { width: 100%; height: 100%; object-fit: cover; display: block; transform-origin: 70% 40%; }
+.slide.activo img { animation: acercar 9s ease-out forwards; }
+@keyframes acercar { from { transform: scale(1); } to { transform: scale(1.07); } }
+.velo {
+    position: absolute; inset: 0; z-index: 1;
+    background:
+        linear-gradient(180deg, rgba(0,0,0,.30) 0%, rgba(0,0,0,0) 22%),
+        linear-gradient(0deg, rgba(0,0,0,.24) 0%, rgba(0,0,0,0) 18%),
+        linear-gradient(90deg, rgba(0,0,0,.42), rgba(0,0,0,.08) 70%);
+    transition: background-color .6s ease;
+    }
+.inicio.con-ingreso .velo { background-color: rgba(0,0,0,.22); }
+
+.cabecera {
+    position: absolute; top: 0; left: 0; right: 0; z-index: 5;
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 34px var(--margen);
+    }
+.logo { height: 68px; width: auto; display: block; }
+.enlace-sitio {
+    color: #fff; text-decoration: none; font-size: 12px; font-weight: 700;
+    letter-spacing: .14em; text-transform: uppercase; opacity: .9;
+    padding-bottom: 3px; border-bottom: 1px solid transparent;
+    transition: opacity .2s, border-color .2s;
+    }
+.enlace-sitio:hover { opacity: 1; border-color: #fff; }
+
+.texto {
+    position: absolute; z-index: 4; left: var(--margen); top: 50%; max-width: 760px;
+    transform: translateY(-50%);
+    transition: opacity .5s ease, transform .5s ease;
+    }
+.inicio.con-ingreso .texto { opacity: 0; transform: translateY(calc(-50% - 24px)); pointer-events: none; }
+.texto > * { opacity: 0; animation: aparecer .9s ease forwards; }
+.texto > :nth-child(2) { animation-delay: .15s; }
+.texto > :nth-child(3) { animation-delay: .3s; }
+.texto > :nth-child(4) { animation-delay: .45s; }
+@keyframes aparecer { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: none; } }
+.subtitulo { font-family: var(--script); font-size: 40px; line-height: 1.2; margin: 0 0 4px; }
+.titulo { font-family: var(--titulo); font-weight: 400; font-size: 54px; line-height: 1.08; margin: 0 0 18px; }
+.lugar { font-size: 12px; font-weight: 600; letter-spacing: .3em; text-transform: uppercase; margin: 0 0 44px; opacity: .92; }
+
+.boton {
+    display: inline-block; font-family: var(--cuerpo); font-size: 10px; font-weight: 700;
+    letter-spacing: .14em; text-transform: uppercase; cursor: pointer;
+    border: 1px solid transparent; background: none;
+    }
+.boton-claro { border-color: #fff; color: #fff; padding: 21px 39px; transition: background .25s, color .25s; }
+.boton-claro:hover { background: #fff; color: var(--titulos); }
+
+.puntos { position: absolute; bottom: 34px; left: 0; right: 0; z-index: 4; display: flex; justify-content: center; gap: 10px; }
+.puntos button { width: 10px; height: 10px; border-radius: 50%; border: 1px solid #fff; background: transparent; padding: 0; cursor: pointer; }
+.puntos button.activo { background: #fff; }
+.firma { position: absolute; right: var(--margen); bottom: 30px; z-index: 4; font-size: 11px; letter-spacing: .08em; opacity: .75; }
+
+/* -------------------------------- Ingreso -------------------------------- */
+.panel-ingreso {
+    position: absolute; inset: 0; z-index: 6; display: flex; align-items: center;
+    padding-left: var(--margen); visibility: hidden;
+    }
+.inicio.con-ingreso .panel-ingreso { visibility: visible; }
+.tarjeta {
+    position: relative; width: 410px; max-width: calc(100vw - 32px);
+    padding: 46px 42px 30px; border-radius: 18px; color: #fff;
+    background: rgba(24,16,18,.42);
+    -webkit-backdrop-filter: blur(18px) saturate(140%);
+    backdrop-filter: blur(18px) saturate(140%);
+    border: 1px solid rgba(255,255,255,.28);
+    box-shadow: 0 30px 80px rgba(0,0,0,.35);
+    opacity: 0; transform: translateY(28px) scale(.97);
+    transition: opacity .5s ease .1s, transform .55s cubic-bezier(.2,.8,.2,1) .1s;
+    }
+.inicio.con-ingreso .tarjeta { opacity: 1; transform: none; }
+.cerrar {
+    position: absolute; top: 14px; right: 16px; width: 34px; height: 34px; border-radius: 50%;
+    border: 0; background: rgba(255,255,255,.12); color: #fff; font-size: 20px; line-height: 1;
+    cursor: pointer; transition: background .2s;
+    }
+.cerrar:hover { background: rgba(255,255,255,.25); }
+.tarjeta-script { font-family: var(--script); font-size: 30px; line-height: 1.2; margin: 0; }
+.tarjeta-titulo { font-family: var(--titulo); font-weight: 400; font-size: 30px; line-height: 1.15; margin: 0 0 26px; }
+.error {
+    display: none; background: rgba(203,51,59,.92); color: #fff; font-size: 13px;
+    padding: 10px 14px; border-radius: 10px; margin: -8px 0 18px;
+    }
+.con-error .error { display: block; }
+.campo { display: block; position: relative; margin-bottom: 18px; }
+.etiqueta { display: block; font-size: 10px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; margin-bottom: 8px; opacity: .9; }
+.entrada {
+    width: 100%; font-family: var(--cuerpo); font-size: 15px; color: #fff;
+    background: rgba(255,255,255,.12); border: 1px solid rgba(255,255,255,.38);
+    border-radius: 10px; padding: 14px 16px; outline: none;
+    transition: border-color .2s, background-color .2s, box-shadow .2s;
+    }
+.entrada::placeholder { color: rgba(255,255,255,.55); }
+.entrada:focus { border-color: #fff; background: rgba(255,255,255,.18); box-shadow: 0 0 0 4px rgba(255,255,255,.12); }
+.con-ojo .entrada { padding-right: 50px; }
+.ver-clave {
+    position: absolute; right: 8px; bottom: 8px; width: 36px; height: 34px; border: 0;
+    background: none; color: rgba(255,255,255,.8); cursor: pointer; padding: 6px;
+    }
+.ver-clave:hover { color: #fff; }
+.ver-clave svg { width: 22px; height: 22px; display: block; margin: auto; }
+.aviso-mayus { display: none; font-size: 12px; color: #ffd7d9; margin: -8px 0 14px; }
+.boton-rojo {
+    width: 100%; margin-top: 8px; padding: 18px; border-radius: 10px; font-size: 11px;
+    background: var(--rojo); color: #fff; transition: background .2s, transform .1s;
+    }
+.boton-rojo:hover { background: var(--rojo-oscuro); }
+.boton-rojo:active { transform: translateY(1px); }
+.boton-rojo[disabled] { opacity: .75; cursor: wait; }
+.tarjeta-pie { text-align: center; font-size: 11px; letter-spacing: .06em; opacity: .7; margin: 22px 0 0; }
+.sacudir { animation: sacudir .45s ease; }
+@keyframes sacudir {
+    10%, 90% { transform: translateX(-2px); }
+    20%, 80% { transform: translateX(4px); }
+    30%, 50%, 70% { transform: translateX(-8px); }
+    40%, 60% { transform: translateX(8px); }
+    }
+
+/* -------------------------------- Celular -------------------------------- */
+@media (max-width: 760px) {
+    :root { --margen: 20px; }
+    .cabecera { padding: 22px var(--margen); }
+    .logo { height: 50px; }
+    .enlace-sitio { font-size: 10px; }
+    .texto { right: var(--margen); }
+    .subtitulo { font-size: 30px; }
+    .titulo { font-size: 34px; }
+    .lugar { font-size: 10px; letter-spacing: .22em; margin-bottom: 32px; }
+    .panel-ingreso { padding: 0 16px; justify-content: center; }
+    .tarjeta { padding: 42px 24px 24px; }
+    .firma { display: none; }
+    }
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+    .texto > * { opacity: 1; }
+    }
