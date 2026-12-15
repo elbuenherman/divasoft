@@ -1235,8 +1235,8 @@ function gmail_llamada_dsft($service, $paso, $parametro1, $parametro2 = "")
             }
         }
     }
-  
-      
+   
+       
 // Lee un error de la API de Gmail: codigo HTTP, reason y message (en una sola
 // linea, sin el JSON completo que trae getMessage()). Retorna true si es
 // "cuota excedida": 403 rateLimitExceeded / userRateLimitExceeded, o 429.
@@ -4417,13 +4417,16 @@ function detalle_consolidado_dsft($codigo_consolidado)
         // la finca sugerida por el nombre y el RUC leidos (ver
         // finca_sugerida_dsft). El motivo va en el title de esa opcion: Select2
         // muestra el title de la opcion elegida al pasar el mouse por el
-        // selector, asi se ve solo mientras siga elegida la sugerida.
+        // selector, asi se ve solo mientras siga elegida la sugerida. Sin
+        // sugerencia porque una regla dio varias fincas ("Sin sugerencia:
+        // ..."), va en el title de "-- CONFIRMAR FINCA --", que es la elegida.
         $motivo_finca = "";
         if($codigo_finca == 0)
             $codigo_finca = finca_sugerida_dsft($ff["FINCA"], $ff["RUCFINCA"], $motivo_finca);
         $titulo_finca = ($motivo_finca != "") ? ' title="'.htmlspecialchars($motivo_finca, ENT_QUOTES, "UTF-8").'"' : '';
 
         // Pre-seleccionar la finca actual en las opciones del select.
+        $titulo_sin_finca = "";
         if($codigo_finca > 0)
             $opciones_seleccionadas = str_replace(
                 'value="'.$codigo_finca.'"',
@@ -4431,7 +4434,10 @@ function detalle_consolidado_dsft($codigo_consolidado)
                 $opciones_fincas
                 );
         else
+            {
             $opciones_seleccionadas = $opciones_fincas;
+            $titulo_sin_finca       = $titulo_finca;
+            }
 
         // Boton confirmar/cambiar segun si ya tiene CODIGOFINCA persistida.
         // CODIGOFINCA > 0  -> "Cambiar" verde
@@ -4553,7 +4559,7 @@ function detalle_consolidado_dsft($codigo_consolidado)
         $html .= '</span>';
         $html .= '<span style="display:inline-flex; align-items:center; gap:4px; white-space:nowrap;">Finca:';
         $html .= '<select id="id_select_finca_'.$codigo_ff.'" style="width:220px; font-size:11px;">';
-        $html .= '<option value="0">-- CONFIRMAR FINCA --</option>';
+        $html .= '<option value="0"'.$titulo_sin_finca.'>-- CONFIRMAR FINCA --</option>';
         $html .= $opciones_seleccionadas;
         $html .= '</select>';
         $html .= '<button type="button" id="id_btn_finca_'.$codigo_ff.'" onclick="confirmar_finca('.$codigo_ff.');" style="font-size:11px; padding:2px 8px; background:'.$btn_color.'; color:#fff; border:none; border-radius:3px; cursor:pointer;">'.$btn_texto.'</button>';
@@ -7183,10 +7189,12 @@ function confirmar_tipo_producto_dsft($codigo_ff, $codigo_tipo)
 //   4. Nombre exacto: el nombre o el nombre comercial de una sola finca es el
 //      nombre leido (normalizar_nombre_finca_dsft en los dos lados).
 // Los RUC, los leidos y los del catalogo, pasan por ruc_normalizado_dsft. En
-// $motivo deja el texto del title del selector ("Sugerida por ..."); 0 y
-// $motivo vacio si ninguna regla da una sola finca. Solo pre-selecciona: no
-// graba nada. Los datos se leen una vez por pedido (datos_finca_sugerida_dsft
-// y rucs_nombres_relacionados_dsft).
+// $motivo deja el texto del title del selector: "Sugerida por ..." si hay
+// finca. Si no la hay (devuelve 0) y alguna regla dio varias fincas, "Sin
+// sugerencia: ..." con las fincas de la primera de esas reglas
+// (motivo_empate_fincas_dsft); si ninguna dio varias, vacio. Solo
+// pre-selecciona: no graba nada. Los datos se leen una vez por pedido
+// (datos_finca_sugerida_dsft y rucs_nombres_relacionados_dsft).
 function finca_sugerida_dsft($texto_finca, $ruc, &$motivo)
     {
     $motivo = "";
@@ -7198,7 +7206,8 @@ function finca_sugerida_dsft($texto_finca, $ruc, &$motivo)
     if($datos === false)
         return 0;
 
-    // 1. Nombre relacionado.
+    // 1. Nombre relacionado (una clave tiene una sola relacion: nunca da
+    // varias fincas).
     $clave = clave_texto_finca_dsft($nombre);
     if($clave != "" && isset($datos["RELACIONES"][$clave]))
         {
@@ -7206,15 +7215,19 @@ function finca_sugerida_dsft($texto_finca, $ruc, &$motivo)
         return $datos["RELACIONES"][$clave];
         }
 
+    // Motivo de la primera regla que da varias fincas, por si ninguna sugiere.
+    $empate = "";
     if($ruc != "")
         {
         // 2. RUC de un nombre relacionado.
-        $codigo = finca_unica_dsft(rucs_nombres_relacionados_dsft(), $ruc);
+        $rucs_relacionados = rucs_nombres_relacionados_dsft();
+        $codigo = finca_unica_dsft($rucs_relacionados, $ruc);
         if($codigo > 0)
             {
             $motivo = "Sugerida por RUC de un nombre relacionado";
             return $codigo;
             }
+        $empate = motivo_empate_fincas_dsft("RUC", $rucs_relacionados, $ruc, $datos["NOMBRES"]);
         // 3. RUC del catalogo.
         $codigo = finca_unica_dsft($datos["RUCCATALOGO"], $ruc);
         if($codigo > 0)
@@ -7222,6 +7235,8 @@ function finca_sugerida_dsft($texto_finca, $ruc, &$motivo)
             $motivo = "Sugerida por RUC del catálogo";
             return $codigo;
             }
+        if($empate == "")
+            $empate = motivo_empate_fincas_dsft("RUC", $datos["RUCCATALOGO"], $ruc, $datos["NOMBRES"]);
         }
 
     // 4. Nombre exacto.
@@ -7231,7 +7246,38 @@ function finca_sugerida_dsft($texto_finca, $ruc, &$motivo)
         $motivo = "Sugerida por nombre exacto";
         return $codigo;
         }
+    if($empate == "" && $nombre != "")
+        $empate = motivo_empate_fincas_dsft("nombre", $datos["NOMBREEXACTO"], $nombre, $datos["NOMBRES"]);
+    $motivo = $empate;
     return 0;
+    }
+
+// Motivo del title cuando una regla de finca_sugerida_dsft da varias fincas
+// ($mapa[$clave] con mas de una), con el nombre y el codigo de cada una, por
+// nombre y, a igual nombre, por codigo:
+//   "Sin sugerencia: el nombre coincide con N fincas del catálogo (A (12), B (45))"
+//   "Sin sugerencia: el RUC coincide con N fincas (A (12), B (45))"
+// "" si la regla da una finca o ninguna.
+//   $que:     "nombre" (regla 4) o "RUC" (reglas 2 y 3).
+//   $nombres: codigo => nombre de la finca (datos_finca_sugerida_dsft).
+function motivo_empate_fincas_dsft($que, $mapa, $clave, $nombres)
+    {
+    if(!is_array($mapa) || !isset($mapa[$clave]) || count($mapa[$clave]) < 2)
+        return "";
+    $codigos        = array_values($mapa[$clave]);
+    $total          = count($codigos);
+    $nombres_empate = array();
+    for($i=1; $i<=$total; $i++)
+        $nombres_empate[] = $nombres[$codigos[$i-1]];
+    array_multisort($nombres_empate, SORT_STRING, $codigos, SORT_NUMERIC);
+    $lista = array();
+    for($i=1; $i<=$total; $i++)
+        $lista[] = $nombres_empate[$i-1]." (".$codigos[$i-1].")";
+    if($que == "nombre")
+        $texto = "el nombre coincide con ".$total." fincas del catálogo";
+    else
+        $texto = "el RUC coincide con ".$total." fincas";
+    return "Sin sugerencia: ".$texto." (".implode(", ", $lista).")";
     }
 
 // Codigo de la finca si $mapa[$clave] ({codigo => codigo}) tiene una sola; si
@@ -7252,6 +7298,8 @@ function finca_unica_dsft($mapa, $clave)
 //   RUCCATALOGO:  RUC => {codigo => codigo} de las fincas con ese RUC.
 //   NOMBREEXACTO: nombre normalizado => {codigo => codigo}, por nombre o por
 //                 nombre comercial.
+//   NOMBRES:      codigo => nombre de la finca, para el motivo "Sin
+//                 sugerencia: ..." (motivo_empate_fincas_dsft).
 // false si falla una consulta.
 function datos_finca_sugerida_dsft()
     {
@@ -7267,7 +7315,7 @@ function datos_finca_sugerida_dsft()
         return $datos;
         }
 
-    $datos = array("RELACIONES" => array(), "RUCCATALOGO" => array(), "NOMBREEXACTO" => array());
+    $datos = array("RELACIONES" => array(), "RUCCATALOGO" => array(), "NOMBREEXACTO" => array(), "NOMBRES" => array());
     $claves       = array_keys($relaciones);
     $total_claves = count($claves);
     for($i=1; $i<=$total_claves; $i++)
@@ -7283,6 +7331,7 @@ function datos_finca_sugerida_dsft()
         {
         $finca  = $fincas[$codigos[$i-1]];
         $codigo = (int)$finca["CODIGO"];
+        $datos["NOMBRES"][$codigo] = $finca["NOMBRE"];
         if($finca["RUC"] != "")
             $datos["RUCCATALOGO"][$finca["RUC"]][$codigo] = $codigo;
         $nombre = normalizar_nombre_finca_dsft($finca["NOMBRE"]);
@@ -7406,8 +7455,9 @@ function render_quitar_confirmado_dsft($que, $codigo_ff, $activo)
 // Quita la finca confirmada de una factura: CODIGOFINCA vuelve a NULL y la
 // factura queda como recien leida. Graba el usuario y la fecha de la
 // modificacion. Devuelve "OK|<finca sugerida>|<motivo>" (la del auto-match,
-// finca_sugerida_dsft; 0 y sin motivo si no hay) para que la cabecera vuelva a
-// pre-seleccionarla con el boton rojo Confirmar y su title.
+// finca_sugerida_dsft; si no hay, 0 con el motivo "Sin sugerencia: ..." o sin
+// motivo) para que la cabecera vuelva a pre-seleccionarla con el boton rojo
+// Confirmar y su title.
 function quitar_finca_factura_dsft($codigo_ff, $codigo_usuario)
     {
     global $link;
@@ -13199,12 +13249,25 @@ function nombres_leidos_fincas_dsft()
     global $link;
     mysqli_report(MYSQLI_REPORT_OFF);
 
+    // MySQL agrupa y cuenta: una fila por cada FINCA y RUCFINCA distintos, con
+    // cuantas facturas los tienen (lee el indice idx_finca_ruc, no la tabla).
+    // Agrupa por el texto exacto, byte a byte (CAST AS BINARY): con la
+    // intercalacion de la columna, "Rosas" y "ROSAS" o "VALLE" y "VALLÉ"
+    // caerian en un solo grupo, y aca se juntan en PHP como siempre
+    // (normalizar_nombre_finca_dsft). CAST AS BINARY sirve con cualquier juego
+    // de caracteres de la columna; MIN() devuelve el texto del grupo, que es
+    // uno solo. Ordenado por la primera factura de cada grupo: los nombres y
+    // los RUC leidos del title quedan en el orden en que aparecieron, igual
+    // que leyendo factura por factura.
     $sql = "SELECT
-        FINCA AS FINCA,
-        RUCFINCA AS RUCFINCA
+        MIN(FINCA) AS FINCA,
+        MIN(RUCFINCA) AS RUCFINCA,
+        COUNT(*) AS FACTURAS
         FROM factura_finca
         WHERE FINCA IS NOT NULL
-          AND TRIM(FINCA) <> ''";
+          AND TRIM(FINCA) <> ''
+        GROUP BY CAST(FINCA AS BINARY), CAST(RUCFINCA AS BINARY)
+        ORDER BY MIN(CODIGO)";
     $resultado = mysqli_query($link, $sql);
     if(!$resultado)
         return false;
@@ -13213,25 +13276,26 @@ function nombres_leidos_fincas_dsft()
     $total   = mysqli_num_rows($resultado);
     for($i=1; $i<=$total; $i++)
         {
-        $fila   = mysqli_fetch_assoc($resultado);
-        $nombre = normalizar_nombre_finca_dsft($fila["FINCA"]);
+        $fila     = mysqli_fetch_assoc($resultado);
+        $facturas = (int)$fila["FACTURAS"];
+        $nombre   = normalizar_nombre_finca_dsft($fila["FINCA"]);
         if($nombre == "")
             continue;
         if(!isset($nombres[$nombre]))
             $nombres[$nombre] = array("FACTURAS" => 0, "RUCSVALIDOS" => array(), "RUCSLEIDOS" => array());
-        $nombres[$nombre]["FACTURAS"]++;
+        $nombres[$nombre]["FACTURAS"] += $facturas;
         $leido = trim(utf8_valido_dsft((string)$fila["RUCFINCA"]));
         if($leido == "")
             continue;
         if(!isset($nombres[$nombre]["RUCSLEIDOS"][$leido]))
             $nombres[$nombre]["RUCSLEIDOS"][$leido] = 0;
-        $nombres[$nombre]["RUCSLEIDOS"][$leido]++;
+        $nombres[$nombre]["RUCSLEIDOS"][$leido] += $facturas;
         $ruc = ruc_normalizado_dsft($leido);
         if($ruc == "")
             continue;
         if(!isset($nombres[$nombre]["RUCSVALIDOS"][$ruc]))
             $nombres[$nombre]["RUCSVALIDOS"][$ruc] = 0;
-        $nombres[$nombre]["RUCSVALIDOS"][$ruc]++;
+        $nombres[$nombre]["RUCSVALIDOS"][$ruc] += $facturas;
         }
 
     // RUC mas leido (a igual cantidad, el menor, para que no cambie entre cargas).

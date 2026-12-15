@@ -1,0 +1,163 @@
+/* ============================================================================
+   inicio/home.css - Fondo del home y paso desde el ingreso (#076 complementos
+   1 y 2).  El home muestra de fondo la misma foto con la que se ingreso
+   (home.php la toma de la cookie divasoft_slide), muy difuminada y casi
+   blanca, para que el cambio a las demas pantallas (blancas) no sea brusco.
+   Al ingresar, la tarjeta se desvanece, la foto se va difuminando hasta
+   quedar de fondo y baja la barra del menu (2,4 s). Con "Reducir movimiento"
+   activado en la computadora tambien hay transicion, pero sin movimientos:
+   solo desvanecido y difuminado (como hace Apple con esa opcion).
+   Transicion entre paginas: Chrome, Edge y Safari 18.2 o superior; en los
+   demas navegadores el home aparece como siempre.
+   Solo lo carga home.php: las demas paginas quedan igual.
+   ============================================================================ */
+
+@view-transition {
+    navigation: auto;
+}
+
+html {
+    background: #ffffff;
+}
+
+body.metro {
+    background: transparent;
+}
+
+
+/* ------------------------- Foto de fondo difuminada ------------------------ */
+
+.fondo-home {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: -1;
+    overflow: hidden;
+    pointer-events: none;
+    view-transition-name: fondo;
+}
+
+
+/* La foto sobresale 100px por cada lado: el difuminado aclara los bordes de
+   la imagen y asi esos bordes quedan fuera de la pantalla. (max-width: el
+   CSS de Metro limita todas las imagenes al 100%.) */
+
+.fondo-home img {
+    position: absolute;
+    top: -100px;
+    left: -100px;
+    width: calc(100% + 200px);
+    height: calc(100% + 200px);
+    max-width: none;
+    object-fit: cover;
+    display: block;
+    filter: blur(40px) saturate(1.2) brightness(1.15);
+}
+
+.fondo-home:after {
+    content: "";
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    background: rgba(255, 255, 255, .74);
+}
+
+.barra-home {
+    view-transition-name: barra;
+}
+
+
+/* ------------------------ Paso desde login.php ----------------------------- */
+
+
+/* La foto: la nitida (con la tarjeta ya yendose) se difumina y se funde con
+   la del fondo (2,4 s). La tarjeta: se desvanece y se aleja (0,9 s). La barra
+   del menu: baja desde arriba al final (solo si no estaba en la pagina
+   anterior). */
+
+::view-transition-old(fondo),
+::view-transition-new(fondo) {
+    animation: 2.4s cubic-bezier(.45, .05, .25, 1) both;
+    mix-blend-mode: plus-lighter;
+}
+
+::view-transition-old(fondo) {
+    animation-name: vt-desenfocar;
+}
+
+::view-transition-new(fondo) {
+    animation-name: vt-aparecer;
+}
+
+::view-transition-group(tarjeta) {
+    animation: vt-desvanecer .9s ease-in both;
+}
+
+::view-transition-old(tarjeta) {
+    animation: vt-alejar .9s ease-in both;
+}
+
+::view-transition-new(barra):only-child {
+    animation: vt-bajar 1.4s cubic-bezier(.2, .8, .2, 1) 1s both;
+}
+
+
+/* Con "Reducir movimiento" activado: la misma transicion, sin movimientos
+   (la tarjeta solo se desvanece y la barra aparece sin bajar). */
+
+@media (prefers-reduced-motion: reduce) {
+     ::view-transition-old(tarjeta) {
+        animation: none;
+    }
+     ::view-transition-new(barra):only-child {
+        animation-name: vt-aparecer;
+    }
+}
+
+@keyframes vt-desenfocar {
+    from {
+        opacity: 1;
+        filter: blur(0);
+    }
+    to {
+        opacity: 0;
+        filter: blur(40px);
+    }
+}
+
+@keyframes vt-aparecer {
+    from {
+        opacity: 0;
+    }
+    to {
+        opacity: 1;
+    }
+}
+
+@keyframes vt-desvanecer {
+    to {
+        opacity: 0;
+    }
+}
+
+@keyframes vt-alejar {
+    to {
+        transform: scale(.96);
+        filter: blur(4px);
+    }
+}
+
+@keyframes vt-bajar {
+    from {
+        opacity: 0;
+        transform: translateY(-100%);
+    }
+    to {
+        opacity: 1;
+        transform: none;
+    }
+}

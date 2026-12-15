@@ -164,7 +164,7 @@ textarea, input[type="text"] {
     top: 0;
     z-index: 5;   
     }     
-.grid_consolidados thead th {
+.grid_consolidados thead th {  
     font-size: 11px;
     padding: 8px 5px;        
     text-align: center;
@@ -1978,7 +1978,9 @@ function quitar_finca_factura(codigo_ff)
                 return;
                 }
             cabecera_sin_confirmar("finca", codigo_ff, parseInt(partes[1]) || 0);
-            titulo_finca_sugerida(codigo_ff, (partes.length > 2) ? partes[2] : "");
+            // OK|<codigo>|<motivo>: solo los dos primeros "|" separan; el
+            // motivo puede traer "|" en el nombre de una finca.
+            titulo_finca_sugerida(codigo_ff, partes.slice(2).join("|"));
             aviso_breve("Finca quitada", $("#id_btn_finca_" + codigo_ff)[0]);
             // La F del listado.
             actualizar_pendientes_consolidado(global_codigo_seleccionado);
