@@ -163,7 +163,7 @@ textarea, input[type="text"] {
     position: sticky;  
     top: 0;
     z-index: 5;   
-    }     
+    }      
 .grid_consolidados thead th {  
     font-size: 11px;
     padding: 8px 5px;        
@@ -2356,6 +2356,123 @@ function url_packing_guia(codigo_packing, formato)
         + "&parametro2=" + formato;
     }
 
+// ===== Envio del packing por correo (#082) =====
+// Sobre de ULTIMO PACKING (celda_ultimo_packing_dsft, con el codigo en
+// data-codigo): SI / NO con los dos correos (marcacion y truck) y el aviso de
+// modo prueba; SI envia el PDF guardado. Mientras envia, no se puede volver a
+// apretar.
+var global_enviando_correo_packing = false;
+var global_packing_a_enviar        = 0;
+
+function html_envio_correo_packing(datos)
+    {
+    var html = "";
+    if(parseInt(datos.MODOPRUEBA) == 1)
+        html += '<p style="margin: 0 0 8px; color: #e65100; font-weight: bold;">MODO PRUEBA: se enviará solo a ' + escapar_html_dsft(datos.CORREOPRUEBA) + '</p>';
+    html += '<p style="margin: 0 0 6px;">' + (datos.CORREOS.length == 1 ? "Un correo:" : datos.CORREOS.length + " correos aparte:") + '</p>';
+    for(var i=1; i<=datos.CORREOS.length; i++)
+        {
+        var correo = datos.CORREOS[i-1];
+        html += '<p style="margin: 0 0 6px; padding-left: 10px;"><strong>' + escapar_html_dsft(correo.ETIQUETA) + ':</strong> ' + escapar_html_dsft(correo.DESTINATARIOS.join(", ")) + '</p>';
+        if(correo.DESCARTADOS.length > 0)
+            html += '<p style="margin: 0 0 6px; padding-left: 10px; color: #c62828; font-size: 12px;">No son correos válidos y no se usan: ' + escapar_html_dsft(correo.DESCARTADOS.join(", ")) + '</p>';
+        }
+    for(var i=1; i<=datos.NOTAS.length; i++)
+        {
+        html += '<p style="margin: 0 0 6px; color: #8a4b00; font-size: 12px;">' + escapar_html_dsft(datos.NOTAS[i-1]) + '.</p>';
+        }
+    html += '<p style="margin: 0 0 6px;"><strong>Asunto:</strong> ' + escapar_html_dsft(datos.ASUNTO) + '</p>';
+    html += '<p style="margin: 0 0 10px;"><strong>Archivo:</strong> ' + escapar_html_dsft(datos.ARCHIVO) + '</p>';
+    html += '<p style="margin: 0;">¿Enviar el packing por correo?</p>';
+    return html;
+    }
+
+function preparar_envio_packing(codigo_packing)
+    {
+    if(global_enviando_correo_packing)
+        return;
+    $("#id_espera").show();
+    var url = "funciones_ajax.php?funcion=preparar_envio_packing_dsft&parametro1=" + parseInt(codigo_packing);
+    var obj_ajax = $.get(url, function(data, status){;});
+    obj_ajax.success(function(data, status)
+        {
+        $("#id_espera").hide();
+        var datos = null;
+        try
+            {
+            datos = JSON.parse(data);
+            }
+        catch(e)
+            {
+            datos = {ERROR: "No se pudo preparar el envío"};
+            }
+        if(datos.ERROR)
+            {
+            messageBox(escapar_html_dsft(datos.ERROR));
+            return;
+            }
+        global_packing_a_enviar = parseInt(codigo_packing);
+        $("#id_dialog_correo_packing").html(html_envio_correo_packing(datos)).dialog("open");
+        });
+    obj_ajax.error(function()
+        {
+        messageBox("No se pudo preparar el envío");
+        });
+    }
+
+function enviar_packing_correo()
+    {
+    var codigo_packing = global_packing_a_enviar;
+    if(global_enviando_correo_packing || !(codigo_packing > 0))
+        return;
+    global_enviando_correo_packing = true;
+    var sobre = $("#id_seccion_packing_guias .enviar_packing_correo[data-codigo=" + codigo_packing + "]");
+    sobre.css({"opacity": "0.4", "cursor": "wait"});
+    $("#id_espera").show();
+    var obj_ajax = $.post("funciones_ajax.php?funcion=enviar_packing_correo_dsft", {codigo: codigo_packing}, function(data, status){;});
+    obj_ajax.success(function(data, status)
+        {
+        global_enviando_correo_packing = false;
+        sobre.css({"opacity": "", "cursor": "pointer"});
+        $("#id_espera").hide();
+        var datos = null;
+        try
+            {
+            datos = JSON.parse(data);
+            }
+        catch(e)
+            {
+            datos = {ERROR: "No se pudo enviar el correo"};
+            }
+        if(datos.ERROR)
+            {
+            messageBox(escapar_html_dsft(datos.ERROR));
+            return;
+            }
+        if(datos.TITULO)
+            $("#id_seccion_packing_guias .enviar_packing_correo[data-codigo=" + codigo_packing + "]").attr("title", datos.TITULO);
+        var todos_bien = true;
+        var texto = "";
+        for(var i=1; i<=datos.RESULTADOS.length; i++)
+            {
+            var r = datos.RESULTADOS[i-1];
+            if(parseInt(r.OK) != 1)
+                todos_bien = false;
+            texto += '<p style="margin: 0 0 6px; color: ' + (parseInt(r.OK) == 1 ? '#2e7d32' : '#c62828') + ';"><strong>' + escapar_html_dsft(r.ETIQUETA) + ':</strong> ' + escapar_html_dsft(r.MENSAJE) + '</p>';
+            }
+        if(todos_bien)
+            aviso_breve(datos.RESULTADOS.length == 1 ? "Packing enviado" : "Packing enviado (" + datos.RESULTADOS.length + " correos)", sobre[0]);
+        else
+            messageBox(texto);
+        });
+    obj_ajax.error(function()
+        {
+        global_enviando_correo_packing = false;
+        sobre.css({"opacity": "", "cursor": "pointer"});
+        messageBox("No se pudo enviar el correo");
+        });
+    }
+
 // Descarga del Excel de un packing guardado: icono de Excel de ULTIMO PACKING
 // (lo dibuja celda_ultimo_packing_dsft; el de PDF es un enlace que abre una
 // pestana nueva) y entrega despues de generar en Excel. Va por un iframe
@@ -3809,6 +3926,24 @@ function boton_nuevo()
 $(document).ready(function()
     {
     $("#id_espera").hide();
+    // #082: envio del packing por correo (sobre de ULTIMO PACKING, delegado).
+    $("#id_dialog_correo_packing").dialog(
+        {
+        modal: true,
+        width: 560,
+        autoOpen: false,
+        dialogClass: 'myTitleClass',
+        open: function() { poner_dialogo_encima_dsft(this); },
+        buttons:
+            [
+            {text: "SI", class: 'cancelButton', click: function() { $(this).dialog("close"); enviar_packing_correo(); }},
+            {text: "NO", class: 'cancelButton', click: function() { $(this).dialog("close"); }}
+            ]
+        });
+    $("#id_seccion_packing_guias").on("click", ".enviar_packing_correo", function()
+        {
+        preparar_envio_packing($(this).attr("data-codigo"));
+        });
     $("#dialog").dialog(
         {
         modal: true,
@@ -4067,6 +4202,7 @@ $(document).ready(function()
                      render_packing_guias_dsft(). Oculta mientras no haya un
                      consolidado abierto y grabado. -->
                 <div id="id_seccion_packing_guias" data-codigo="0" style="display: none;"></div>
+                <div id="id_dialog_correo_packing" title="Enviar packing por correo" style="display: none;"></div>
             </div>
         </div>
 

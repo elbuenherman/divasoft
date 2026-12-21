@@ -74,6 +74,7 @@ consulta_permisos($_SESSION['s_codigo'],$permiso);
                                         <li <?php echo $permiso[35];?>><a href="consola_clientes_dsft.php">Clientes</a></li>
                                         <li <?php echo $permiso[30];?>><a href="consola_marcaciones.php">Marcaciones</a></li>
                                         <li <?php echo $permiso[30];?>><a href="consola_trucks.php">Trucks</a></li>
+                                        <li <?php echo $permiso[35];?>><a href="consola_mapa_clientes.php">Mapa de clientes</a></li>
                                         <li <?php echo $permiso[8];?>><a href="consola_paises.php">Países</a></li>
                                         <!-- <li <?php echo $permiso[9];?>><a href="consola_ciudad.php">Ciudades</a></li> -->
                                     </ul>
@@ -87,12 +88,13 @@ consulta_permisos($_SESSION['s_codigo'],$permiso);
                                         <li <?php echo $permiso[10];?>><a href="consola_categoria_productos.php">Categorías</a></li>
                                         <li <?php echo $permiso[27];?>><a href="consola_categorias_facturacion.php">Categ. Facturación</a></li>                                        
                                     </ul>
-                                </li>
+                                </li>  
                                 <li>
                                     <a class="dropdown-toggle" href="#">Proveedores</a>
                                     <ul class="dropdown-menu dark" data-role="dropdown"> 
                                         <li <?php echo $permiso[5];?>><a href="consola_tipo_cobro.php">Tipo Cobro</a></li>
-                                        <li <?php echo $permiso[5];?>><a href="consola_proveedores.php">Proveedores</a></li>
+                                        <li <?php echo $permiso[5];?>><a href="consola_proveedores_dsft.php">Proveedores</a></li>
+                                        <li <?php echo $permiso[5];?>><a href="consola_proveedores.php">Proveedores (anterior)</a></li>
                                         <li <?php echo $permiso[35];?>><a href="consola_fincas_nombres.php">Nombres de fincas</a></li>
                                         <li <?php echo $permiso[6];?>><a href="consola_tipo_proveedores.php">Tipo de proveedor</a></li>
                                         <li <?php echo $permiso[7];?>><a href="consola_bancos.php">Bancos</a></li>

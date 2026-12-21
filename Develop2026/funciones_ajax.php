@@ -2,12 +2,12 @@
 // Sesion obligatoria ANTES de cualquier dispatch (incluido el POST de
 // subir_archivo_factura_dsft): sin sesion responde 401 y no ejecuta nada.
 // No hay funciones que se llamen legitimamente sin sesion (todas las llamadas
-// salen de consolas con sesion iniciada).
+// salen de consolas con sesion iniciada). 
 require(__DIR__."/sesion_requerida_dsft.php");
 include("variables_globales.php");       
-include("funciones.php");     
+include("funciones.php");        
 include("funciones_v2.php");    
-// ini_set('display_errors', 1); 
+// ini_set('display_errors', 1);  
 // error_reporting(E_ALL); 
 // Dispatch POST con archivo: detectado antes del flujo normal porque
 // usa $_FILES en vez de los $parametroN tradicionales.
@@ -414,12 +414,32 @@ if($funcion == 'lista_marcaciones_dsft')
     echo lista_marcaciones_dsft($parametro1, $parametro2);
 if($funcion == 'devuelve_marcacion_dsft')
     echo devuelve_marcacion_dsft($parametro1);
+// #082: el usuario sale de la sesion (antes venia de la consola en parametro7,
+// que ya no se usa); parametro11 a 14: correos y comisionista.
 if($funcion == 'graba_marcacion_dsft')
-    echo graba_marcacion_dsft($parametro1, $parametro2, $parametro3, $parametro4, $parametro5, $parametro6, $parametro7, $parametro8, $parametro9, $parametro10);
+    echo graba_marcacion_dsft($parametro1, $parametro2, $parametro3, $parametro4, $parametro5, $parametro6, (int)$_SESSION['s_codigo'], $parametro8, $parametro9, $parametro10,
+        isset($parametro11) ? $parametro11 : "", isset($parametro12) ? $parametro12 : "", isset($parametro13) ? $parametro13 : 0, isset($parametro14) ? $parametro14 : "");
+if($funcion == 'lista_comisionistas_dsft')
+    echo lista_comisionistas_dsft();
+// ENVIO POR CORREO (#082): invoice y packing por guia. Preparar arma lo que se
+// muestra en el SI / NO; enviar (POST) vuelve a armar todo en el servidor. El
+// usuario sale de la sesion, nunca del navegador.
+if($funcion == 'preparar_envio_invoice_dsft')
+    echo preparar_envio_invoice_dsft($parametro1);
+if($funcion == 'enviar_invoice_correo_dsft')
+    echo enviar_invoice_correo_dsft(isset($_POST['codigo']) ? $_POST['codigo'] : 0, (int)$_SESSION['s_codigo']);
+if($funcion == 'preparar_envio_packing_dsft')
+    echo preparar_envio_packing_dsft($parametro1);
+if($funcion == 'enviar_packing_correo_dsft')
+    echo enviar_packing_correo_dsft(isset($_POST['codigo']) ? $_POST['codigo'] : 0, (int)$_SESSION['s_codigo']);
 if($funcion == 'elimina_marcacion_dsft')
     echo elimina_marcacion_dsft($parametro1, $parametro2);
 if($funcion == 'trazabilidad_marcacion_dsft')
     echo trazabilidad_marcacion_dsft($parametro1);
+// Cambiar el truck de una marcacion desde consola_clientes_dsft.php (#077). El
+// usuario que modifica sale de la sesion, no de un parametro.
+if($funcion == 'cambia_truck_marcacion_dsft')
+    echo cambia_truck_marcacion_dsft($parametro1, $parametro2, (int)$_SESSION['s_codigo']);
 
 // CONSOLIDADOS (consola nueva _dsft)
 if($funcion == 'lista_consolidados_dsft')
@@ -593,7 +613,10 @@ if($funcion == 'sugerencias_nombres_finca_dsft')
 if($funcion == 'sugerencias_fincas_nombre_dsft')
     echo sugerencias_fincas_nombre_dsft(isset($parametro2) ? $parametro2 : "");
 if($funcion == 'relacionar_nombre_finca_dsft')
-    echo relacionar_nombre_finca_dsft($parametro1, isset($parametro2) ? $parametro2 : "", isset($parametro3) ? $parametro3 : 0, (int)$_SESSION['s_codigo']);
+    echo relacionar_nombre_finca_dsft($parametro1, isset($parametro2) ? $parametro2 : "", isset($parametro3) ? $parametro3 : 0, (int)$_SESSION['s_codigo'], isset($parametro4) ? $parametro4 : 0);
+// SI / NO antes de relacionar con un proveedor que no es finca (#078).
+if($funcion == 'pregunta_pasar_a_finca_dsft')
+    echo pregunta_pasar_a_finca_dsft($parametro1, isset($parametro2) ? $parametro2 : "");
 if($funcion == 'quitar_nombre_finca_dsft')
     echo quitar_nombre_finca_dsft($parametro1, isset($parametro2) ? $parametro2 : "", (int)$_SESSION['s_codigo']);
 
@@ -607,6 +630,22 @@ if($funcion == 'quitar_medida_consolidado_dsft')
 // Tablita read-only en consola_clientes_dsft.php
 if($funcion == 'lista_marcaciones_por_cliente_dsft')
     echo lista_marcaciones_por_cliente_dsft($parametro1);
+// Mapa de clientes (#080): clientes, marcaciones y trucks en JSON, solo lectura.
+if($funcion == 'datos_mapa_clientes_dsft')
+    echo datos_mapa_clientes_dsft();
+// PROVEEDORES (#081, consola_proveedores_dsft.php). Los datos del proveedor
+// llegan en JSON por POST (datos), sin pasar por los $parametroN (algunos se
+// decodifican otra vez y se perderian los % y +).
+if($funcion == 'lista_proveedores_dsft')
+    echo lista_proveedores_dsft();
+if($funcion == 'listas_proveedor_dsft')
+    echo listas_proveedor_dsft();
+if($funcion == 'devuelve_proveedor_dsft')
+    echo devuelve_proveedor_dsft($parametro1);
+if($funcion == 'graba_proveedor_dsft')
+    echo graba_proveedor_dsft(isset($_POST['datos']) ? $_POST['datos'] : "");
+if($funcion == 'eliminar_proveedor_dsft')
+    echo eliminar_proveedor_dsft(isset($_POST['codigo']) ? $_POST['codigo'] : 0);
 
 // TIPO DE PRODUCTO (consola nueva _dsft)
 if($funcion == 'lista_tipo_producto_dsft')

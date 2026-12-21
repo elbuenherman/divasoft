@@ -3,7 +3,7 @@ include("variables_globales.php");
 include("funciones.php");
 include("valida_sesion.php");  
 // CHEQUEO PERMISOS    
-$permiso[] = NULL;
+$permiso[] = NULL;   
 consulta_permisos($_SESSION['s_codigo'], $permiso);
 $usuario_web = $_SESSION['s_codigo'];
  
@@ -24,6 +24,23 @@ for($i=0; $i<$numero_paises; $i++)
     $arreglo_paises[$i]['CODIGOPAIS'] = $fila['CODIGOPAIS'];
     $arreglo_paises[$i]['NOMBREPAIS'] = $fila['NOMBREPAIS'];
     }
+
+// Trucks del dialogo CAMBIAR TRUCK (#077): el mismo listado que
+// consola_marcaciones.php (ESTADO >= 0, por nombre).
+$sql_trucks = "SELECT CODIGO AS CODIGO,
+    NOMBRETRUCK AS NOMBRETRUCK
+    FROM truck
+    WHERE ESTADO >= 0
+    ORDER BY NOMBRETRUCK";
+$resultado_trucks = mysqli_query($link, $sql_trucks);
+$numero_trucks    = $resultado_trucks ? mysqli_num_rows($resultado_trucks) : 0;
+$arreglo_trucks   = array();
+for($i=1; $i<=$numero_trucks; $i++)
+    {
+    $fila = mysqli_fetch_array($resultado_trucks);
+    $arreglo_trucks[$i]['CODIGO']      = $fila['CODIGO'];
+    $arreglo_trucks[$i]['NOMBRETRUCK'] = $fila['NOMBRETRUCK'];
+    }
 ?>
 <!DOCTYPE html>
 <html>
@@ -37,6 +54,7 @@ for($i=0; $i<$numero_paises; $i++)
 <!-- Select2 -->
 <link href="css/select2.min.css" rel="stylesheet" />
 <script src="js/select2.min.js"></script>
+<script src="js_comun_dsft.js?v=20261212"></script>
 <style>
 body.metro {
     background-color: #edededff !important;
@@ -206,6 +224,36 @@ textarea, input[type="text"] {
 .grid_marcaciones_cliente tbody .grupo_marc_link:hover td {
     background-color: rgba(255, 240, 240, 0.95) !important;
     }
+/* TRUCK es otra accion (cambiar el truck, #077): lapiz chico al pasar el mouse. */
+.grid_marcaciones_cliente tbody .td_truck_marcacion {
+    cursor: pointer;
+    }
+.grid_marcaciones_cliente tbody .icono_cambiar_truck {
+    float: right;
+    font-size: 10px;
+    color: #8a5048;
+    margin-left: 4px;
+    visibility: hidden;
+    }
+.grid_marcaciones_cliente tbody .td_truck_marcacion:hover .icono_cambiar_truck {
+    visibility: visible;
+    }
+
+/* Dialogo CAMBIAR TRUCK: que el listado de Select2 no se corte (regla del
+   sistema para Select2 dentro de un dialogo), solo en este dialogo. */
+.dialogo_cambiar_truck,
+.dialogo_cambiar_truck .ui-dialog-content {
+    overflow: visible !important;
+    }
+/* El listado se abre solo al mostrarse el dialogo: el cuerpo tiene alto para
+   que quepa entero (buscador + 150px de opciones) sin tapar GRABAR y CANCELAR.
+   Con muchos trucks, las opciones hacen scroll. */
+#id_dialog_truck {
+    min-height: 250px !important;
+    }
+.dialogo_cambiar_truck .select2-results > .select2-results__options {
+    max-height: 150px;
+    }
 
 /* ===== Select2 ===== */
 .select2-selection__rendered {
@@ -274,6 +322,69 @@ function carga_marcaciones_cliente(codigo)
         });
     }
 
+// ===== Tablita de marcaciones: abrir la marcacion o cambiar su truck (#077) =====
+// Los datos de cada fila van en data-* (codigo, truck, nombre) y los clics se
+// manejan aca, delegados en el tbody (las filas se recargan por AJAX).
+var global_truck_marcacion = 0;
+var global_truck_actual = 0;
+
+// COD, MARCACION o EST: la marcacion en consola_marcaciones.php, pestana nueva.
+function abrir_marcacion_cliente(fila)
+    {
+    var codigo = parseInt($(fila).attr("data-codigo")) || 0;
+    if(codigo <= 0)
+        return;
+    window.open("consola_marcaciones.php?codigo=" + codigo, "_blank");
+    }
+
+// TRUCK: dialogo CAMBIAR TRUCK con el truck actual preseleccionado. El nombre
+// de la marcacion se pone con .text(): comillas o tildes se ven tal cual.
+function abrir_cambiar_truck(fila)
+    {
+    global_truck_marcacion = parseInt($(fila).attr("data-codigo")) || 0;
+    global_truck_actual = parseInt($(fila).attr("data-truck")) || 0;
+    if(global_truck_marcacion <= 0)
+        return;
+    $("#id_truck_nombre_marcacion").text($(fila).attr("data-nombre") || "");
+    $("#id_truck_aviso").text("");
+    var valor = "";
+    if(global_truck_actual > 0 && $("#id_select_truck option[value='" + global_truck_actual + "']").length > 0)
+        valor = String(global_truck_actual);
+    $("#id_select_truck").val(valor).trigger("change");
+    $("#id_dialog_truck").dialog("open");
+    }
+
+// GRABAR: el mismo truck solo cierra. Al grabar, recarga la tablita.
+function grabar_truck_marcacion()
+    {
+    var codigo_truck = parseInt($("#id_select_truck").val()) || 0;
+    if(codigo_truck <= 0)
+        {
+        $("#id_truck_aviso").text("Por favor seleccione un truck");
+        return;
+        }
+    if(codigo_truck == global_truck_actual)
+        {
+        $("#id_dialog_truck").dialog("close");
+        return;
+        }
+    $("#id_espera").show();
+    var url = "funciones_ajax.php?funcion=cambia_truck_marcacion_dsft"
+        + "&parametro1=" + global_truck_marcacion
+        + "&parametro2=" + codigo_truck;
+    var obj_ajax = $.get(url, function(data, status){;});
+    obj_ajax.success(function(data, status)
+        {
+        $("#id_espera").hide();
+        $("#id_dialog_truck").dialog("close");
+        carga_marcaciones_cliente(global_codigo_seleccionado);
+        if($.trim(data) == "OK")
+            aviso_breve("Truck actualizado", $("#id_marcaciones_cliente_panel")[0]);
+        else
+            messageBox(escapar_html_dsft(data));
+        });
+    }
+
 // ===== Trae el cliente y llena el formulario =====
 function devuelve_cliente(codigo)
     {
@@ -302,16 +413,8 @@ function devuelve_cliente(codigo)
         $("#id_codigopais").val(pais_val).trigger('change');
         $("#id_observaciones").val(datos.OBSERVACIONES || "");
         $("#id_datos_bancarios").val(datos.DATOSBANCARIOS || "");
-        if(parseInt(datos.ESTADO) == 0)
-            {
-            $("#id_estado_activo").prop('checked', false);
-            $("#id_estado_inactivo").prop('checked', true);
-            }
-        else
-            {
-            $("#id_estado_activo").prop('checked', true);
-            $("#id_estado_inactivo").prop('checked', false);
-            }
+        // Casilla ACTIVO: marcada si ESTADO != 0.
+        $("#id_estado_activo").prop('checked', parseInt(datos.ESTADO) != 0);
         // Segundo AJAX: carga las marcaciones de este cliente en la tablita.
         carga_marcaciones_cliente(codigo);
         $("#id_nombre_cliente").focus();
@@ -382,9 +485,8 @@ function grabar_cliente()
         return;
         }
     $("#id_espera").show();
-    var estado_val = $('input[name="grp_estado"]:checked').val();
-    if(estado_val == null || estado_val == "")
-        estado_val = "1";
+    // Casilla ACTIVO: marcada = 1, sin marcar = 0.
+    var estado_val = $("#id_estado_activo").prop('checked') ? "1" : "0";
     var url = "funciones_ajax.php?funcion=graba_cliente_dsft"
         + "&parametro1=" + global_codigo_seleccionado
         + "&parametro2=" + encodeURIComponent($("#id_nombre_cliente").val())
@@ -444,6 +546,8 @@ function actualiza_listado()
         {
         $("#id_espera").hide();
         $("#id_listado_clientes").html(data);
+        // El cliente pudo cargarse antes que el listado (?codigo=N).
+        marca_cliente_seleccionado();
         });
     }
 
@@ -462,7 +566,6 @@ function boton_nuevo()
     $("#id_observaciones").val("");
     $("#id_datos_bancarios").val("");
     $("#id_estado_activo").prop('checked', true);
-    $("#id_estado_inactivo").prop('checked', false);
     $("#id_tbody_marcaciones_cliente").html('<tr><td colspan="4" class="td_vacio">Seleccione un cliente para ver sus marcaciones</td></tr>');
     $("#id_listado_clientes .grupo_cliente").removeClass("grupo_cliente_seleccionado");
     $("#id_nombre_cliente").focus();
@@ -488,8 +591,54 @@ $(document).ready(function()
         placeholder: "-- SELECCIONE --"
         });
 
+    // Tablita de marcaciones (#077): COD, MARCACION y EST abren la marcacion;
+    // TRUCK cambia el truck.
+    $("#id_tbody_marcaciones_cliente").on("click", ".td_abrir_marcacion", function()
+        {
+        abrir_marcacion_cliente($(this).closest("tr"));
+        });
+    $("#id_tbody_marcaciones_cliente").on("click", ".td_truck_marcacion", function()
+        {
+        abrir_cambiar_truck($(this).closest("tr"));
+        });
+
+    // Dialogo CAMBIAR TRUCK: el listado de trucks se abre solo al mostrarse.
+    $("#id_dialog_truck").dialog(
+        {
+        modal: true,
+        width: 380,
+        autoOpen: false,
+        dialogClass: 'myTitleClass dialogo_cambiar_truck',
+        buttons:
+            [
+            {text: "GRABAR", class: 'cancelButton', click: function() { grabar_truck_marcacion(); }},
+            {text: "CANCELAR", class: 'cancelButton', click: function() { $(this).dialog("close"); }}
+            ],
+        open: function()
+            {
+            setTimeout(function() { $("#id_select_truck").select2("open"); }, 0);
+            },
+        beforeClose: function()
+            {
+            $("#id_select_truck").select2("close");
+            }
+        });
+    $("#id_select_truck").select2(
+        {
+        width: '100%',
+        minimumResultsForSearch: 3,
+        placeholder: "-- SELECCIONE TRUCK --",
+        dropdownParent: $("#id_dialog_truck")
+        });
+
     boton_nuevo();
     actualiza_listado();
+
+    // Si la URL trae ?codigo=N, cargar ese cliente (#080): lo usa el mapa
+    // de clientes para abrirlo en pestana nueva.
+    var codigo_url = new URLSearchParams(window.location.search).get("codigo");
+    if(codigo_url && parseInt(codigo_url) > 0)
+        devuelve_cliente(parseInt(codigo_url));
     });
 </script>
 </head>
@@ -537,8 +686,11 @@ $(document).ready(function()
                     <!-- CODIGO (readonly) -->
                     <tr>
                         <td style="text-align: right; padding-right: 8px; padding-bottom: 8px; white-space: nowrap;">CODIGO:</td>
-                        <td style="padding-bottom: 8px;">
-                            <input type="text" id="id_codigo_cliente" class="input_readonly" readonly />
+                        <td style="padding-bottom: 8px; white-space: nowrap;">
+                            <input type="text" id="id_codigo_cliente" class="input_readonly" readonly style="width: 70px; display: inline-block; vertical-align: middle;" />
+                            <div class="input-control checkbox default-style" data-role="input-control" style="display: inline-block; vertical-align: middle; margin: 0 0 0 14px;">
+                                <label><input type="checkbox" id="id_estado_activo" autocomplete="off" checked /><span class="check"></span>ACTIVO</label>
+                            </div>
                         </td>
                     </tr>
                     <!-- NOMBRE -->
@@ -573,7 +725,7 @@ $(document).ready(function()
                     <tr>
                         <td style="text-align: right; padding-right: 8px; padding-bottom: 8px; vertical-align: top; white-space: nowrap;">DIRECCION:</td>
                         <td style="padding-bottom: 8px;">
-                            <textarea id="id_direccion" maxlength="255" rows="3"
+                            <textarea id="id_direccion" maxlength="255" rows="2"
                                 style="width: 100%; text-transform: uppercase; font-size: 12px; padding: 5px 6px; border: 1px solid #c0c0c0; border-radius: 2px; box-sizing: border-box; resize: none; font-family: inherit;"></textarea>
                         </td>
                     </tr>
@@ -603,35 +755,23 @@ $(document).ready(function()
                     <tr>
                         <td style="text-align: right; padding-right: 8px; padding-bottom: 8px; vertical-align: top; white-space: nowrap;">OBSERVAC:</td>
                         <td style="padding-bottom: 8px;">
-                            <textarea id="id_observaciones" maxlength="500" rows="4"
+                            <textarea id="id_observaciones" maxlength="500" rows="2"
                                 style="width: 100%; text-transform: uppercase; font-size: 12px; padding: 5px 6px; border: 1px solid #c0c0c0; border-radius: 2px; box-sizing: border-box; resize: none; font-family: inherit;"></textarea>
                         </td>
                     </tr>
                     <!-- DATOS BANCARIOS -->
                     <tr>
-                        <td style="text-align: right; padding-right: 8px; padding-bottom: 8px; vertical-align: top; white-space: nowrap;">DATOS BANCO:</td>
-                        <td style="padding-bottom: 8px;">
-                            <textarea id="id_datos_bancarios" maxlength="2000" rows="6"
-                                style="width: 100%; font-size: 11px; padding: 5px 6px; border: 1px solid #c0c0c0; border-radius: 2px; box-sizing: border-box; resize: vertical; font-family: monospace; text-transform: uppercase;"
+                        <td style="text-align: right; padding-right: 8px; padding-bottom: 0; vertical-align: top; white-space: nowrap;">DATOS BANCO:</td>
+                        <td style="padding-bottom: 0;">
+                            <textarea id="id_datos_bancarios" maxlength="2000" rows="3"
+                                style="display: block; width: 100%; font-size: 11px; padding: 5px 6px; border: 1px solid #c0c0c0; border-radius: 2px; box-sizing: border-box; resize: vertical; font-family: monospace; text-transform: uppercase;"
                                 placeholder="BANK: ...&#10;SWIFT CODE: ...&#10;BENEFICIARY: ...&#10;ACCOUNT: ..."></textarea>
-                        </td>
-                    </tr>
-                    <!-- ESTADO -->
-                    <tr>
-                        <td style="text-align: right; padding-right: 8px; padding-bottom: 8px; white-space: nowrap;">ESTADO:</td>
-                        <td style="padding-bottom: 8px;">
-                            <div class="input-control radio default-style" data-role="input-control" style="display: inline-block; margin-right: 18px;">
-                                <label><input type="radio" id="id_estado_activo" name="grp_estado" value="1" checked /><span class="check"></span>ACTIVO</label>
-                            </div>
-                            <div class="input-control radio default-style" data-role="input-control" style="display: inline-block;">
-                                <label><input type="radio" id="id_estado_inactivo" name="grp_estado" value="0" /><span class="check"></span>INACTIVO</label>
-                            </div>
                         </td>
                     </tr>
                 </table>
 
-                <!-- Botones GRABAR / NUEVO -->
-                <div style="text-align: right; margin-top: 10px;">
+                <!-- Botones GRABAR / NUEVO, a 6px del ultimo campo -->
+                <div style="text-align: right; margin-top: 6px;">
                     <button type="button" class="button bg-darkRed bg-hover-red fg-white" onclick="grabar_cliente();">GRABAR</button>
                     <button type="button" class="button bg-gray bg-hover-darkGray fg-white" onclick="boton_nuevo();" style="margin-left: 5px;">NUEVO</button>
                 </div>
@@ -666,6 +806,22 @@ $(document).ready(function()
     <!-- DIALOGOS -->
     <div id="dialog" title="Alerta"></div>
     <div id="id_espera"><strong><i class="icon-clock fg-white"></i></strong></div>
+
+    <!-- CAMBIAR TRUCK de una marcacion (#077). Sin title del cliente: el nombre
+         de la marcacion se pone con .text() en abrir_cambiar_truck(). -->
+    <div id="id_dialog_truck" title="CAMBIAR TRUCK" style="display: none;">
+        <div style="font-size: 12px; margin-bottom: 8px;">Marcación: <strong id="id_truck_nombre_marcacion"></strong></div>
+        <select id="id_select_truck" style="width: 100%;">
+            <option value=""></option>
+            <?php
+            for($i=1; $i<=$numero_trucks; $i++)
+                {
+                echo '<option value="'.(int)$arreglo_trucks[$i]['CODIGO'].'">'.htmlspecialchars((string)$arreglo_trucks[$i]['NOMBRETRUCK'], ENT_QUOTES, 'UTF-8').'</option>';
+                }
+            ?>
+        </select>
+        <div id="id_truck_aviso" style="font-size: 12px; color: #c62828; margin-top: 6px;"></div>
+    </div>
 
 </body>
 </html>

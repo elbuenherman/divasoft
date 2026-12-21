@@ -1232,11 +1232,11 @@ function gmail_llamada_dsft($service, $paso, $parametro1, $parametro2 = "")
             _progreso_mensaje_dsft($gmail_estado_dsft["RUTA_PROGRESO"], "Esperando cuota de Gmail… (reintento ".$intento." de ".$total_esperas.", ".$segundos." s)");
             sleep($segundos);
             _progreso_mensaje_dsft($gmail_estado_dsft["RUTA_PROGRESO"], "");
-            }
+            } 
         }
-    }
+    } 
    
-       
+          
 // Lee un error de la API de Gmail: codigo HTTP, reason y message (en una sola
 // linea, sin el JSON completo que trae getMessage()). Retorna true si es
 // "cuota excedida": 403 rateLimitExceeded / userRateLimitExceeded, o 429.
@@ -3332,6 +3332,10 @@ function devuelve_marcacion_dsft($codigo)
         PORCENTAJECOMISION AS PORCENTAJECOMISION,
         RANGOINVOICE AS RANGOINVOICE,
         DATOSBANCARIOS AS DATOSBANCARIOS,
+        CORREOFACTURACION AS CORREOFACTURACION,
+        CORREOPACKING AS CORREOPACKING,
+        CODIGOCOMISIONISTA AS CODIGOCOMISIONISTA,
+        PORCENTAJECOMISIONISTA AS PORCENTAJECOMISIONISTA,
         ESTADO AS ESTADO
         FROM marcacion
         WHERE CODIGO = ".$codigo;
@@ -3349,13 +3353,23 @@ function devuelve_marcacion_dsft($codigo)
     $respuesta['PORCENTAJECOMISION'] = $fila['PORCENTAJECOMISION'];
     $respuesta['RANGOINVOICE']       = $fila['RANGOINVOICE'];
     $respuesta['DATOSBANCARIOS']     = $fila['DATOSBANCARIOS'];
+    // #082: correos del invoice y del packing, y el comisionista.
+    $respuesta['CORREOFACTURACION']      = $fila['CORREOFACTURACION'];
+    $respuesta['CORREOPACKING']          = $fila['CORREOPACKING'];
+    $respuesta['CODIGOCOMISIONISTA']     = $fila['CODIGOCOMISIONISTA'];
+    $respuesta['PORCENTAJECOMISIONISTA'] = $fila['PORCENTAJECOMISIONISTA'];
     $respuesta['ESTADO']             = $fila['ESTADO'];
 
     return json_encode($respuesta, JSON_UNESCAPED_UNICODE);
     }
 
 // INSERT si $codigo == 0, UPDATE si > 0. CODIGOTRUCK: 0 se guarda como NULL.
-function graba_marcacion_dsft($codigo, $nombremarcacion, $codigocliente, $codigotruck, $observaciones, $estado, $codigo_usuario, $porcentaje_comision, $rango_invoice, $datos_bancarios)
+// #082: CORREO FACTURACION y CORREO PACKING (uno o varios correos, todos
+// validos; vacio = NULL), COMISIONISTA (proveedor de tipo COMISIONISTA; el que
+// ya tenia la marcacion se conserva aunque ya no sea de ese tipo) y su % (de 0
+// a 100 con 2 decimales, obligatorio con comisionista; sin comisionista,
+// NULL). El comisionista no toca PORCENTAJECOMISION ni el invoice.
+function graba_marcacion_dsft($codigo, $nombremarcacion, $codigocliente, $codigotruck, $observaciones, $estado, $codigo_usuario, $porcentaje_comision, $rango_invoice, $datos_bancarios, $correo_facturacion = "", $correo_packing = "", $codigo_comisionista = 0, $porcentaje_comisionista = "")
     {
     global $link;
     mysqli_report(MYSQLI_REPORT_OFF);
@@ -3376,6 +3390,55 @@ function graba_marcacion_dsft($codigo, $nombremarcacion, $codigocliente, $codigo
 
     $valor_codigotruck = ($codigotruck == 0) ? "NULL" : $codigotruck;
 
+    // #082: correos (mismos mensajes que la consola).
+    $correos_facturacion = correos_campo_marcacion_dsft($correo_facturacion, "CORREO FACTURACIÓN");
+    if($correos_facturacion["ERROR"] != "")
+        return $correos_facturacion["ERROR"];
+    $correos_packing = correos_campo_marcacion_dsft($correo_packing, "CORREO PACKING");
+    if($correos_packing["ERROR"] != "")
+        return $correos_packing["ERROR"];
+    $valor_correo_facturacion = ($correos_facturacion["TEXTO"] == "") ? "NULL" : "'".mysqli_real_escape_string($link, $correos_facturacion["TEXTO"])."'";
+    $valor_correo_packing     = ($correos_packing["TEXTO"] == "") ? "NULL" : "'".mysqli_real_escape_string($link, $correos_packing["TEXTO"])."'";
+
+    // #082: comisionista y su %.
+    $codigo_comisionista = (int)$codigo_comisionista;
+    $valor_comisionista  = "NULL";
+    $valor_porcentaje_comisionista = "NULL";
+    if($codigo_comisionista > 0)
+        {
+        $comisionista_actual = 0;
+        if($codigo > 0)
+            {
+            $resultado_actual = mysqli_query($link, "SELECT CODIGOCOMISIONISTA AS CODIGOCOMISIONISTA FROM marcacion WHERE CODIGO = ".$codigo);
+            if(!$resultado_actual)
+                {
+                error_log("graba_marcacion_dsft (comisionista actual): ".mysqli_error($link));
+                return "No se pudo grabar la marcación";
+                }
+            if(mysqli_num_rows($resultado_actual) > 0)
+                {
+                $fila_actual = mysqli_fetch_assoc($resultado_actual);
+                $comisionista_actual = (int)$fila_actual["CODIGOCOMISIONISTA"];
+                }
+            }
+        // El que ya tenia se conserva; uno nuevo tiene que ser COMISIONISTA.
+        if($codigo_comisionista != $comisionista_actual)
+            {
+            $es_comisionista = es_comisionista_dsft($codigo_comisionista);
+            if($es_comisionista === null)
+                return "No se pudo grabar la marcación";
+            if(!$es_comisionista)
+                return "El COMISIONISTA elegido no es un proveedor de tipo COMISIONISTA";
+            }
+        $porcentaje_comisionista = trim((string)$porcentaje_comisionista);
+        if($porcentaje_comisionista == "")
+            return "Por favor ingrese el % COMISIONISTA";
+        if(!preg_match('/^[0-9]{1,3}(\.[0-9]{1,2})?$/', $porcentaje_comisionista) || (float)$porcentaje_comisionista > 100)
+            return "El % COMISIONISTA debe estar entre 0 y 100, con hasta 2 decimales";
+        $valor_comisionista = $codigo_comisionista;
+        $valor_porcentaje_comisionista = number_format((float)$porcentaje_comisionista, 2, ".", "");
+        }
+
     // Campos nuevos del invoice: % comision, rango de numeracion y datos
     // bancarios. Vacio o 0 -> NULL en la BD.
     $valor_porcentaje      = ($porcentaje_comision == "" || $porcentaje_comision == "0") ? "NULL" : (float)$porcentaje_comision;
@@ -3392,10 +3455,12 @@ function graba_marcacion_dsft($codigo, $nombremarcacion, $codigocliente, $codigo
         $sql = "INSERT INTO marcacion (
             CODIGO, NOMBREMARCACION, CODIGOCLIENTE, CODIGOTRUCK, OBSERVACIONES,
             PORCENTAJECOMISION, RANGOINVOICE, DATOSBANCARIOS,
+            CORREOFACTURACION, CORREOPACKING, CODIGOCOMISIONISTA, PORCENTAJECOMISIONISTA,
             ESTADO, CODIGOUSUARIOREGISTRA, FECHAREGISTRO
         ) VALUES (
             0, '".$nombremarcacion."', ".$codigocliente.", ".$valor_codigotruck.", '".$observaciones."',
             ".$valor_porcentaje.", ".$valor_rango.", ".$valor_datos_bancarios.",
+            ".$valor_correo_facturacion.", ".$valor_correo_packing.", ".$valor_comisionista.", ".$valor_porcentaje_comisionista.",
             ".$estado.", ".$codigo_usuario.", NOW()
         )";
         }
@@ -3409,6 +3474,10 @@ function graba_marcacion_dsft($codigo, $nombremarcacion, $codigocliente, $codigo
             PORCENTAJECOMISION    = ".$valor_porcentaje.",
             RANGOINVOICE          = ".$valor_rango.",
             DATOSBANCARIOS        = ".$valor_datos_bancarios.",
+            CORREOFACTURACION     = ".$valor_correo_facturacion.",
+            CORREOPACKING         = ".$valor_correo_packing.",
+            CODIGOCOMISIONISTA    = ".$valor_comisionista.",
+            PORCENTAJECOMISIONISTA = ".$valor_porcentaje_comisionista.",
             ESTADO                = ".$estado.",
             CODIGOUSUARIOMODIFICA = ".$codigo_usuario.",
             FECHAMODIFICACION     = NOW()
@@ -3419,6 +3488,77 @@ function graba_marcacion_dsft($codigo, $nombremarcacion, $codigocliente, $codigo
     if(!$r)
         return "Error SQL: ".mysqli_error($link);
     return "OK";
+    }
+
+// #082: un campo de correos de la marcacion (CORREO FACTURACION o CORREO
+// PACKING) para grabar: todos tienen que ser validos (si no, avisa cuales).
+// Devuelve array("TEXTO" => los correos validos sin repetir, separados por
+// ", " ("" si no hay ninguno: se graba NULL), "ERROR" => "" o el aviso).
+function correos_campo_marcacion_dsft($texto, $etiqueta)
+    {
+    $correos = parsear_correos_dsft($texto);
+    if(count($correos["INVALIDOS"]) == 1)
+        return array("TEXTO" => "", "ERROR" => $etiqueta.": \"".$correos["INVALIDOS"][0]."\" no es un correo válido");
+    if(count($correos["INVALIDOS"]) > 1)
+        return array("TEXTO" => "", "ERROR" => $etiqueta.": no son correos válidos: \"".implode("\", \"", $correos["INVALIDOS"])."\"");
+    $texto_final = implode(", ", $correos["VALIDOS"]);
+    if(largo_texto_dsft($texto_final) > 500)
+        return array("TEXTO" => "", "ERROR" => $etiqueta.": máximo 500 caracteres");
+    return array("TEXTO" => $texto_final, "ERROR" => "");
+    }
+
+// #082: codigos de tipo_proveedor llamados COMISIONISTA (se buscan por el
+// nombre, sin importar mayusculas ni espacios; no se fija el codigo). Es una
+// subconsulta para usar en un IN (...).
+function sql_tipos_comisionista_dsft()
+    {
+    return "SELECT codigo_tipo_proveedor FROM tipo_proveedor WHERE UPPER(TRIM(nombre_tipo_proveedor)) = 'COMISIONISTA'";
+    }
+
+// #082: true si el proveedor es de tipo COMISIONISTA; null si falla la consulta.
+function es_comisionista_dsft($codigo_proveedor)
+    {
+    global $link;
+    $sql = "SELECT
+        codigo_proveedor AS CODIGO
+        FROM proveedor
+        WHERE codigo_proveedor = ".(int)$codigo_proveedor."
+          AND codigo_tipo_proveedor IN (".sql_tipos_comisionista_dsft().")";
+    $resultado = mysqli_query($link, $sql);
+    if(!$resultado)
+        {
+        error_log("es_comisionista_dsft: ".mysqli_error($link));
+        return null;
+        }
+    return mysqli_num_rows($resultado) > 0;
+    }
+
+// AJAX (#082): comisionistas para el select COMISIONISTA de la marcacion, en
+// JSON: [{CODIGO, NOMBRE}] por nombre, o {"ERROR": "..."}.
+function lista_comisionistas_dsft()
+    {
+    global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
+    $sql = "SELECT
+        codigo_proveedor AS CODIGO,
+        nombre_proveedor AS NOMBRE
+        FROM proveedor
+        WHERE codigo_tipo_proveedor IN (".sql_tipos_comisionista_dsft().")
+        ORDER BY nombre_proveedor, codigo_proveedor";
+    $resultado = mysqli_query($link, $sql);
+    if(!$resultado)
+        {
+        error_log("lista_comisionistas_dsft: ".mysqli_error($link));
+        return json_encode(array("ERROR" => "No se pudo cargar la lista de comisionistas"));
+        }
+    $lista = array();
+    $total = mysqli_num_rows($resultado);
+    for($i=1; $i<=$total; $i++)
+        {
+        $fila = mysqli_fetch_assoc($resultado);
+        $lista[] = array("CODIGO" => (int)$fila["CODIGO"], "NOMBRE" => utf8_valido_dsft((string)$fila["NOMBRE"]));
+        }
+    return json_encode($lista);
     }
 
 // Eliminacion logica: ESTADO = -1. NO hace DELETE fisico.
@@ -3476,7 +3616,7 @@ function trazabilidad_marcacion_dsft($codigo)
     return $html;
     }
 
-// Tabla read-only de marcaciones de un cliente, usada en consola_clientes_dsft.php.
+// Tabla de marcaciones de un cliente, usada en consola_clientes_dsft.php.
 // Retorna solo las filas <tr>...</tr> (sin thead ni tbody wrapper).
 // Si no hay marcaciones, retorna una sola fila con colspan informativa.
 function lista_marcaciones_por_cliente_dsft($codigo_cliente)
@@ -3518,17 +3658,748 @@ function lista_marcaciones_por_cliente_dsft($codigo_cliente)
         else
             $estado_label = '<span style="color: #888;">INA</span>';
 
-        $html .= '<tr class="grupo_marc_link" onclick="window.open(\'consola_marcaciones.php?codigo='.$codigo.'\', \'_blank\');">';
-        $html .= '<td class="td_centro">'.$codigo.'</td>';
-        $html .= '<td title="'.$marcacion.'">'.$marcacion.'</td>';
-        $html .= '<td title="'.$truck.'">'.$truck.'</td>';
-        $html .= '<td class="td_centro">'.$estado_label.'</td>';
+        // COD, MARCACION y EST abren la marcacion en pestana nueva; TRUCK abre
+        // el dialogo CAMBIAR TRUCK (#077). Los datos van en data-* de la fila
+        // y los clics los maneja la consola (sin textos dentro de un onclick).
+        $codigo_truck = (int)$fila['CODIGOTRUCK'];
+        $texto_truck  = ($truck != "") ? $truck : "&mdash;";
+        $html .= '<tr class="grupo_marc_link" data-codigo="'.$codigo.'" data-truck="'.$codigo_truck.'" data-nombre="'.$marcacion.'">';
+        $html .= '<td class="td_centro td_abrir_marcacion" title="Abrir la marcación">'.$codigo.'</td>';
+        $html .= '<td class="td_abrir_marcacion" title="Abrir la marcación">'.$marcacion.'</td>';
+        $html .= '<td class="td_truck_marcacion" title="Cambiar truck"><i class="icon-pencil icono_cambiar_truck"></i>'.$texto_truck.'</td>';
+        $html .= '<td class="td_centro td_abrir_marcacion" title="Abrir la marcación">'.$estado_label.'</td>';
         $html .= '</tr>';
         }
 
     return $html;
     }
 
+// Cambia el truck de una marcacion desde la tablita MARCACIONES DEL CLIENTE de
+// consola_clientes_dsft.php (#077). Solo el truck, con el usuario y la fecha
+// de la modificacion; el resto de la marcacion no cambia. El truck de la
+// marcacion solo preselecciona el truck al crear un consolidado: los
+// consolidados que ya existen guardan el suyo y no se tocan.
+// La marcacion y el truck deben existir con ESTADO >= 0. Devuelve "OK" o un
+// texto para el usuario; el error de MySQL va a error_log, no a la pantalla.
+function cambia_truck_marcacion_dsft($codigo_marcacion, $codigo_truck, $codigo_usuario)
+    {
+    global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
+
+    $codigo_marcacion = (int)$codigo_marcacion;
+    $codigo_truck     = (int)$codigo_truck;
+    $codigo_usuario   = (int)$codigo_usuario;
+    if($codigo_marcacion <= 0)
+        return "Marcación inválida";
+    if($codigo_truck <= 0)
+        return "Por favor seleccione un truck";
+
+    $sql_marcacion = "SELECT CODIGO AS CODIGO
+        FROM marcacion
+        WHERE CODIGO = ".$codigo_marcacion."
+          AND ESTADO >= 0";
+    $resultado_marcacion = mysqli_query($link, $sql_marcacion);
+    if(!$resultado_marcacion)
+        {
+        error_log("cambia_truck_marcacion_dsft (marcacion): ".mysqli_error($link));
+        return "No se pudo cambiar el truck";
+        }
+    if(mysqli_num_rows($resultado_marcacion) == 0)
+        return "La marcación no existe o fue eliminada";
+
+    $sql_truck = "SELECT CODIGO AS CODIGO
+        FROM truck
+        WHERE CODIGO = ".$codigo_truck."
+          AND ESTADO >= 0";
+    $resultado_truck = mysqli_query($link, $sql_truck);
+    if(!$resultado_truck)
+        {
+        error_log("cambia_truck_marcacion_dsft (truck): ".mysqli_error($link));
+        return "No se pudo cambiar el truck";
+        }
+    if(mysqli_num_rows($resultado_truck) == 0)
+        return "El truck no existe o fue eliminado";
+
+    $sql = "UPDATE marcacion SET
+        CODIGOTRUCK           = ".$codigo_truck.",
+        CODIGOUSUARIOMODIFICA = ".$codigo_usuario.",
+        FECHAMODIFICACION     = NOW()
+        WHERE CODIGO = ".$codigo_marcacion;
+    if(!mysqli_query($link, $sql))
+        {
+        error_log("cambia_truck_marcacion_dsft (update): ".mysqli_error($link));
+        return "No se pudo cambiar el truck";
+        }
+    return "OK";
+    }
+
+// Datos de consola_mapa_clientes.php (#080), solo lectura. Tres consultas,
+// nada por fila; sin los eliminados (ESTADO -1). JSON:
+//   CLIENTES:    [{CODIGO, NOMBRE, ESTADO, PAIS}]  (por nombre)
+//   MARCACIONES: [{CODIGO, NOMBRE, CODIGOCLIENTE, CODIGOTRUCK, ESTADO}]
+//   TRUCKS:      [{CODIGO, NOMBRE, ESTADO}]
+// Una marcacion cuyo truck no existe o esta eliminado va con CODIGOTRUCK 0
+// (sin truck); si su cliente no existe o esta eliminado, con CODIGOCLIENTE 0
+// (sin cliente). {"ERROR": "..."} si falla; el error de MySQL va a error_log.
+function datos_mapa_clientes_dsft()
+    {
+    global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
+    $error = json_encode(array("ERROR" => "No se pudo cargar el mapa de clientes"));
+
+    $sql_clientes = "SELECT
+        cliente.CODIGO AS CODIGO,
+        cliente.NOMBRECLIENTE AS NOMBRE,
+        cliente.ESTADO AS ESTADO,
+        pais.nombre_pais AS PAIS
+        FROM cliente
+        LEFT JOIN pais ON cliente.CODIGOPAIS = pais.codigo_pais
+        WHERE cliente.ESTADO >= 0
+        ORDER BY cliente.NOMBRECLIENTE, cliente.CODIGO";
+    $resultado_clientes = mysqli_query($link, $sql_clientes);
+    if(!$resultado_clientes)
+        {
+        error_log("datos_mapa_clientes_dsft (clientes): ".mysqli_error($link));
+        return $error;
+        }
+    $sql_marcaciones = "SELECT
+        CODIGO AS CODIGO,
+        NOMBREMARCACION AS NOMBRE,
+        CODIGOCLIENTE AS CODIGOCLIENTE,
+        CODIGOTRUCK AS CODIGOTRUCK,
+        ESTADO AS ESTADO
+        FROM marcacion
+        WHERE ESTADO >= 0
+        ORDER BY NOMBREMARCACION, CODIGO";
+    $resultado_marcaciones = mysqli_query($link, $sql_marcaciones);
+    if(!$resultado_marcaciones)
+        {
+        error_log("datos_mapa_clientes_dsft (marcaciones): ".mysqli_error($link));
+        return $error;
+        }
+    $sql_trucks = "SELECT
+        CODIGO AS CODIGO,
+        NOMBRETRUCK AS NOMBRE,
+        ESTADO AS ESTADO
+        FROM truck
+        WHERE ESTADO >= 0
+        ORDER BY NOMBRETRUCK, CODIGO";
+    $resultado_trucks = mysqli_query($link, $sql_trucks);
+    if(!$resultado_trucks)
+        {
+        error_log("datos_mapa_clientes_dsft (trucks): ".mysqli_error($link));
+        return $error;
+        }
+
+    $clientes        = array();
+    $existe_cliente  = array();
+    $total_clientes  = mysqli_num_rows($resultado_clientes);
+    for($i=1; $i<=$total_clientes; $i++)
+        {
+        $fila   = mysqli_fetch_assoc($resultado_clientes);
+        $codigo = (int)$fila["CODIGO"];
+        $existe_cliente[$codigo] = 1;
+        $clientes[] = array(
+            "CODIGO" => $codigo,
+            "NOMBRE" => trim(utf8_valido_dsft((string)$fila["NOMBRE"])),
+            "ESTADO" => (int)$fila["ESTADO"],
+            "PAIS"   => trim(utf8_valido_dsft((string)$fila["PAIS"]))
+            );
+        }
+
+    $trucks        = array();
+    $existe_truck  = array();
+    $total_trucks  = mysqli_num_rows($resultado_trucks);
+    for($i=1; $i<=$total_trucks; $i++)
+        {
+        $fila   = mysqli_fetch_assoc($resultado_trucks);
+        $codigo = (int)$fila["CODIGO"];
+        $existe_truck[$codigo] = 1;
+        $trucks[] = array(
+            "CODIGO" => $codigo,
+            "NOMBRE" => trim(utf8_valido_dsft((string)$fila["NOMBRE"])),
+            "ESTADO" => (int)$fila["ESTADO"]
+            );
+        }
+
+    $marcaciones        = array();
+    $total_marcaciones  = mysqli_num_rows($resultado_marcaciones);
+    for($i=1; $i<=$total_marcaciones; $i++)
+        {
+        $fila           = mysqli_fetch_assoc($resultado_marcaciones);
+        $codigo_cliente = (int)$fila["CODIGOCLIENTE"];
+        $codigo_truck   = (int)$fila["CODIGOTRUCK"];
+        $marcaciones[] = array(
+            "CODIGO"        => (int)$fila["CODIGO"],
+            "NOMBRE"        => trim(utf8_valido_dsft((string)$fila["NOMBRE"])),
+            "CODIGOCLIENTE" => isset($existe_cliente[$codigo_cliente]) ? $codigo_cliente : 0,
+            "CODIGOTRUCK"   => isset($existe_truck[$codigo_truck]) ? $codigo_truck : 0,
+            "ESTADO"        => (int)$fila["ESTADO"]
+            );
+        }
+
+    return json_encode(array(
+        "CLIENTES"    => $clientes,
+        "MARCACIONES" => $marcaciones,
+        "TRUCKS"      => $trucks
+        ));
+    }
+
+
+// ============================================================================
+// PROVEEDORES - consola nueva (_dsft) (#081): consola_proveedores_dsft.php.
+// Misma tabla proveedor que la consola vieja (consola_proveedores.php), sin
+// cambiar su estructura: latin1, InnoDB y sin columnas de usuario ni fecha.
+// Abrir un proveedor y grabar sin tocar nada no cambia la fila: la consola
+// manda solo los campos que cambiaron y aca se compara cada uno con la fila
+// antes de escribirlo. campo2_proveedor y campo3_proveedor no se tocan.
+// ============================================================================
+
+// Campos del formulario: clave del JSON => columna, etiqueta para los avisos
+// y tipo ("TEXTO", "MAYUS": texto en mayusculas, "LISTA": codigo de una
+// lista, "OPCION": 1, 2 o 3).
+function campos_proveedor_dsft()
+    {
+    return array(
+        "CODIGOTIPO"         => array("codigo_tipo_proveedor", "TIPO", "LISTA"),
+        "NOMBRE"             => array("nombre_proveedor", "NOMBRE", "MAYUS"),
+        "COMERCIAL"          => array("nombre_comercial_proveedor", "NOMBRE COMERCIAL", "MAYUS"),
+        "TELEFONO"           => array("telefono_proveedor", "TELÉFONO", "TEXTO"),
+        "CODIGOBANCO"        => array("codigo_banco_proveedor", "BANCO", "LISTA"),
+        "TIPOCUENTA"         => array("tipo_cuenta_banaria_proveedor", "TIPO DE CUENTA", "OPCION"),
+        "CUENTA"             => array("cuenta_bancaria_proveedor", "NÚMERO DE CUENTA", "TEXTO"),
+        "BENEFICIARIO"       => array("nombre_beneficiario_cuenta_bancaria_proveedor", "BENEFICIARIO", "TEXTO"),
+        "TIPOIDENTIFICACION" => array("tipo_identificacion_cuenta_bancaria_proveedor", "TIPO DE ID", "OPCION"),
+        "IDENTIFICACION"     => array("identificacion_cuenta_bancaria_proveedor", "ID DEL BENEFICIARIO", "TEXTO"),
+        "VENDEDOR"           => array("nombre_vendedor_proveedor", "NOMBRE DEL VENDEDOR", "TEXTO"),
+        "EMAILVENDEDOR"      => array("email_vendedor_proveedor", "EMAIL DEL VENDEDOR", "TEXTO"),
+        "TELEFONOVENDEDOR"   => array("telefono_vendedor_proveedor", "TELÉFONO DEL VENDEDOR", "TEXTO"),
+        "SKYPEVENDEDOR"      => array("skype_vendedor_proveedor", "SKYPE DEL VENDEDOR", "TEXTO"),
+        "DIRECCION"          => array("direccion_proveedor", "DIRECCIÓN", "TEXTO"),
+        "CODIGOCIUDAD"       => array("codigo_ciudad_proveedor", "CIUDAD", "LISTA"),
+        "CODIGOPAIS"         => array("codigo_pais_proveedor", "PAÍS", "LISTA"),
+        "WEB"                => array("direccion_web_proveedor", "DIRECCIÓN WEB", "TEXTO"),
+        "OBSERVACIONES"      => array("observaciones_proveedor", "OBSERVACIONES", "TEXTO"),
+        "EMAILPAGOS"         => array("email_pagos_proveedor", "EMAIL PARA PAGOS", "TEXTO")
+        );
+    }
+
+// Enlaza los parametros de una consulta preparada (mysqli pide referencias).
+//   $tipos: "s" texto, "i" entero (un valor null va como NULL).
+function enlazar_parametros_dsft($consulta, $tipos, $valores)
+    {
+    if($tipos == "")
+        return true;
+    $parametros = array($consulta, $tipos);
+    $total      = count($valores);
+    for($i=1; $i<=$total; $i++)
+        {
+        $parametros[] = &$valores[$i-1];
+        }
+    return call_user_func_array("mysqli_stmt_bind_param", $parametros);
+    }
+
+// Ejecuta una consulta preparada. Devuelve el statement o false (el error va
+// a error_log con el nombre de quien llama).
+function ejecutar_preparada_dsft($sql, $tipos, $valores, $origen)
+    {
+    global $link;
+    $consulta = mysqli_prepare($link, $sql);
+    if(!$consulta)
+        {
+        error_log($origen." (prepare): ".mysqli_error($link));
+        return false;
+        }
+    if(!enlazar_parametros_dsft($consulta, $tipos, $valores) || !mysqli_stmt_execute($consulta))
+        {
+        error_log($origen." (execute): ".mysqli_stmt_error($consulta));
+        mysqli_stmt_close($consulta);
+        return false;
+        }
+    return $consulta;
+    }
+
+// Filas de una consulta preparada como arreglos asociativos (sin depender de
+// mysqlnd: mysqli_stmt_get_result no existe en todos los PHP).
+function filas_preparada_dsft($consulta)
+    {
+    $meta = mysqli_stmt_result_metadata($consulta);
+    if(!$meta)
+        return array();
+    $campos   = mysqli_fetch_fields($meta);
+    $total    = count($campos);
+    $fila     = array();
+    $enlaces  = array($consulta);
+    for($i=1; $i<=$total; $i++)
+        {
+        $fila[$campos[$i-1]->name] = null;
+        $enlaces[] = &$fila[$campos[$i-1]->name];
+        }
+    call_user_func_array("mysqli_stmt_bind_result", $enlaces);
+    $filas = array();
+    $limite = mysqli_stmt_num_rows($consulta) + 1000000;
+    for($n=1; $n<=$limite; $n++)
+        {
+        if(!mysqli_stmt_fetch($consulta))
+            break;
+        $copia  = array();
+        $claves = array_keys($fila);
+        for($i=1; $i<=$total; $i++)
+            {
+            $copia[$claves[$i-1]] = $fila[$claves[$i-1]];
+            }
+        $filas[] = $copia;
+        }
+    mysqli_free_result($meta);
+    return $filas;
+    }
+
+// Largo en caracteres (sin depender de mbstring).
+function largo_texto_dsft($texto)
+    {
+    return (int)preg_match_all('/./us', (string)$texto, $coincidencias);
+    }
+
+// true si el texto se puede guardar en una columna latin1 (en MySQL, latin1
+// es cp1252). Si no hay iconv no se puede revisar y se deja pasar.
+function cabe_en_latin1_dsft($texto)
+    {
+    if(!function_exists("iconv"))
+        return true;
+    return @iconv("UTF-8", "CP1252", (string)$texto) !== false;
+    }
+
+// AJAX: listado de la consola, en JSON (lo filtra y ordena la consola).
+//   [{CODIGO, NOMBRE, COMERCIAL, IDENTIFICACION, CODIGOTIPO (null sin tipo),
+//     TIPO ("" si no tiene o el tipo no existe)}]
+// {"ERROR": "..."} si falla.
+function lista_proveedores_dsft()
+    {
+    global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
+    $sql = "SELECT
+        proveedor.codigo_proveedor AS CODIGO,
+        proveedor.nombre_proveedor AS NOMBRE,
+        proveedor.nombre_comercial_proveedor AS COMERCIAL,
+        proveedor.identificacion_cuenta_bancaria_proveedor AS IDENTIFICACION,
+        proveedor.codigo_tipo_proveedor AS CODIGOTIPO,
+        tipo_proveedor.nombre_tipo_proveedor AS TIPO
+        FROM proveedor
+        LEFT JOIN tipo_proveedor ON tipo_proveedor.codigo_tipo_proveedor = proveedor.codigo_tipo_proveedor
+        ORDER BY proveedor.nombre_proveedor, proveedor.codigo_proveedor";
+    $resultado = mysqli_query($link, $sql);
+    if(!$resultado)
+        {
+        error_log("lista_proveedores_dsft: ".mysqli_error($link));
+        return json_encode(array("ERROR" => "No se pudo cargar el listado de proveedores"));
+        }
+    $lista = array();
+    $total = mysqli_num_rows($resultado);
+    for($i=1; $i<=$total; $i++)
+        {
+        $fila = mysqli_fetch_assoc($resultado);
+        $lista[] = array(
+            "CODIGO"         => (int)$fila["CODIGO"],
+            "NOMBRE"         => utf8_valido_dsft((string)$fila["NOMBRE"]),
+            "COMERCIAL"      => utf8_valido_dsft((string)$fila["COMERCIAL"]),
+            "IDENTIFICACION" => utf8_valido_dsft((string)$fila["IDENTIFICACION"]),
+            "CODIGOTIPO"     => ($fila["TIPO"] === null) ? null : (int)$fila["CODIGOTIPO"],
+            "TIPO"           => utf8_valido_dsft((string)$fila["TIPO"])
+            );
+        }
+    return json_encode($lista);
+    }
+
+// AJAX: las listas del formulario, en JSON (las mismas tablas que la consola
+// vieja; ciudades y bancos con el nombre del pais, todas).
+//   {TIPOS: [{CODIGO, NOMBRE}], PAISES: [...], CIUDADES: [{CODIGO, NOMBRE,
+//    PAIS}], BANCOS: [{CODIGO, NOMBRE, PAIS}]}
+function listas_proveedor_dsft()
+    {
+    global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
+    $consultas = array(
+        "TIPOS"    => "SELECT
+            codigo_tipo_proveedor AS CODIGO,
+            nombre_tipo_proveedor AS NOMBRE,
+            '' AS PAIS
+            FROM tipo_proveedor
+            ORDER BY nombre_tipo_proveedor",
+        "PAISES"   => "SELECT
+            codigo_pais AS CODIGO,
+            nombre_pais AS NOMBRE,
+            '' AS PAIS
+            FROM pais
+            ORDER BY nombre_pais",
+        "CIUDADES" => "SELECT
+            ciudad.codigo_ciudad AS CODIGO,
+            ciudad.nombre_ciudad AS NOMBRE,
+            pais.nombre_pais AS PAIS
+            FROM ciudad
+            LEFT JOIN pais ON pais.codigo_pais = ciudad.codigo_pais
+            ORDER BY pais.nombre_pais, ciudad.nombre_ciudad",
+        "BANCOS"   => "SELECT
+            banco.codigo_banco AS CODIGO,
+            banco.nombre_banco AS NOMBRE,
+            pais.nombre_pais AS PAIS
+            FROM banco
+            LEFT JOIN pais ON pais.codigo_pais = banco.codigo_pais
+            ORDER BY pais.nombre_pais, banco.nombre_banco"
+        );
+    $respuesta = array();
+    $claves    = array_keys($consultas);
+    $total     = count($claves);
+    for($c=1; $c<=$total; $c++)
+        {
+        $clave     = $claves[$c-1];
+        $resultado = mysqli_query($link, $consultas[$clave]);
+        if(!$resultado)
+            {
+            error_log("listas_proveedor_dsft (".$clave."): ".mysqli_error($link));
+            return json_encode(array("ERROR" => "No se pudieron cargar las listas del formulario"));
+            }
+        $lista = array();
+        $filas = mysqli_num_rows($resultado);
+        for($i=1; $i<=$filas; $i++)
+            {
+            $fila = mysqli_fetch_assoc($resultado);
+            $lista[] = array(
+                "CODIGO" => (int)$fila["CODIGO"],
+                "NOMBRE" => utf8_valido_dsft((string)$fila["NOMBRE"]),
+                "PAIS"   => utf8_valido_dsft((string)$fila["PAIS"])
+                );
+            }
+        $respuesta[$clave] = $lista;
+        }
+    return json_encode($respuesta);
+    }
+
+// Fila completa de un proveedor (las columnas del formulario), tal cual esta
+// en la tabla (null si es NULL). false si falla; array() si no existe.
+function fila_proveedor_dsft($codigo, $origen)
+    {
+    $campos   = campos_proveedor_dsft();
+    $claves   = array_keys($campos);
+    $total    = count($claves);
+    $columnas = array();
+    for($i=1; $i<=$total; $i++)
+        {
+        $columnas[] = $campos[$claves[$i-1]][0]." AS ".$claves[$i-1];
+        }
+    $sql = "SELECT
+        codigo_proveedor AS CODIGO,
+        ".implode(",\n        ", $columnas)."
+        FROM proveedor
+        WHERE codigo_proveedor = ?";
+    $consulta = ejecutar_preparada_dsft($sql, "i", array((int)$codigo), $origen);
+    if(!$consulta)
+        return false;
+    mysqli_stmt_store_result($consulta);
+    $filas = filas_preparada_dsft($consulta);
+    mysqli_stmt_close($consulta);
+    return (count($filas) > 0) ? $filas[0] : array();
+    }
+
+// AJAX: un proveedor en JSON, con las claves de campos_proveedor_dsft() mas
+// CODIGO. Los NULL van como null (la consola los muestra como "(sin dato)").
+function devuelve_proveedor_dsft($codigo)
+    {
+    global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
+    $codigo = (int)$codigo;
+    if($codigo <= 0)
+        return json_encode(array("ERROR" => "Proveedor inválido"));
+    $fila = fila_proveedor_dsft($codigo, "devuelve_proveedor_dsft");
+    if($fila === false)
+        return json_encode(array("ERROR" => "No se pudo cargar el proveedor"));
+    if(count($fila) == 0)
+        return json_encode(array("ERROR" => "El proveedor ".$codigo." no existe o fue eliminado"));
+    $respuesta = array();
+    $claves    = array_keys($fila);
+    $total     = count($claves);
+    for($i=1; $i<=$total; $i++)
+        {
+        $valor = $fila[$claves[$i-1]];
+        $respuesta[$claves[$i-1]] = ($valor === null) ? null : utf8_valido_dsft((string)$valor);
+        }
+    $respuesta["CODIGO"] = $codigo;
+    return json_encode($respuesta);
+    }
+
+// true si $codigo esta en la tabla de la lista del campo.
+function existe_en_lista_proveedor_dsft($clave, $codigo)
+    {
+    $tablas = array(
+        "CODIGOTIPO"   => array("tipo_proveedor", "codigo_tipo_proveedor"),
+        "CODIGOBANCO"  => array("banco", "codigo_banco"),
+        "CODIGOCIUDAD" => array("ciudad", "codigo_ciudad"),
+        "CODIGOPAIS"   => array("pais", "codigo_pais")
+        );
+    $sql = "SELECT
+        ".$tablas[$clave][1]." AS CODIGO
+        FROM ".$tablas[$clave][0]."
+        WHERE ".$tablas[$clave][1]." = ?";
+    $consulta = ejecutar_preparada_dsft($sql, "i", array((int)$codigo), "existe_en_lista_proveedor_dsft");
+    if(!$consulta)
+        return false;
+    mysqli_stmt_store_result($consulta);
+    $existe = mysqli_stmt_num_rows($consulta) > 0;
+    mysqli_stmt_close($consulta);
+    return $existe;
+    }
+
+// AJAX: graba un proveedor. $datos_json (POST): {CODIGO, CAMBIOS: {clave:
+// valor}}; para un proveedor nuevo (CODIGO 0) vienen todos los campos, para
+// uno existente solo los que la persona cambio. Las listas van como texto: el
+// codigo elegido, o "" si era NULL.
+// Reglas de la consola vieja: NOMBRE y NOMBRE COMERCIAL en mayusculas; el
+// resto como se escribe; el nombre con al menos 4 caracteres y sin repetir
+// (mismo nombre con otro codigo: "El nombre del proveedor ya existe"). Un
+// campo igual a lo que ya tiene la fila no se escribe (si nada cambio, no hay
+// UPDATE). Devuelve "OK|<codigo>" o el aviso para la persona.
+function graba_proveedor_dsft($datos_json)
+    {
+    global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
+    $error_grabar = "No se pudo grabar el proveedor";
+
+    $datos = json_decode((string)$datos_json, true);
+    if(!is_array($datos) || !isset($datos["CAMBIOS"]) || !is_array($datos["CAMBIOS"]))
+        return "Datos inválidos";
+    $codigo  = isset($datos["CODIGO"]) ? (int)$datos["CODIGO"] : 0;
+    $cambios = $datos["CAMBIOS"];
+    $campos  = campos_proveedor_dsft();
+    $claves  = array_keys($campos);
+    $total   = count($claves);
+
+    $actual = array();
+    if($codigo != 0)
+        {
+        $actual = fila_proveedor_dsft($codigo, "graba_proveedor_dsft");
+        if($actual === false)
+            return $error_grabar;
+        if(count($actual) == 0)
+            return "El proveedor no existe o fue eliminado";
+        }
+
+    // Valores a escribir: clave => valor (null = NULL).
+    $nuevos = array();
+    for($i=1; $i<=$total; $i++)
+        {
+        $clave    = $claves[$i-1];
+        $etiqueta = $campos[$clave][1];
+        $tipo     = $campos[$clave][2];
+        if(!array_key_exists($clave, $cambios))
+            {
+            if($codigo == 0)
+                return "Datos inválidos";
+            continue;
+            }
+        $valor = $cambios[$clave];
+        if(!is_string($valor))
+            return "Datos inválidos";
+
+        if($tipo == "TEXTO" || $tipo == "MAYUS")
+            {
+            if($codigo != 0 && $valor === (string)$actual[$clave])
+                continue;
+            if($tipo == "MAYUS")
+                $valor = mayusculas_dsft($valor);
+            if($codigo != 0 && $valor === (string)$actual[$clave])
+                continue;
+            $maximo = ($clave == "OBSERVACIONES") ? 65535 : 255;
+            if(largo_texto_dsft($valor) > $maximo)
+                return $etiqueta.": máximo ".$maximo." caracteres";
+            if(!cabe_en_latin1_dsft($valor))
+                return $etiqueta.": tiene caracteres que no se pueden guardar (por ejemplo emojis)";
+            $nuevos[$clave] = $valor;
+            continue;
+            }
+
+        // Listas y opciones: "" es NULL.
+        $token_actual = ($codigo != 0 && $actual[$clave] !== null) ? (string)(int)$actual[$clave] : "";
+        if($codigo != 0 && $valor === $token_actual)
+            continue;
+        if($valor === "")
+            {
+            if($clave == "CODIGOTIPO")
+                return "Por favor seleccione el TIPO de proveedor";
+            $nuevos[$clave] = null;
+            continue;
+            }
+        if(!preg_match('/^[0-9]+$/', $valor))
+            return $etiqueta.": valor inválido";
+        $numero = (int)$valor;
+        if($tipo == "OPCION" && ($numero < 1 || $numero > 3))
+            return $etiqueta.": valor inválido";
+        if($tipo == "LISTA" && !existe_en_lista_proveedor_dsft($clave, $numero))
+            return $etiqueta.": el valor elegido ya no existe";
+        $nuevos[$clave] = $numero;
+        }
+
+    // Nombre: al menos 4 caracteres y sin repetir (solo si es nuevo o cambio).
+    if(array_key_exists("NOMBRE", $nuevos))
+        {
+        if(largo_texto_dsft(trim($nuevos["NOMBRE"])) < 4)
+            return "El nombre del proveedor debe tener al menos 4 caracteres";
+        $sql = "SELECT
+            codigo_proveedor AS CODIGO
+            FROM proveedor
+            WHERE nombre_proveedor = ?
+              AND codigo_proveedor <> ?
+            LIMIT 1";
+        $consulta = ejecutar_preparada_dsft($sql, "si", array($nuevos["NOMBRE"], $codigo), "graba_proveedor_dsft (repetido)");
+        if(!$consulta)
+            return $error_grabar;
+        mysqli_stmt_store_result($consulta);
+        $repetido = mysqli_stmt_num_rows($consulta) > 0;
+        mysqli_stmt_close($consulta);
+        if($repetido)
+            return "El nombre del proveedor ya existe";
+        }
+
+    if($codigo != 0 && count($nuevos) == 0)
+        return "OK|".$codigo;
+
+    $columnas = array();
+    $tipos    = "";
+    $valores  = array();
+    $claves_nuevas = array_keys($nuevos);
+    $total_nuevas  = count($claves_nuevas);
+    for($i=1; $i<=$total_nuevas; $i++)
+        {
+        $clave      = $claves_nuevas[$i-1];
+        $columnas[] = $campos[$clave][0];
+        $tipos     .= ($campos[$clave][2] == "TEXTO" || $campos[$clave][2] == "MAYUS") ? "s" : "i";
+        $valores[]  = $nuevos[$clave];
+        }
+
+    if($codigo == 0)
+        {
+        $sql = "INSERT INTO proveedor
+            (".implode(", ", $columnas).")
+            VALUES
+            (".implode(", ", array_fill(0, count($columnas), "?")).")";
+        $consulta = ejecutar_preparada_dsft($sql, $tipos, $valores, "graba_proveedor_dsft (insert)");
+        if(!$consulta)
+            return $error_grabar;
+        $codigo = (int)mysqli_insert_id($link);
+        mysqli_stmt_close($consulta);
+        return "OK|".$codigo;
+        }
+
+    $sets = array();
+    for($i=1; $i<=count($columnas); $i++)
+        {
+        $sets[] = $columnas[$i-1]." = ?";
+        }
+    $valores[] = $codigo;
+    $sql = "UPDATE proveedor SET
+        ".implode(",\n        ", $sets)."
+        WHERE codigo_proveedor = ?";
+    $consulta = ejecutar_preparada_dsft($sql, $tipos."i", $valores, "graba_proveedor_dsft (update)");
+    if(!$consulta)
+        return $error_grabar;
+    mysqli_stmt_close($consulta);
+    return "OK|".$codigo;
+    }
+
+// Donde se usa un proveedor: tabla, columna y como se nombra en el aviso
+// (singular y plural). Lista revisada contra el respaldo completo de la base.
+function usos_proveedor_dsft()
+    {
+    return array(
+        array("factura_finca", "CODIGOFINCA", "factura", "facturas"),
+        array("consolidado", "CODIGOAGENCIA", "consolidado (como agencia)", "consolidados (como agencia)"),
+        array("guia", "CODIGOAGENCIA", "guía (como agencia)", "guías (como agencia)"),
+        array("pago", "codigo_proveedor", "pago", "pagos"),
+        array("proveedor_producto", "codigo_proveedor", "producto", "productos"),
+        array("finca_nombre_leido", "CODIGOFINCA", "nombre de finca leído", "nombres de fincas leídos"),
+        array("correo_facturas_fincas", "CODIGOFINCA", "correo de facturas", "correos de facturas"),
+        array("archivo_correo", "CODIGOFINCA", "adjunto de correo", "adjuntos de correos")
+        );
+    }
+
+// AJAX: elimina un proveedor (borrado fisico: la tabla no tiene ESTADO) si no
+// se usa en nada. La revision y el borrado van en la misma transaccion, con
+// la fila del proveedor bloqueada (FOR UPDATE). pago y proveedor_producto son
+// MyISAM: sus cuentas se leen igual, pero no quedan bloqueadas.
+// Devuelve "OK", "No se puede eliminar: lo usan ..." o un aviso de error.
+function eliminar_proveedor_dsft($codigo)
+    {
+    global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
+    $error_eliminar = "No se pudo eliminar el proveedor";
+    $codigo = (int)$codigo;
+    if($codigo <= 0)
+        return "Proveedor inválido";
+
+    if(!mysqli_begin_transaction($link))
+        {
+        error_log("eliminar_proveedor_dsft (begin): ".mysqli_error($link));
+        return $error_eliminar;
+        }
+    $sql = "SELECT
+        codigo_proveedor AS CODIGO
+        FROM proveedor
+        WHERE codigo_proveedor = ".$codigo."
+        FOR UPDATE";
+    $resultado = mysqli_query($link, $sql);
+    if(!$resultado)
+        {
+        error_log("eliminar_proveedor_dsft (proveedor): ".mysqli_error($link));
+        mysqli_rollback($link);
+        return $error_eliminar;
+        }
+    if(mysqli_num_rows($resultado) == 0)
+        {
+        mysqli_rollback($link);
+        return "El proveedor no existe o ya fue eliminado";
+        }
+
+    $usos       = usos_proveedor_dsft();
+    $total      = count($usos);
+    $partes     = array();
+    $total_usos = 0;
+    for($i=1; $i<=$total; $i++)
+        {
+        $uso = $usos[$i-1];
+        $sql = "SELECT
+            COUNT(*) AS CUANTOS
+            FROM ".$uso[0]."
+            WHERE ".$uso[1]." = ".$codigo;
+        $resultado = mysqli_query($link, $sql);
+        if(!$resultado)
+            {
+            error_log("eliminar_proveedor_dsft (".$uso[0]."): ".mysqli_error($link));
+            mysqli_rollback($link);
+            return $error_eliminar;
+            }
+        $fila     = mysqli_fetch_assoc($resultado);
+        $cuantos  = (int)$fila["CUANTOS"];
+        $total_usos += $cuantos;
+        if($cuantos > 0)
+            $partes[] = $cuantos." ".(($cuantos == 1) ? $uso[2] : $uso[3]);
+        }
+    if(count($partes) > 0)
+        {
+        mysqli_rollback($link);
+        $verbo  = ($total_usos == 1) ? "lo usa" : "lo usan";
+        $ultima = array_pop($partes);
+        $texto  = (count($partes) > 0) ? implode(", ", $partes)." y ".$ultima : $ultima;
+        return "No se puede eliminar: ".$verbo." ".$texto.".";
+        }
+
+    $sql = "DELETE FROM proveedor
+        WHERE codigo_proveedor = ".$codigo;
+    if(!mysqli_query($link, $sql) || !mysqli_commit($link))
+        {
+        error_log("eliminar_proveedor_dsft (delete): ".mysqli_error($link));
+        mysqli_rollback($link);
+        return $error_eliminar;
+        }
+    return "OK";
+    }
 
 // ============================================================================
 // CONSOLIDADOS - consola nueva (_dsft).
@@ -9438,6 +10309,19 @@ function ultimos_packings_consolidado_dsft($codigo_consolidado)
             "PDF"        => (int)$fila["PDF"]
             );
         }
+    // #082: title del sobre (ultimo envio por correo de cada packing).
+    $claves  = array_keys($packings);
+    $codigos = array();
+    for($i=1; $i<=count($claves); $i++)
+        {
+        $codigos[] = $packings[$claves[$i-1]]["CODIGO"];
+        }
+    $titulos = titulos_envio_correo_dsft("PACKING", "CODIGOPACKING", $codigos);
+    for($i=1; $i<=count($claves); $i++)
+        {
+        $codigo = $packings[$claves[$i-1]]["CODIGO"];
+        $packings[$claves[$i-1]]["TITULOCORREO"] = isset($titulos[$codigo]) ? $titulos[$codigo] : "Enviar por correo";
+        }
     return $packings;
     }
 
@@ -9473,6 +10357,15 @@ function celda_ultimo_packing_dsft($packing)
         $html .= ' <a href="funciones_ajax.php?funcion=descargar_packing_guia_dsft&amp;parametro1='.$codigo_packing.'&amp;parametro2=pdf" target="_blank" style="color:#88010e;" title="Abrir el PDF"><i class="icon-file-pdf"></i></a>';
     else
         $html .= ' <i class="icon-file-pdf" style="color:#ccc;" title="Sin PDF: no se pudo generar"></i>';
+    // #082: sobre para enviar el PDF por correo (gris sin PDF). El clic lo
+    // maneja la consola (delegado, con el codigo en data-codigo).
+    if(isset($packing["PDF"]) && (int)$packing["PDF"] == 1)
+        {
+        $titulo_correo = isset($packing["TITULOCORREO"]) ? $packing["TITULOCORREO"] : "Enviar por correo";
+        $html .= ' <a class="enviar_packing_correo" data-codigo="'.$codigo_packing.'" style="cursor:pointer; color:#155a60;" title="'.htmlspecialchars($titulo_correo, ENT_QUOTES, "UTF-8").'"><i class="icon-mail"></i></a>';
+        }
+    else
+        $html .= ' <i class="icon-mail" style="color:#ccc;" title="Sin PDF: no se puede enviar por correo"></i>';
     return $html;
     }
 
@@ -10453,6 +11346,54 @@ function cerrar_hoja_excel_dsft($sheet, $col_ultima, $ultima_fila, $filas_con_re
     $sheet->getPageSetup()->setFitToHeight(0);
     }
 
+// ============================================================================
+// GOOGLE (#082): credenciales y cliente HTTP comunes del envio de correos y del
+// PDF por Drive (pdf_desde_xlsx_drive_dsft). La extraccion de correos no los
+// usa: sigue con lo suyo.
+// ============================================================================
+
+// Rutas del client_secret y del token de Google: las mismas de la extraccion
+// de correos (un solo token para leer, enviar y Drive). En las pruebas locales
+// se pueden apuntar a otra carpeta definiendo la constante
+// DSFT_CREDENCIALES_GOOGLE_PRUEBA; en el servidor no se define.
+function rutas_credenciales_google_dsft()
+    {
+    if(defined('DSFT_CREDENCIALES_GOOGLE_PRUEBA'))
+        return array(
+            "SECRETO" => DSFT_CREDENCIALES_GOOGLE_PRUEBA."/client_secret.json",
+            "TOKEN"   => DSFT_CREDENCIALES_GOOGLE_PRUEBA."/token.json"
+            );
+    return array(
+        "SECRETO" => '/home/u154-6g3keph3vtcn/credenciales_correos/client_secret.json',
+        "TOKEN"   => '/home/u154-6g3keph3vtcn/credenciales_correos/token.json'
+        );
+    }
+
+// true solo en las pruebas locales: Google simulado (un manejador HTTP de
+// prueba en $GLOBALS['dsft_manejador_http_google_prueba']). En el servidor
+// nunca se define.
+function google_simulado_dsft()
+    {
+    return isset($GLOBALS['dsft_manejador_http_google_prueba']) && is_callable($GLOBALS['dsft_manejador_http_google_prueba']);
+    }
+
+// Cliente HTTP de las llamadas a Google, con los mismos tiempos de la
+// extraccion (#073): sin ellos una conexion colgada deja la llamada esperando
+// para siempre. Mismas opciones que el cliente por defecto (base_uri y
+// http_errors false). En las pruebas, con el manejador simulado.
+function cliente_http_google_dsft($client)
+    {
+    $opciones = array(
+        'base_uri'        => $client->getConfig('base_path'),
+        'http_errors'     => false,
+        'connect_timeout' => 30,
+        'timeout'         => 180
+        );
+    if(google_simulado_dsft())
+        $opciones['handler'] = \GuzzleHttp\HandlerStack::create($GLOBALS['dsft_manejador_http_google_prueba']);
+    return new \GuzzleHttp\Client($opciones);
+    }
+
 // PDF de un .xlsx por Google Drive: lo sube convertido a Google Sheet, lo
 // exporta como PDF y lo borra de Drive (tambien si algo falla a mitad de
 // camino). Es el camino del PDF del consolidado y del packing por guia. El
@@ -10464,8 +11405,9 @@ function cerrar_hoja_excel_dsft($sheet, $col_ultima, $ultima_fila, $filas_con_re
 // consolidado lo muestra como siempre y el packing da un aviso propio.
 function pdf_desde_xlsx_drive_dsft($ruta_xlsx, $nombre_drive)
     {
-    $ruta_secreto = '/home/u154-6g3keph3vtcn/credenciales_correos/client_secret.json';
-    $ruta_token   = '/home/u154-6g3keph3vtcn/credenciales_correos/token.json';
+    $rutas        = rutas_credenciales_google_dsft();
+    $ruta_secreto = $rutas["SECRETO"];
+    $ruta_token   = $rutas["TOKEN"];
     $drive        = null;
     $file_id      = null;
     try
@@ -10479,6 +11421,9 @@ function pdf_desde_xlsx_drive_dsft($ruta_xlsx, $nombre_drive)
         $token_json = file_get_contents($ruta_token);
         $token_data = json_decode($token_json, true);
         $client->setAccessToken($token_data);
+        // Solo en las pruebas locales (#082): Google simulado.
+        if(google_simulado_dsft())
+            $client->setHttpClient(cliente_http_google_dsft($client));
 
         // Refrescar el token si expiro (preservando el refresh_token).
         if($client->isAccessTokenExpired())
@@ -12411,7 +13356,11 @@ function detalle_factura_cliente_dsft($codigo_factura_cliente)
     }
 
 // EXCEL DEL INVOICE (PhpSpreadsheet). Endpoint de DESCARGA: manda headers de
-// xlsx y escribe a php://output. Mismo patron que generar_consolidado_dsft pero
+// xlsx y escribe a php://output. Con $formato "pdf_datos" (#082, envio por
+// correo) no sirve nada: arma el mismo Excel del boton PDF, lo convierte a PDF
+// por Drive (pdf_desde_xlsx_drive_dsft) y DEVUELVE array("OK" => true, "PDF"
+// => binario, "NOMBRE" => nombre del .pdf) o array("OK" => false, "ERROR" =>
+// texto para la persona; el detalle va a error_log). Mismo patron que generar_consolidado_dsft pero
 // leyendo de factura_cliente / detalle_factura_cliente, SIN columnas internas
 // (FARM PR / F TOTAL / PROFIT), CON seccion de cobros y datos bancarios.
 function generar_excel_factura_cliente_dsft($codigo_factura_cliente, $formato = "xlsx")
@@ -12438,6 +13387,8 @@ function generar_excel_factura_cliente_dsft($codigo_factura_cliente, $formato = 
     $res_cab = mysqli_query($link, $sql_cab);
     if(!$res_cab || mysqli_num_rows($res_cab) == 0)
         {
+        if($formato == "pdf_datos")
+            return array("OK" => false, "ERROR" => "Invoice no encontrado");
         echo "Invoice no encontrado";
         return;
         }
@@ -12950,6 +13901,33 @@ function generar_excel_factura_cliente_dsft($codigo_factura_cliente, $formato = 
     $nombre_archivo = 'INVOICE_'.$codigo_factura_cliente.'_'
         .strtoupper((string)$cab["NOMBREMARCACION"]).'_'.date('Ymd_His').'.xlsx';
 
+    // #082: el PDF para el correo se devuelve, no se sirve.
+    if($formato == "pdf_datos")
+        {
+        $tmp_xlsx = '/tmp/invoice_correo_'.$codigo_factura_cliente.'_'.time().'_'.mt_rand(1000, 9999).'.xlsx';
+        try
+            {
+            $writer = new \PhpOffice\PhpSpreadsheet\Writer\Xlsx($spreadsheet);
+            $writer->save($tmp_xlsx);
+            }
+        catch(\Throwable $e)
+            {
+            error_log("generar_excel_factura_cliente_dsft (pdf_datos, xlsx): ".$e->getMessage());
+            if(file_exists($tmp_xlsx))
+                unlink($tmp_xlsx);
+            return array("OK" => false, "ERROR" => "No se pudo generar el PDF del invoice");
+            }
+        $resultado_pdf = pdf_desde_xlsx_drive_dsft($tmp_xlsx, 'invoice_temp_'.$codigo_factura_cliente.'.xlsx');
+        if(file_exists($tmp_xlsx))
+            unlink($tmp_xlsx);
+        if(!$resultado_pdf["OK"])
+            {
+            error_log("generar_excel_factura_cliente_dsft (pdf_datos, drive): ".$resultado_pdf["ERROR"]);
+            return array("OK" => false, "ERROR" => "No se pudo generar el PDF del invoice");
+            }
+        return array("OK" => true, "PDF" => $resultado_pdf["PDF"], "NOMBRE" => str_replace('.xlsx', '.pdf', $nombre_archivo));
+        }
+
     while(ob_get_level() > 0)
         ob_end_clean();
 
@@ -13388,8 +14366,79 @@ function fincas_sistema_dsft()
     return $fincas;
     }
 
+// Tipos de proveedor (tipo_proveedor): codigo => nombre. false si falla.
+function tipos_proveedor_dsft()
+    {
+    global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
+
+    $sql = "SELECT
+        codigo_tipo_proveedor AS CODIGO,
+        nombre_tipo_proveedor AS NOMBRE
+        FROM tipo_proveedor";
+    $resultado = mysqli_query($link, $sql);
+    if(!$resultado)
+        return false;
+    $tipos = array();
+    $total = mysqli_num_rows($resultado);
+    for($i=1; $i<=$total; $i++)
+        {
+        $fila = mysqli_fetch_assoc($resultado);
+        $tipos[(int)$fila["CODIGO"]] = trim(utf8_valido_dsft((string)$fila["NOMBRE"]));
+        }
+    return $tipos;
+    }
+
+// Proveedores que NO son finca (codigo_tipo_proveedor distinto de 1 o vacio),
+// para el filtro "Todos los proveedores" de la consola "Nombres de fincas"
+// (#078): un nombre leido puede ser de una finca que en el catalogo quedo con
+// otro tipo (por ejemplo CARGUERA). Mismos datos que fincas_sistema_dsft mas
+// TIPO (nombre del tipo; "SIN TIPO" si no tiene). Las reglas de sugerencia no
+// los usan: siguen solo con fincas. false si falla una consulta.
+function otros_proveedores_dsft()
+    {
+    global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
+
+    $tipos = tipos_proveedor_dsft();
+    if($tipos === false)
+        return false;
+    $sql = "SELECT
+        codigo_proveedor AS CODIGO,
+        nombre_proveedor AS NOMBRE,
+        nombre_comercial_proveedor AS COMERCIAL,
+        identificacion_cuenta_bancaria_proveedor AS IDENTIFICACION,
+        codigo_tipo_proveedor AS CODIGOTIPO
+        FROM proveedor
+        WHERE codigo_tipo_proveedor IS NULL
+           OR codigo_tipo_proveedor <> 1
+        ORDER BY nombre_proveedor";
+    $resultado = mysqli_query($link, $sql);
+    if(!$resultado)
+        return false;
+    $otros = array();
+    $total = mysqli_num_rows($resultado);
+    for($i=1; $i<=$total; $i++)
+        {
+        $fila        = mysqli_fetch_assoc($resultado);
+        $codigo      = (int)$fila["CODIGO"];
+        $codigo_tipo = (int)$fila["CODIGOTIPO"];
+        $tipo        = (isset($tipos[$codigo_tipo]) && $tipos[$codigo_tipo] != "") ? mayusculas_dsft($tipos[$codigo_tipo]) : "SIN TIPO";
+        $otros[$codigo] = array(
+            "CODIGO"    => $codigo,
+            "NOMBRE"    => trim(utf8_valido_dsft((string)$fila["NOMBRE"])),
+            "COMERCIAL" => trim(utf8_valido_dsft((string)$fila["COMERCIAL"])),
+            "RUC"       => ruc_normalizado_dsft($fila["IDENTIFICACION"]),
+            "TIPO"      => $tipo
+            );
+        }
+    return $otros;
+    }
+
 // AJAX: los dos listados de la consola, en JSON.
 //   FINCAS:  [{CODIGO, NOMBRE, COMERCIAL, RUC, RELACIONADOS}]
+//   OTROS:   [{CODIGO, NOMBRE, COMERCIAL, RUC, TIPO, RELACIONADOS}] (#078):
+//            proveedores que no son finca, para "Todos los proveedores".
 //   NOMBRES: [{NOMBRE, CLAVE, RUC, RUCSLEIDOS (texto para el title), FACTURAS,
 //              CODIGOFINCA (0 sin relacion)}]
 // CLAVE (clave_texto_finca_dsft): los nombres con la misma clave son el mismo
@@ -13398,9 +14447,10 @@ function fincas_sistema_dsft()
 function datos_fincas_nombres_dsft()
     {
     $fincas     = fincas_sistema_dsft();
+    $otros      = otros_proveedores_dsft();
     $nombres    = nombres_leidos_fincas_dsft();
     $relaciones = relaciones_nombres_finca_dsft();
-    if($fincas === false || $nombres === false || $relaciones === false)
+    if($fincas === false || $otros === false || $nombres === false || $relaciones === false)
         return json_encode(array("ERROR" => "No se pudieron cargar los nombres de fincas"));
 
     // Relaciones por finca (todas las activas, esten o no en las facturas).
@@ -13423,6 +14473,16 @@ function datos_fincas_nombres_dsft()
         $finca = $fincas[$codigos[$i-1]];
         $finca["RELACIONADOS"] = isset($relacionados[$finca["CODIGO"]]) ? $relacionados[$finca["CODIGO"]] : 0;
         $lista_fincas[] = $finca;
+        }
+
+    $lista_otros  = array();
+    $codigos      = array_keys($otros);
+    $total_otros  = count($codigos);
+    for($i=1; $i<=$total_otros; $i++)
+        {
+        $otro = $otros[$codigos[$i-1]];
+        $otro["RELACIONADOS"] = isset($relacionados[$otro["CODIGO"]]) ? $relacionados[$otro["CODIGO"]] : 0;
+        $lista_otros[] = $otro;
         }
 
     $lista_nombres = array();
@@ -13458,7 +14518,7 @@ function datos_fincas_nombres_dsft()
             "CODIGOFINCA" => isset($relaciones[$clave]) ? $relaciones[$clave] : 0
             );
         }
-    return json_encode(array("FINCAS" => $lista_fincas, "NOMBRES" => $lista_nombres));
+    return json_encode(array("FINCAS" => $lista_fincas, "OTROS" => $lista_otros, "NOMBRES" => $lista_nombres));
     }
 
 // Regla de sugerencia entre UNA finca y UN nombre leido (la misma en los dos
@@ -13638,7 +14698,12 @@ function quitar_duplicados_nombre_finca_dsft($codigos_fila, $codigo_usuario)
 // y no viene $confirmar = 1, no cambia nada y devuelve "OTRA|<codigo de la
 // finca actual>" para que la consola pregunte SI / NO. Devuelve "OK" o
 // "ERROR: ..." (sin texto de MySQL). El usuario sale de la sesion (dispatch).
-function relacionar_nombre_finca_dsft($codigo_finca, $nombre, $confirmar, $codigo_usuario)
+// $pasar_a_finca = 1 (#078): el proveedor puede no ser finca (por ejemplo una
+// CARGUERA, despues del SI / NO de la consola); se cambia a finca
+// (codigo_tipo_proveedor = 1) en la misma transaccion que la relacion: si no
+// se puede relacionar, tampoco cambia el tipo. Sin $pasar_a_finca, un
+// proveedor que no es finca da "ERROR: Finca inválida", como siempre.
+function relacionar_nombre_finca_dsft($codigo_finca, $nombre, $confirmar, $codigo_usuario, $pasar_a_finca = 0)
     {
     global $link;
     mysqli_report(MYSQLI_REPORT_OFF);
@@ -13653,8 +14718,20 @@ function relacionar_nombre_finca_dsft($codigo_finca, $nombre, $confirmar, $codig
     $fincas = fincas_sistema_dsft();
     if($fincas === false)
         return "ERROR: No se pudo guardar la relación";
-    if(!isset($fincas[$codigo_finca]))
-        return "ERROR: Finca inválida";
+    $es_finca = isset($fincas[$codigo_finca]);
+    if(!$es_finca)
+        {
+        if((int)$pasar_a_finca != 1 || $codigo_finca <= 0)
+            return "ERROR: Finca inválida";
+        $sql_proveedor = "SELECT codigo_proveedor AS CODIGO
+            FROM proveedor
+            WHERE codigo_proveedor = ".$codigo_finca;
+        $resultado_proveedor = mysqli_query($link, $sql_proveedor);
+        if(!$resultado_proveedor)
+            return "ERROR: No se pudo guardar la relación";
+        if(mysqli_num_rows($resultado_proveedor) == 0)
+            return "ERROR: Finca inválida";
+        }
 
     $codigos_fila = array();
     $actual       = relacion_nombre_finca_dsft($nombre, $codigos_fila);
@@ -13665,6 +14742,19 @@ function relacionar_nombre_finca_dsft($codigo_finca, $nombre, $confirmar, $codig
 
     if(!mysqli_begin_transaction($link))
         return "ERROR: No se pudo guardar la relación";
+    if(!$es_finca)
+        {
+        // El proveedor pasa a finca. proveedor no tiene columnas de usuario ni
+        // fecha de modificacion (#081: estructura real del servidor).
+        $sql = "UPDATE proveedor SET
+            codigo_tipo_proveedor = 1
+            WHERE codigo_proveedor = ".$codigo_finca;
+        if(!mysqli_query($link, $sql))
+            {
+            mysqli_rollback($link);
+            return "ERROR: No se pudo guardar la relación";
+            }
+        }
     if(count($codigos_fila) > 0)
         {
         // Fila existente (activa, de otra finca o quitada), aunque este escrita
@@ -13702,6 +14792,70 @@ function relacionar_nombre_finca_dsft($codigo_finca, $nombre, $confirmar, $codig
         return "ERROR: No se pudo guardar la relación";
         }
     return "OK";
+    }
+
+// AJAX (#078): texto del SI / NO antes de relacionar un nombre leido con un
+// proveedor que no es finca, en JSON:
+//   {PREGUNTA: "<p>...</p>"}: "<proveedor> está como <tipo>. ¿Cambiarla a
+//     <tipo 1> y relacionar el nombre?" y, si es la agencia (CODIGOAGENCIA) de
+//     consolidados vivos (ESTADO >= 0), el aviso de que en esos consolidados ya
+//     no va a aparecer en el selector de AGENCIA (que solo lista cargueras).
+//   {ESFINCA: 1}: ya es finca (otra persona la cambio); se relaciona sin preguntar.
+//   {ERROR: "..."}.
+// Lo arma el servidor porque cuenta los consolidados en el momento.
+function pregunta_pasar_a_finca_dsft($codigo_proveedor, $nombre)
+    {
+    global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
+
+    $codigo_proveedor = (int)$codigo_proveedor;
+    $nombre           = normalizar_nombre_finca_dsft($nombre);
+    if($codigo_proveedor <= 0)
+        return json_encode(array("ERROR" => "Proveedor inválido"));
+    $sql = "SELECT
+        nombre_proveedor AS NOMBRE,
+        codigo_tipo_proveedor AS CODIGOTIPO
+        FROM proveedor
+        WHERE codigo_proveedor = ".$codigo_proveedor;
+    $resultado = mysqli_query($link, $sql);
+    if(!$resultado)
+        return json_encode(array("ERROR" => "No se pudo leer el proveedor"));
+    if(mysqli_num_rows($resultado) == 0)
+        return json_encode(array("ERROR" => "Proveedor inválido"));
+    $fila        = mysqli_fetch_assoc($resultado);
+    $codigo_tipo = (int)$fila["CODIGOTIPO"];
+    if($codigo_tipo == 1)
+        return json_encode(array("ESFINCA" => 1));
+
+    $tipos = tipos_proveedor_dsft();
+    if($tipos === false)
+        return json_encode(array("ERROR" => "No se pudo leer el proveedor"));
+    $tipo       = (isset($tipos[$codigo_tipo]) && $tipos[$codigo_tipo] != "") ? mayusculas_dsft($tipos[$codigo_tipo]) : "SIN TIPO";
+    $tipo_finca = (isset($tipos[1]) && $tipos[1] != "") ? mayusculas_dsft($tipos[1]) : "FINCA DE FLOR";
+
+    $sql_agencia = "SELECT COUNT(*) AS CONSOLIDADOS
+        FROM consolidado
+        WHERE CODIGOAGENCIA = ".$codigo_proveedor."
+          AND ESTADO >= 0";
+    $resultado_agencia = mysqli_query($link, $sql_agencia);
+    if(!$resultado_agencia)
+        {
+        error_log("pregunta_pasar_a_finca_dsft: ".mysqli_error($link));
+        return json_encode(array("ERROR" => "No se pudo leer el proveedor"));
+        }
+    $fila_agencia = mysqli_fetch_assoc($resultado_agencia);
+    $consolidados = (int)$fila_agencia["CONSOLIDADOS"];
+
+    $html  = '<p><strong>'.htmlspecialchars(trim(utf8_valido_dsft((string)$fila["NOMBRE"])), ENT_QUOTES, "UTF-8").'</strong> está como <strong>'
+        .htmlspecialchars($tipo, ENT_QUOTES, "UTF-8").'</strong>. ¿Cambiarla a <strong>'.htmlspecialchars($tipo_finca, ENT_QUOTES, "UTF-8")
+        .'</strong> y relacionar el nombre?</p>';
+    if($consolidados == 1)
+        $html .= '<p style="color: #c62828;">Ojo: es la agencia de 1 consolidado; en ese consolidado ya no va a aparecer en el selector de AGENCIA (solo lista cargueras).</p>';
+    else if($consolidados > 1)
+        $html .= '<p style="color: #c62828;">Ojo: es la agencia de '.$consolidados.' consolidados; en esos consolidados ya no va a aparecer en el selector de AGENCIA (solo lista cargueras).</p>';
+    if($nombre != "")
+        $html .= '<p style="color: #8a8a8a;">'.htmlspecialchars($nombre, ENT_QUOTES, "UTF-8").'</p>';
+    return json_encode(array("PREGUNTA" => $html));
     }
 
 // AJAX: quita la relacion de un nombre leido con una finca (ESTADO -1), sobre
@@ -13743,4 +14897,727 @@ function quitar_nombre_finca_dsft($codigo_finca, $nombre, $codigo_usuario)
     if(!mysqli_query($link, $sql))
         return "ERROR: No se pudo quitar la relación";
     return "OK";
+    }
+
+
+// ============================================================================
+// ENVIO DE CORREOS (#082): el invoice (consola_factura_cliente.php) y el
+// packing por guia (consola_consolidado.php) por la cuenta de Gmail de la
+// extraccion de facturas, con el mismo token (hace falta el permiso
+// gmail.send: correos-facturas/oauth_callback.php lo pide).
+// MODO PRUEBA (parametros_generales, CODIGO 1): solo con VALOR1 exactamente
+// "0" se envia a los destinatarios reales; con cualquier otro valor, sin la
+// fila o si no se puede leer, todo va solo al correo de VALOR2. Asunto y texto
+// salen de los parametros 2 (invoice) y 3 (packing). Cada correo queda en
+// envio_correo, salga bien o mal, con el usuario de la sesion.
+// ============================================================================
+
+// Un correo valido (el mismo patron en consola_marcaciones.php).
+function patron_correo_dsft()
+    {
+    return '/^[A-Za-z0-9._%+\'-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}$/';
+    }
+
+// Correos de un texto: separados por coma o punto y coma, sin espacios a los
+// lados, sin repetidos (sin importar mayusculas). Devuelve array("VALIDOS" =>
+// array(...), "INVALIDOS" => array(...)), en el orden en que aparecen.
+function parsear_correos_dsft($texto)
+    {
+    $partes    = preg_split('/[,;]+/', (string)$texto);
+    $validos   = array();
+    $invalidos = array();
+    $vistos    = array();
+    $total     = count($partes);
+    for($i=1; $i<=$total; $i++)
+        {
+        $correo = trim($partes[$i-1]);
+        if($correo == "")
+            continue;
+        $clave = strtolower($correo);
+        if(isset($vistos[$clave]))
+            continue;
+        $vistos[$clave] = 1;
+        if(preg_match(patron_correo_dsft(), $correo))
+            $validos[] = $correo;
+        else
+            $invalidos[] = $correo;
+        }
+    return array("VALIDOS" => $validos, "INVALIDOS" => $invalidos);
+    }
+
+// Configuracion de los correos (parametros_generales 1, 2 y 3). Devuelve
+// array("MODOPRUEBA" => bool, "CORREOPRUEBA" => texto, "CORREOPRUEBAVALIDO" =>
+// bool, "INVOICE" => array("ASUNTO", "TEXTO") o null, "PACKING" => igual).
+function configuracion_correo_dsft()
+    {
+    global $link;
+    $filas = array();
+    $sql = "SELECT
+        CODIGO AS CODIGO,
+        VALOR1 AS VALOR1,
+        VALOR2 AS VALOR2
+        FROM parametros_generales
+        WHERE CODIGO IN (1, 2, 3)";
+    $resultado = mysqli_query($link, $sql);
+    if(!$resultado)
+        error_log("configuracion_correo_dsft: ".mysqli_error($link));
+    else
+        {
+        $total = mysqli_num_rows($resultado);
+        for($i=1; $i<=$total; $i++)
+            {
+            $fila = mysqli_fetch_assoc($resultado);
+            $filas[(int)$fila["CODIGO"]] = $fila;
+            }
+        }
+    // Solo "0" exacto es envio real: cualquier otra cosa es modo prueba.
+    $modo_prueba   = !(isset($filas[1]) && $filas[1]["VALOR1"] === "0");
+    $correo_prueba = isset($filas[1]) ? trim((string)$filas[1]["VALOR2"]) : "";
+    $plantillas    = array(2 => null, 3 => null);
+    for($codigo=2; $codigo<=3; $codigo++)
+        {
+        if(isset($filas[$codigo]) && trim((string)$filas[$codigo]["VALOR1"]) != "" && trim((string)$filas[$codigo]["VALOR2"]) != "")
+            $plantillas[$codigo] = array(
+                "ASUNTO" => utf8_valido_dsft((string)$filas[$codigo]["VALOR1"]),
+                "TEXTO"  => utf8_valido_dsft((string)$filas[$codigo]["VALOR2"])
+                );
+        }
+    return array(
+        "MODOPRUEBA"         => $modo_prueba,
+        "CORREOPRUEBA"       => $correo_prueba,
+        "CORREOPRUEBAVALIDO" => (preg_match(patron_correo_dsft(), $correo_prueba) == 1),
+        "INVOICE"            => $plantillas[2],
+        "PACKING"            => $plantillas[3]
+        );
+    }
+
+// Aviso si la configuracion no deja enviar ("" si se puede).
+function error_configuracion_correo_dsft($configuracion, $clave)
+    {
+    if($configuracion["MODOPRUEBA"] && !$configuracion["CORREOPRUEBAVALIDO"])
+        return "MODO PRUEBA: el correo de prueba (parámetros generales, código 1) no es un correo válido. No se envía nada.";
+    if($configuracion[$clave] === null)
+        return ($clave == "INVOICE")
+            ? "Faltan el asunto y el texto del correo del invoice (parámetros generales, código 2)"
+            : "Faltan el asunto y el texto del correo del packing (parámetros generales, código 3)";
+    return "";
+    }
+
+// Destinatarios, asunto y texto de verdad segun el modo. En modo prueba: solo
+// el correo de prueba, el asunto con "[PRUEBA] " y la primera linea del texto
+// con a quienes habria ido.
+function aplicar_modo_correo_dsft($configuracion, $destinatarios, $asunto, $texto)
+    {
+    if(!$configuracion["MODOPRUEBA"])
+        return array("PARA" => $destinatarios, "ASUNTO" => $asunto, "TEXTO" => $texto);
+    return array(
+        "PARA"   => array($configuracion["CORREOPRUEBA"]),
+        "ASUNTO" => "[PRUEBA] ".$asunto,
+        "TEXTO"  => "MODO PRUEBA: este correo habría ido a: ".implode(", ", $destinatarios)."\n\n".$texto
+        );
+    }
+
+// Encabezado de correo en UTF-8 (asunto, nombres): si no es ASCII, en
+// "encoded words" (RFC 2047) de hasta 45 bytes, sin partir una letra. Sin
+// saltos de linea (no se puede agregar otro encabezado).
+function codificar_encabezado_correo_dsft($texto)
+    {
+    $texto = preg_replace('/[\r\n\t]+/', ' ', utf8_valido_dsft($texto));
+    if(preg_match('/^[\x20-\x7E]*$/', $texto) && strlen($texto) <= 900)
+        return $texto;
+    preg_match_all('/./us', $texto, $letras);
+    $partes = array();
+    $actual = "";
+    $total  = count($letras[0]);
+    for($i=1; $i<=$total; $i++)
+        {
+        $letra = $letras[0][$i-1];
+        if(strlen($actual) + strlen($letra) > 45)
+            {
+            $partes[] = "=?UTF-8?B?".base64_encode($actual)."?=";
+            $actual   = "";
+            }
+        $actual .= $letra;
+        }
+    if($actual != "")
+        $partes[] = "=?UTF-8?B?".base64_encode($actual)."?=";
+    return implode("\r\n ", $partes);
+    }
+
+// Correo MIME multipart/mixed: el texto (UTF-8) y el PDF adjunto. El nombre
+// del archivo va en "encoded word" y en RFC 2231 (filename*), para que se vea
+// con tildes en cualquier lector.
+function construir_mime_correo_dsft($nombre_remitente, $correo_remitente, $destinatarios, $asunto, $texto, $nombre_archivo, $pdf)
+    {
+    $frontera = "dsft_".md5(uniqid((string)mt_rand(), true));
+    $texto    = str_replace(array("\r\n", "\r"), "\n", utf8_valido_dsft($texto));
+    $texto    = str_replace("\n", "\r\n", $texto);
+    $nombre_archivo = trim(preg_replace('/[\r\n\t"\\\\\/]+/', ' ', utf8_valido_dsft($nombre_archivo)));
+    if($nombre_archivo == "")
+        $nombre_archivo = "archivo.pdf";
+
+    if(preg_match('/^[\x20-\x7E]*$/', $nombre_remitente))
+        $remitente = '"'.str_replace('"', '', $nombre_remitente).'" <'.$correo_remitente.'>';
+    else
+        $remitente = codificar_encabezado_correo_dsft($nombre_remitente).' <'.$correo_remitente.'>';
+    // Nombre con tildes: una sola "encoded word" (sin partir: dentro de las
+    // comillas, algunos lectores no unen las partes) y ademas filename*.
+    if(preg_match('/^[\x20-\x7E]*$/', $nombre_archivo))
+        {
+        $parametros_archivo = 'filename="'.$nombre_archivo.'"';
+        $nombre_tipo        = $nombre_archivo;
+        }
+    else
+        {
+        $nombre_tipo        = "=?UTF-8?B?".base64_encode($nombre_archivo)."?=";
+        $parametros_archivo = 'filename="'.$nombre_tipo.'";'."\r\n filename*=UTF-8''".rawurlencode($nombre_archivo);
+        }
+
+    $lineas = array(
+        "From: ".$remitente,
+        "To: ".implode(", ", $destinatarios),
+        "Subject: ".codificar_encabezado_correo_dsft($asunto),
+        "Date: ".date("r"),
+        "MIME-Version: 1.0",
+        "Content-Type: multipart/mixed; boundary=\"".$frontera."\"",
+        "",
+        "--".$frontera,
+        "Content-Type: text/plain; charset=UTF-8",
+        "Content-Transfer-Encoding: base64",
+        "",
+        rtrim(chunk_split(base64_encode($texto), 76, "\r\n")),
+        "--".$frontera,
+        "Content-Type: application/pdf; name=\"".$nombre_tipo."\"",
+        "Content-Disposition: attachment; ".$parametros_archivo,
+        "Content-Transfer-Encoding: base64",
+        "",
+        rtrim(chunk_split(base64_encode((string)$pdf), 76, "\r\n")),
+        "--".$frontera."--",
+        ""
+        );
+    return implode("\r\n", $lineas);
+    }
+
+// Mensaje para la persona segun el error de Gmail; el detalle tecnico va
+// aparte (a error_log y a envio_correo).
+function clasificar_error_gmail_dsft($error)
+    {
+    $tecnico = get_class($error).": ".$error->getMessage();
+    if($error instanceof \Google\Service\Exception)
+        {
+        $codigo  = (int)$error->getCode();
+        $detalle = strtolower($error->getMessage());
+        if($codigo == 403 && (strpos($detalle, "insufficient") !== false || strpos($detalle, "scope") !== false))
+            return array("MENSAJE" => "Falta autorizar el envío de correos", "TECNICO" => $tecnico);
+        if($codigo == 401)
+            return array("MENSAJE" => "La autorización de Gmail venció o fue revocada: hay que autorizar de nuevo", "TECNICO" => $tecnico);
+        return array("MENSAJE" => "Gmail no aceptó el correo (código ".$codigo.")", "TECNICO" => $tecnico);
+        }
+    return array("MENSAJE" => "No se pudo conectar con Gmail; intente de nuevo", "TECNICO" => $tecnico);
+    }
+
+// true si el token tiene permiso de enviar. Si el token no dice sus permisos
+// (sin "scope"), se intenta igual y lo dira Gmail.
+function token_permite_enviar_dsft($token)
+    {
+    if(!is_array($token) || !isset($token["scope"]) || trim((string)$token["scope"]) == "")
+        return true;
+    $permisos = " ".(string)$token["scope"]." ";
+    return strpos($permisos, " https://www.googleapis.com/auth/gmail.send ") !== false
+        || strpos($permisos, " https://mail.google.com/ ") !== false;
+    }
+
+// Gmail listo para enviar: array("OK" => true, "SERVICIO" => Gmail, "CORREO"
+// => la cuenta autorizada) o array("OK" => false, "MENSAJE", "TECNICO"). Una
+// vez por pedido (el packing envia dos correos).
+function cliente_gmail_envio_dsft()
+    {
+    static $listo = null;
+    if($listo !== null && $listo["OK"])
+        return $listo;
+    $falta = array("OK" => false, "MENSAJE" => "Falta autorizar el envío de correos", "TECNICO" => "");
+
+    require_once __DIR__.'/vendor/autoload.php';
+    $rutas = rutas_credenciales_google_dsft();
+    if(!file_exists($rutas["SECRETO"]) || !file_exists($rutas["TOKEN"]))
+        return array("OK" => false, "MENSAJE" => "Falta autorizar el envío de correos", "TECNICO" => "No existen las credenciales o el token");
+    $token = json_decode((string)file_get_contents($rutas["TOKEN"]), true);
+    if(!is_array($token))
+        return array("OK" => false, "MENSAJE" => "Falta autorizar el envío de correos", "TECNICO" => "El token no se puede leer");
+    if(!token_permite_enviar_dsft($token))
+        {
+        $falta["TECNICO"] = "El token no tiene el permiso gmail.send";
+        return $falta;
+        }
+    try
+        {
+        $client = new \Google\Client();
+        $client->setAuthConfig($rutas["SECRETO"]);
+        $client->addScope(\Google\Service\Gmail::GMAIL_SEND);
+        $client->setAccessType('offline');
+        $client->setHttpClient(cliente_http_google_dsft($client));
+        $client->setAccessToken($token);
+        if($client->isAccessTokenExpired())
+            {
+            $refresh_token = $client->getRefreshToken();
+            if(empty($refresh_token))
+                return array("OK" => false, "MENSAJE" => "La autorización de Gmail venció: hay que autorizar de nuevo", "TECNICO" => "Token vencido sin refresh token");
+            $nuevo_token = $client->fetchAccessTokenWithRefreshToken($refresh_token);
+            if(isset($nuevo_token["error"]))
+                return array("OK" => false, "MENSAJE" => "No se pudo renovar la autorización de Gmail: hay que autorizar de nuevo", "TECNICO" => "Refresh: ".$nuevo_token["error"]);
+            if(!isset($nuevo_token["refresh_token"]))
+                $nuevo_token["refresh_token"] = $refresh_token;
+            file_put_contents($rutas["TOKEN"], json_encode($nuevo_token));
+            if(!token_permite_enviar_dsft($nuevo_token))
+                {
+                $falta["TECNICO"] = "El token renovado no tiene el permiso gmail.send";
+                return $falta;
+                }
+            }
+        $servicio = new \Google\Service\Gmail($client);
+        $correo   = (string)$servicio->users->getProfile('me')->getEmailAddress();
+        if($correo == "")
+            return array("OK" => false, "MENSAJE" => "No se pudo leer la cuenta de Gmail", "TECNICO" => "getProfile sin emailAddress");
+        $listo = array("OK" => true, "SERVICIO" => $servicio, "CORREO" => $correo);
+        return $listo;
+        }
+    catch(\Throwable $e)
+        {
+        $clasificado = clasificar_error_gmail_dsft($e);
+        return array("OK" => false, "MENSAJE" => $clasificado["MENSAJE"], "TECNICO" => $clasificado["TECNICO"]);
+        }
+    }
+
+// Envia un correo con un PDF adjunto por Gmail (users.messages.send), con
+// From "Diva Flor" <cuenta autorizada>. Devuelve array("OK" => true, "ID" =>
+// id del mensaje en Gmail) o array("OK" => false, "MENSAJE" => para la
+// persona, "TECNICO" => el detalle, que tambien va a error_log).
+function enviar_correo_dsft($destinatarios, $asunto, $texto, $nombre_archivo, $pdf)
+    {
+    $gmail = cliente_gmail_envio_dsft();
+    if(!$gmail["OK"])
+        {
+        error_log("enviar_correo_dsft: ".$gmail["MENSAJE"].($gmail["TECNICO"] != "" ? " (".$gmail["TECNICO"].")" : ""));
+        return array("OK" => false, "MENSAJE" => $gmail["MENSAJE"], "TECNICO" => $gmail["TECNICO"]);
+        }
+    $mime = construir_mime_correo_dsft("Diva Flor", $gmail["CORREO"], $destinatarios, $asunto, $texto, $nombre_archivo, $pdf);
+    try
+        {
+        $mensaje = new \Google\Service\Gmail\Message();
+        $mensaje->setRaw(rtrim(strtr(base64_encode($mime), '+/', '-_'), '='));
+        $enviado = $gmail["SERVICIO"]->users_messages->send('me', $mensaje);
+        $id = (string)$enviado->getId();
+        if($id == "")
+            {
+            error_log("enviar_correo_dsft: Gmail no devolvio el id del mensaje");
+            return array("OK" => false, "MENSAJE" => "Gmail no confirmó el envío", "TECNICO" => "Sin id del mensaje");
+            }
+        return array("OK" => true, "ID" => $id);
+        }
+    catch(\Throwable $e)
+        {
+        $clasificado = clasificar_error_gmail_dsft($e);
+        error_log("enviar_correo_dsft: ".$clasificado["TECNICO"]);
+        return array("OK" => false, "MENSAJE" => $clasificado["MENSAJE"], "TECNICO" => $clasificado["TECNICO"]);
+        }
+    }
+
+// Una fila en envio_correo por correo, salga bien o mal. $datos: TIPO,
+// CODIGOCONSOLIDADO, CODIGOFACTURACLIENTE, CODIGOPACKING, DESTINATARIOS,
+// ENVIADOA, MODOPRUEBA, ASUNTO, NOMBREARCHIVO, RESULTADO, IDMENSAJE,
+// MENSAJEERROR, OBSERVACIONES, QUIEN (CAMPOC1: MARCACION o TRUCK en el
+// packing) y USUARIO.
+function registrar_envio_correo_dsft($datos)
+    {
+    $sql = "INSERT INTO envio_correo
+        (ESTADO, TIPO, CODIGOCONSOLIDADO, CODIGOFACTURACLIENTE, CODIGOPACKING, DESTINATARIOS, ENVIADOA,
+         MODOPRUEBA, ASUNTO, NOMBREARCHIVO, RESULTADO, IDMENSAJE, MENSAJEERROR, OBSERVACIONES, CAMPOC1,
+         CODIGOUSUARIOREGISTRA, FECHAREGISTRO)
+        VALUES
+        (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())";
+    $valores = array(
+        $datos["TIPO"], $datos["CODIGOCONSOLIDADO"], $datos["CODIGOFACTURACLIENTE"], $datos["CODIGOPACKING"],
+        $datos["DESTINATARIOS"], $datos["ENVIADOA"], (int)$datos["MODOPRUEBA"], mb_substr_dsft($datos["ASUNTO"], 255),
+        mb_substr_dsft($datos["NOMBREARCHIVO"], 255), (int)$datos["RESULTADO"], $datos["IDMENSAJE"],
+        $datos["MENSAJEERROR"], $datos["OBSERVACIONES"], $datos["QUIEN"], (int)$datos["USUARIO"]
+        );
+    $consulta = ejecutar_preparada_dsft($sql, "siiissississssi", $valores, "registrar_envio_correo_dsft");
+    if(!$consulta)
+        return false;
+    mysqli_stmt_close($consulta);
+    return true;
+    }
+
+// Primeros $maximo caracteres de un texto UTF-8 (sin depender de mbstring).
+function mb_substr_dsft($texto, $maximo)
+    {
+    if($texto === null)
+        return null;
+    preg_match_all('/./us', (string)$texto, $letras);
+    return implode("", array_slice($letras[0], 0, $maximo));
+    }
+
+// Aplica el modo, envia y registra un correo. $registro: los datos fijos de
+// envio_correo (TIPO, codigos, OBSERVACIONES, QUIEN, USUARIO). Devuelve el
+// resultado de enviar_correo_dsft mas "PARA" (a quienes se envio de verdad).
+function enviar_y_registrar_correo_dsft($configuracion, $registro, $destinatarios, $asunto, $texto, $nombre_archivo, $pdf)
+    {
+    $modo = aplicar_modo_correo_dsft($configuracion, $destinatarios, $asunto, $texto);
+    if($pdf === null)
+        $resultado = array("OK" => false, "MENSAJE" => $registro["ERRORPDF"], "TECNICO" => "");
+    else
+        $resultado = enviar_correo_dsft($modo["PARA"], $modo["ASUNTO"], $modo["TEXTO"], $nombre_archivo, $pdf);
+    $error = "";
+    if(!$resultado["OK"])
+        $error = mb_substr_dsft($resultado["MENSAJE"].($resultado["TECNICO"] != "" ? " (".$resultado["TECNICO"].")" : ""), 2000);
+    $registro["DESTINATARIOS"] = implode(", ", $destinatarios);
+    $registro["ENVIADOA"]      = implode(", ", $modo["PARA"]);
+    $registro["MODOPRUEBA"]    = $configuracion["MODOPRUEBA"] ? 1 : 0;
+    $registro["ASUNTO"]        = $modo["ASUNTO"];
+    $registro["NOMBREARCHIVO"] = $nombre_archivo;
+    $registro["RESULTADO"]     = $resultado["OK"] ? 1 : 0;
+    $registro["IDMENSAJE"]     = $resultado["OK"] ? $resultado["ID"] : null;
+    $registro["MENSAJEERROR"]  = $resultado["OK"] ? null : $error;
+    registrar_envio_correo_dsft($registro);
+    $resultado["PARA"] = $modo["PARA"];
+    return $resultado;
+    }
+
+// Title del sobre: "Enviar por correo" y el ultimo envio que salio bien de
+// cada registro, para varios a la vez (una consulta). $columna:
+// CODIGOFACTURACLIENTE o CODIGOPACKING. En el packing una linea por correo
+// (marcacion y truck). La hora sale de UNIX_TIMESTAMP (no depende de la zona
+// de la conexion) y se escribe en la hora de PHP (Ecuador).
+// Devuelve array(codigo => title).
+function titulos_envio_correo_dsft($tipo, $columna, $codigos)
+    {
+    global $link;
+    $titulos = array();
+    $lista   = array();
+    $total   = count($codigos);
+    for($i=1; $i<=$total; $i++)
+        {
+        $codigo = (int)$codigos[$i-1];
+        if($codigo > 0)
+            {
+            $lista[] = $codigo;
+            $titulos[$codigo] = "Enviar por correo";
+            }
+        }
+    if(count($lista) == 0)
+        return $titulos;
+    $columna = ($columna == "CODIGOPACKING") ? "CODIGOPACKING" : "CODIGOFACTURACLIENTE";
+    $sql = "SELECT
+        e.".$columna." AS CODIGO,
+        e.CAMPOC1 AS QUIEN,
+        e.ENVIADOA AS ENVIADOA,
+        e.MODOPRUEBA AS MODOPRUEBA,
+        UNIX_TIMESTAMP(e.FECHAREGISTRO) AS MOMENTO,
+        u.username_usuario AS USUARIO
+        FROM envio_correo e
+        LEFT JOIN usuario u ON u.codigo_usuario = e.CODIGOUSUARIOREGISTRA
+        WHERE e.TIPO = '".($tipo == "PACKING" ? "PACKING" : "INVOICE")."'
+          AND e.".$columna." IN (".implode(",", $lista).")
+          AND e.RESULTADO = 1
+          AND e.ESTADO = 1
+        ORDER BY e.CODIGO DESC";
+    $resultado = mysqli_query($link, $sql);
+    if(!$resultado)
+        {
+        error_log("titulos_envio_correo_dsft: ".mysqli_error($link));
+        return $titulos;
+        }
+    // El ultimo de cada correo (por CODIGO DESC, el primero que aparece); en
+    // el packing, siempre primero el de la marcacion y despues el del truck.
+    $lineas = array();
+    $filas  = mysqli_num_rows($resultado);
+    for($i=1; $i<=$filas; $i++)
+        {
+        $fila   = mysqli_fetch_assoc($resultado);
+        $codigo = (int)$fila["CODIGO"];
+        $quien  = (string)$fila["QUIEN"];
+        if(isset($lineas[$codigo][$quien]))
+            continue;
+        $prefijo = "E";
+        if($quien == "MARCACION")
+            $prefijo = "Marcación: e";
+        else if($quien == "TRUCK")
+            $prefijo = "Truck: e";
+        $usuario = trim((string)$fila["USUARIO"]);
+        $lineas[$codigo][$quien] = $prefijo."nviado el ".date("Y-m-d H:i", (int)$fila["MOMENTO"])
+            ." por ".($usuario == "" ? "?" : $usuario)." a ".$fila["ENVIADOA"]
+            .((int)$fila["MODOPRUEBA"] == 1 ? " (modo prueba)" : "");
+        }
+    $orden   = array("", "MARCACION", "TRUCK");
+    $codigos_con_envio = array_keys($lineas);
+    for($i=1; $i<=count($codigos_con_envio); $i++)
+        {
+        $codigo = $codigos_con_envio[$i-1];
+        for($j=1; $j<=count($orden); $j++)
+            {
+            if(isset($lineas[$codigo][$orden[$j-1]]))
+                $titulos[$codigo] .= "\n".$lineas[$codigo][$orden[$j-1]];
+            }
+        }
+    return $titulos;
+    }
+
+// ----- INVOICE -----
+
+// Datos del correo de un invoice: destinatarios (MAIL FACTURACION del cliente
+// del consolidado + CORREO FACTURACION de la marcacion del invoice) y marcas.
+// Devuelve array con ERROR ("" si esta bien).
+function datos_correo_invoice_dsft($codigo_factura_cliente)
+    {
+    global $link;
+    $codigo_factura_cliente = (int)$codigo_factura_cliente;
+    $sql = "SELECT
+        fc.CODIGO AS CODIGO,
+        fc.CODIGOCONSOLIDADO AS CODIGOCONSOLIDADO,
+        fc.NUMEROINVOICE AS NUMEROINVOICE,
+        fc.FECHAINVOICE AS FECHAINVOICE,
+        fc.FECHAVUELO AS FECHAVUELO,
+        fc.NOMBREMARCACION AS NOMBREMARCACION,
+        cl.CORREOFACTURAS AS CORREOFACTURAS,
+        m.CORREOFACTURACION AS CORREOFACTURACION
+        FROM factura_cliente fc
+        LEFT JOIN consolidado c ON c.CODIGO = fc.CODIGOCONSOLIDADO
+        LEFT JOIN cliente cl ON cl.CODIGO = c.CODIGOCLIENTE
+        LEFT JOIN marcacion m ON m.CODIGO = fc.CODIGOMARCACION
+        WHERE fc.CODIGO = ".$codigo_factura_cliente."
+          AND fc.ESTADO >= 0";
+    $resultado = mysqli_query($link, $sql);
+    if(!$resultado)
+        {
+        error_log("datos_correo_invoice_dsft: ".mysqli_error($link));
+        return array("ERROR" => "No se pudieron leer los datos del invoice");
+        }
+    if(mysqli_num_rows($resultado) == 0)
+        return array("ERROR" => "Invoice no encontrado");
+    $fila    = mysqli_fetch_assoc($resultado);
+    $correos = parsear_correos_dsft((string)$fila["CORREOFACTURAS"].",".(string)$fila["CORREOFACTURACION"]);
+    $numero  = trim((string)$fila["NUMEROINVOICE"]);
+    $fecha   = trim((string)$fila["FECHAVUELO"]);
+    if($fecha == "" || $fecha == "0000-00-00")
+        $fecha = (string)$fila["FECHAINVOICE"];
+    return array(
+        "ERROR"             => "",
+        "CODIGOCONSOLIDADO" => (int)$fila["CODIGOCONSOLIDADO"],
+        "DESTINATARIOS"     => $correos["VALIDOS"],
+        "DESCARTADOS"       => $correos["INVALIDOS"],
+        "MARCAS"            => array(
+            "{INVOICE}"   => ($numero == "") ? (string)$codigo_factura_cliente : $numero,
+            "{MARCACION}" => utf8_valido_dsft((string)$fila["NOMBREMARCACION"]),
+            "{FECHA}"     => $fecha
+            ),
+        "ARCHIVO"           => "INVOICE_".$codigo_factura_cliente."_".mayusculas_dsft((string)$fila["NOMBREMARCACION"]).".pdf"
+        );
+    }
+
+// AJAX: lo que va a pasar antes del SI / NO del invoice, en JSON:
+// {CORREOS: [{ETIQUETA, DESTINATARIOS, DESCARTADOS}], MODOPRUEBA, CORREOPRUEBA,
+//  ARCHIVO, ASUNTO} o {ERROR}.
+function preparar_envio_invoice_dsft($codigo_factura_cliente)
+    {
+    mysqli_report(MYSQLI_REPORT_OFF);
+    $datos = datos_correo_invoice_dsft($codigo_factura_cliente);
+    if($datos["ERROR"] != "")
+        return json_encode(array("ERROR" => $datos["ERROR"]));
+    if(count($datos["DESTINATARIOS"]) == 0)
+        return json_encode(array("ERROR" => "El invoice no tiene ningún correo válido: revise MAIL FACTURACIÓN del cliente y CORREO FACTURACIÓN de la marcación.",
+            "DESCARTADOS" => $datos["DESCARTADOS"]));
+    $configuracion = configuracion_correo_dsft();
+    $error = error_configuracion_correo_dsft($configuracion, "INVOICE");
+    if($error != "")
+        return json_encode(array("ERROR" => $error));
+    $modo = aplicar_modo_correo_dsft($configuracion, $datos["DESTINATARIOS"], strtr($configuracion["INVOICE"]["ASUNTO"], $datos["MARCAS"]), "");
+    return json_encode(array(
+        "CORREOS"      => array(array("ETIQUETA" => "", "DESTINATARIOS" => $datos["DESTINATARIOS"], "DESCARTADOS" => $datos["DESCARTADOS"])),
+        "MODOPRUEBA"   => $configuracion["MODOPRUEBA"] ? 1 : 0,
+        "CORREOPRUEBA" => $configuracion["CORREOPRUEBA"],
+        "ARCHIVO"      => $datos["ARCHIVO"],
+        "ASUNTO"       => $modo["ASUNTO"]
+        ));
+    }
+
+// AJAX: envia el invoice (SI del dialogo). Vuelve a armar todo en el
+// servidor, genera el PDF con la misma funcion del boton PDF, envia un solo
+// correo a todos y lo registra. JSON: {OK, MENSAJE, TITULO} o {ERROR, TITULO}.
+function enviar_invoice_correo_dsft($codigo_factura_cliente, $codigo_usuario)
+    {
+    mysqli_report(MYSQLI_REPORT_OFF);
+    $codigo_factura_cliente = (int)$codigo_factura_cliente;
+    $datos = datos_correo_invoice_dsft($codigo_factura_cliente);
+    if($datos["ERROR"] != "")
+        return json_encode(array("ERROR" => $datos["ERROR"]));
+    if(count($datos["DESTINATARIOS"]) == 0)
+        return json_encode(array("ERROR" => "El invoice no tiene ningún correo válido: revise MAIL FACTURACIÓN del cliente y CORREO FACTURACIÓN de la marcación."));
+    $configuracion = configuracion_correo_dsft();
+    $error = error_configuracion_correo_dsft($configuracion, "INVOICE");
+    if($error != "")
+        return json_encode(array("ERROR" => $error));
+
+    $pdf = generar_excel_factura_cliente_dsft($codigo_factura_cliente, "pdf_datos");
+    $registro = array(
+        "TIPO" => "INVOICE", "CODIGOCONSOLIDADO" => $datos["CODIGOCONSOLIDADO"], "CODIGOFACTURACLIENTE" => $codigo_factura_cliente,
+        "CODIGOPACKING" => null, "OBSERVACIONES" => null, "QUIEN" => null, "USUARIO" => (int)$codigo_usuario,
+        "ERRORPDF" => (is_array($pdf) && isset($pdf["ERROR"])) ? $pdf["ERROR"] : "No se pudo generar el PDF del invoice"
+        );
+    $tiene_pdf = is_array($pdf) && !empty($pdf["OK"]);
+    $resultado = enviar_y_registrar_correo_dsft($configuracion, $registro, $datos["DESTINATARIOS"],
+        strtr($configuracion["INVOICE"]["ASUNTO"], $datos["MARCAS"]), strtr($configuracion["INVOICE"]["TEXTO"], $datos["MARCAS"]),
+        $tiene_pdf ? $pdf["NOMBRE"] : $datos["ARCHIVO"], $tiene_pdf ? $pdf["PDF"] : null);
+    $titulos = titulos_envio_correo_dsft("INVOICE", "CODIGOFACTURACLIENTE", array($codigo_factura_cliente));
+    if(!$resultado["OK"])
+        return json_encode(array("ERROR" => $resultado["MENSAJE"], "TITULO" => $titulos[$codigo_factura_cliente]));
+    return json_encode(array(
+        "OK"      => 1,
+        "MENSAJE" => "Invoice enviado a ".implode(", ", $resultado["PARA"]).($configuracion["MODOPRUEBA"] ? " (modo prueba)" : ""),
+        "TITULO"  => $titulos[$codigo_factura_cliente]
+        ));
+    }
+
+// ----- PACKING -----
+
+// Datos del correo de un packing guardado: dos correos aparte, uno a CORREO
+// PACKING de la marcacion del consolidado y otro a CORREOTRUCK del truck del
+// consolidado (los que tengan algun correo valido). Devuelve array con ERROR.
+function datos_correo_packing_dsft($codigo_packing)
+    {
+    global $link;
+    $codigo_packing = (int)$codigo_packing;
+    $sql = "SELECT
+        p.CODIGO AS CODIGO,
+        p.CODIGOCONSOLIDADO AS CODIGOCONSOLIDADO,
+        p.NUMEROGUIA AS NUMEROGUIA,
+        p.FECHAVUELO AS FECHAVUELO,
+        p.NOMBREARCHIVO AS NOMBREARCHIVO,
+        IF(p.ARCHIVOPDF IS NULL, 0, 1) AS TIENEPDF,
+        m.NOMBREMARCACION AS NOMBREMARCACION,
+        m.CORREOPACKING AS CORREOPACKING,
+        t.NOMBRETRUCK AS NOMBRETRUCK,
+        t.CORREOTRUCK AS CORREOTRUCK
+        FROM packing_guia p
+        LEFT JOIN consolidado c ON c.CODIGO = p.CODIGOCONSOLIDADO
+        LEFT JOIN marcacion m ON m.CODIGO = c.CODIGOMARCACION AND m.ESTADO >= 0
+        LEFT JOIN truck t ON t.CODIGO = c.CODIGOTRUCK AND t.ESTADO >= 0
+        WHERE p.CODIGO = ".$codigo_packing."
+          AND p.ESTADO >= 0";
+    $resultado = mysqli_query($link, $sql);
+    if(!$resultado)
+        {
+        error_log("datos_correo_packing_dsft: ".mysqli_error($link));
+        return array("ERROR" => "No se pudieron leer los datos del packing");
+        }
+    if(mysqli_num_rows($resultado) == 0)
+        return array("ERROR" => "El packing no existe o fue eliminado");
+    $fila = mysqli_fetch_assoc($resultado);
+    if((int)$fila["TIENEPDF"] != 1)
+        return array("ERROR" => "Este packing no tiene PDF: genérelo de nuevo para enviarlo");
+    $correos = array();
+    $notas   = array();
+    $marcacion = utf8_valido_dsft((string)$fila["NOMBREMARCACION"]);
+    $de_marcacion = parsear_correos_dsft((string)$fila["CORREOPACKING"]);
+    if(count($de_marcacion["VALIDOS"]) > 0)
+        $correos[] = array("QUIEN" => "MARCACION", "ETIQUETA" => "Marcación ".$marcacion, "DESTINATARIOS" => $de_marcacion["VALIDOS"], "DESCARTADOS" => $de_marcacion["INVALIDOS"]);
+    else
+        $notas[] = "La marcación no tiene CORREO PACKING".(count($de_marcacion["INVALIDOS"]) > 0 ? " válido" : "");
+    $truck    = utf8_valido_dsft((string)$fila["NOMBRETRUCK"]);
+    $de_truck = parsear_correos_dsft((string)$fila["CORREOTRUCK"]);
+    if(count($de_truck["VALIDOS"]) > 0)
+        $correos[] = array("QUIEN" => "TRUCK", "ETIQUETA" => "Truck ".$truck, "DESTINATARIOS" => $de_truck["VALIDOS"], "DESCARTADOS" => $de_truck["INVALIDOS"]);
+    else
+        $notas[] = ($truck == "") ? "El consolidado no tiene truck" : "El truck no tiene correo".(count($de_truck["INVALIDOS"]) > 0 ? " válido" : "");
+    $nombre = trim((string)$fila["NOMBREARCHIVO"]);
+    return array(
+        "ERROR"             => "",
+        "CODIGOCONSOLIDADO" => (int)$fila["CODIGOCONSOLIDADO"],
+        "CORREOS"           => $correos,
+        "NOTAS"             => $notas,
+        "MARCAS"            => array(
+            "{GUIA}"      => (string)$fila["NUMEROGUIA"],
+            "{MARCACION}" => $marcacion,
+            "{FECHA}"     => (string)$fila["FECHAVUELO"]
+            ),
+        "ARCHIVO"           => (($nombre == "") ? "packing_".$codigo_packing : $nombre).".pdf"
+        );
+    }
+
+// AJAX: lo que va a pasar antes del SI / NO del packing, en JSON (como
+// preparar_envio_invoice_dsft, con un elemento por correo y NOTAS).
+function preparar_envio_packing_dsft($codigo_packing)
+    {
+    mysqli_report(MYSQLI_REPORT_OFF);
+    $datos = datos_correo_packing_dsft($codigo_packing);
+    if($datos["ERROR"] != "")
+        return json_encode(array("ERROR" => $datos["ERROR"]));
+    if(count($datos["CORREOS"]) == 0)
+        return json_encode(array("ERROR" => "No hay a quién enviar el packing: ".implode(" y ", $datos["NOTAS"])."."));
+    $configuracion = configuracion_correo_dsft();
+    $error = error_configuracion_correo_dsft($configuracion, "PACKING");
+    if($error != "")
+        return json_encode(array("ERROR" => $error));
+    $modo = aplicar_modo_correo_dsft($configuracion, array(), strtr($configuracion["PACKING"]["ASUNTO"], $datos["MARCAS"]), "");
+    return json_encode(array(
+        "CORREOS"      => $datos["CORREOS"],
+        "NOTAS"        => $datos["NOTAS"],
+        "MODOPRUEBA"   => $configuracion["MODOPRUEBA"] ? 1 : 0,
+        "CORREOPRUEBA" => $configuracion["CORREOPRUEBA"],
+        "ARCHIVO"      => $datos["ARCHIVO"],
+        "ASUNTO"       => $modo["ASUNTO"]
+        ));
+    }
+
+// AJAX: envia el PDF guardado del packing (SI del dialogo): un correo por
+// destino (marcacion y truck), cada uno registrado. JSON: {RESULTADOS:
+// [{ETIQUETA, OK, MENSAJE}], TITULO} o {ERROR}.
+function enviar_packing_correo_dsft($codigo_packing, $codigo_usuario)
+    {
+    global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
+    $codigo_packing = (int)$codigo_packing;
+    $datos = datos_correo_packing_dsft($codigo_packing);
+    if($datos["ERROR"] != "")
+        return json_encode(array("ERROR" => $datos["ERROR"]));
+    if(count($datos["CORREOS"]) == 0)
+        return json_encode(array("ERROR" => "No hay a quién enviar el packing: ".implode(" y ", $datos["NOTAS"])."."));
+    $configuracion = configuracion_correo_dsft();
+    $error = error_configuracion_correo_dsft($configuracion, "PACKING");
+    if($error != "")
+        return json_encode(array("ERROR" => $error));
+
+    $pdf = null;
+    $resultado_pdf = mysqli_query($link, "SELECT ARCHIVOPDF AS ARCHIVOPDF FROM packing_guia WHERE CODIGO = ".$codigo_packing);
+    if($resultado_pdf && mysqli_num_rows($resultado_pdf) > 0)
+        {
+        $fila_pdf = mysqli_fetch_assoc($resultado_pdf);
+        if($fila_pdf["ARCHIVOPDF"] !== null && $fila_pdf["ARCHIVOPDF"] !== "")
+            $pdf = $fila_pdf["ARCHIVOPDF"];
+        }
+    else if(!$resultado_pdf)
+        error_log("enviar_packing_correo_dsft (pdf): ".mysqli_error($link));
+
+    $asunto = strtr($configuracion["PACKING"]["ASUNTO"], $datos["MARCAS"]);
+    $texto  = strtr($configuracion["PACKING"]["TEXTO"], $datos["MARCAS"]);
+    $resultados = array();
+    $total = count($datos["CORREOS"]);
+    for($i=1; $i<=$total; $i++)
+        {
+        $correo = $datos["CORREOS"][$i-1];
+        $registro = array(
+            "TIPO" => "PACKING", "CODIGOCONSOLIDADO" => $datos["CODIGOCONSOLIDADO"], "CODIGOFACTURACLIENTE" => null,
+            "CODIGOPACKING" => $codigo_packing, "OBSERVACIONES" => $correo["ETIQUETA"], "QUIEN" => $correo["QUIEN"],
+            "USUARIO" => (int)$codigo_usuario, "ERRORPDF" => "No se pudo leer el PDF del packing"
+            );
+        $resultado = enviar_y_registrar_correo_dsft($configuracion, $registro, $correo["DESTINATARIOS"], $asunto, $texto, $datos["ARCHIVO"], $pdf);
+        $resultados[] = array(
+            "ETIQUETA" => $correo["ETIQUETA"],
+            "OK"       => $resultado["OK"] ? 1 : 0,
+            "MENSAJE"  => $resultado["OK"]
+                ? "enviado a ".implode(", ", $resultado["PARA"]).($configuracion["MODOPRUEBA"] ? " (modo prueba)" : "")
+                : $resultado["MENSAJE"]
+            );
+        }
+    $titulos = titulos_envio_correo_dsft("PACKING", "CODIGOPACKING", array($codigo_packing));
+    return json_encode(array("RESULTADOS" => $resultados, "TITULO" => $titulos[$codigo_packing]));
     }

@@ -3,7 +3,7 @@ include("variables_globales.php");
 include("funciones.php");
 include("valida_sesion.php");
 // CHEQUEO PERMISOS (igual que consola_consolidado.php).
-$permiso[] = NULL;
+$permiso[] = NULL; 
 consulta_permisos($_SESSION['s_codigo'], $permiso);
 $usuario_web = $_SESSION['s_codigo'];
   
@@ -130,6 +130,20 @@ textarea, input[type="text"] {
     }
 .etiqueta_ruc { background-color: #2e7d32; }
 .etiqueta_nombre { background-color: #d4890e; }
+/* Tipo de un proveedor que no es finca (#078): naranja con borde, distinta de
+   la etiqueta NOMBRE de las sugerencias (que nunca son de estos proveedores). */
+.etiqueta_tipo {
+    display: inline-block;
+    font-size: 9px;
+    font-weight: bold;
+    color: #e65100;
+    background-color: #fff3e0;
+    border: 1px solid #e65100;
+    padding: 0 4px;
+    border-radius: 3px;
+    margin-left: 6px;
+    vertical-align: middle;
+    }
 
 /* Ayuda del boton "?" */
 .ayuda_consola,
@@ -275,6 +289,10 @@ var global_codigo_usuario     = <?php echo (int)$_SESSION['s_codigo']; ?>;
 var global_fincas             = [];
 var global_nombres            = [];
 var global_indice_fincas      = {};
+// Proveedores que no son finca (#078), para "Todos los proveedores". Las
+// sugerencias nunca los incluyen. Al relacionarlos pasan a finca (con SI / NO).
+var global_otros              = [];
+var global_indice_otros       = {};
 // Modo: "NOMBRE" (por defecto: nombres a la izquierda, se le asigna su finca)
 // o "FINCA" (fincas a la izquierda, se le marcan sus nombres).
 var global_modo               = "NOMBRE";
@@ -341,10 +359,9 @@ function cargar_datos()
             return;
             }
         global_fincas        = datos.FINCAS || [];
+        global_otros         = datos.OTROS || [];
         global_nombres       = datos.NOMBRES || [];
-        global_indice_fincas = {};
-        for(var i=1; i<=global_fincas.length; i++)
-            global_indice_fincas[global_fincas[i-1].CODIGO] = i - 1;
+        indexar_proveedores();
         pintar_todo();
         }).fail(function()
         {
@@ -353,12 +370,53 @@ function cargar_datos()
         });
     }
 
+function indexar_proveedores()
+    {
+    global_indice_fincas = {};
+    for(var i=1; i<=global_fincas.length; i++)
+        global_indice_fincas[global_fincas[i-1].CODIGO] = i - 1;
+    global_indice_otros = {};
+    for(var j=1; j<=global_otros.length; j++)
+        global_indice_otros[global_otros[j-1].CODIGO] = j - 1;
+    }
+
 function finca_por_codigo(codigo)
     {
     var indice = global_indice_fincas[codigo];
     if(indice === undefined)
         return null;
     return global_fincas[indice];
+    }
+
+function es_finca(codigo)
+    {
+    return (global_indice_fincas[codigo] !== undefined);
+    }
+
+// Finca o, si no es finca, el proveedor (#078).
+function proveedor_por_codigo(codigo)
+    {
+    var finca = finca_por_codigo(codigo);
+    if(finca)
+        return finca;
+    var indice = global_indice_otros[codigo];
+    if(indice === undefined)
+        return null;
+    return global_otros[indice];
+    }
+
+// Despues de pasarlo a finca en el servidor: el proveedor sale de global_otros
+// y queda en global_fincas (filtro "Fincas"), sin recargar.
+function pasar_proveedor_a_fincas(codigo)
+    {
+    var indice = global_indice_otros[codigo];
+    if(indice === undefined)
+        return;
+    var proveedor = global_otros[indice];
+    global_otros.splice(indice, 1);
+    delete proveedor.TIPO;
+    global_fincas.push(proveedor);
+    indexar_proveedores();
     }
 
 function pintar_todo()
@@ -494,14 +552,17 @@ function fila_vacia(texto, columnas)
     return '<tr class="grupo_vacio"><td colspan="' + columnas + '">' + texto + '</td></tr>';
     }
 
-// ===== FINCAS DEL SISTEMA =====
-// Filtro Todas / Relacionadas (con al menos un nombre) / Sin relacionar, en los
-// dos modos. En POR NOMBRE, la finca del nombre elegido se ve siempre (grupo
-// RELACIONADA), aunque el filtro la ocultaria.
+// ===== PROVEEDORES =====
+// Filtro de tipo (#078): "Fincas" (al abrir) o "Todos los proveedores" (suma
+// los que no son finca, con su tipo en una etiqueta). Filtro Todas /
+// Relacionadas (con al menos un nombre) / Sin relacionar, en los dos modos. En
+// POR NOMBRE, la finca del nombre elegido se ve siempre (grupo RELACIONADA),
+// aunque el filtro la ocultaria.
 function pintar_fincas()
     {
     var texto = $("#id_busqueda_fincas").val().toUpperCase().trim();
     var filtro = $("#id_filtro_fincas").val();
+    var proveedores = ($("#id_filtro_tipo_proveedores").val() == "TODOS") ? global_fincas.concat(global_otros) : global_fincas;
     var por_nombre = (global_modo == "NOMBRE");
     var nombre_elegido = (por_nombre && global_nombre_seleccionado >= 0) ? global_nombres[global_nombre_seleccionado] : null;
     var asignada = nombre_elegido ? nombre_elegido.CODIGOFINCA : 0;
@@ -520,9 +581,9 @@ function pintar_fincas()
         $("#id_info_fincas").html("Clic en una finca para elegirla.");
 
     var lista = [];
-    for(var i=1; i<=global_fincas.length; i++)
+    for(var i=1; i<=proveedores.length; i++)
         {
-        var finca = global_fincas[i-1];
+        var finca = proveedores[i-1];
         var donde = (finca.NOMBRE + " " + finca.COMERCIAL + " " + finca.RUC).toUpperCase();
         if(texto != "" && donde.indexOf(texto) < 0)
             continue;
@@ -617,6 +678,8 @@ function filas_fincas(lista, con_sugerencia, vacio)
             html += '<span class="boton_basurero" id="id_quitar_finca_' + codigo + '" title="Quitar la relación" onclick="preguntar_quitar(' + codigo + ');"><i class="icon-remove"></i></span>'
                 + '<span class="marca_asignada">&#10003;</span>';
         html += '<strong>' + escapar_html_dsft(f.NOMBRE) + '</strong>';
+        if(f.TIPO)
+            html += '<span class="etiqueta_tipo" title="En el catálogo está como ' + escapar_html_dsft(f.TIPO) + ', no como finca">' + escapar_html_dsft(f.TIPO) + '</span>';
         if(con_sugerencia)
             html += etiqueta_sugerencia(global_sugerencias_fincas[codigo], global_titulos_fincas[codigo]);
         if(f.COMERCIAL != "" && f.COMERCIAL.toUpperCase() != f.NOMBRE.toUpperCase())
@@ -744,7 +807,7 @@ function pintar_nombres_por_finca()
     var filtro = $("#id_filtro_nombres").val();
     var finca = global_finca_seleccionada;
 
-    var elegida = finca_por_codigo(finca);
+    var elegida = proveedor_por_codigo(finca);
     if(elegida)
         $("#id_info_nombres").html("Relacionando con: <strong>" + escapar_html_dsft(elegida.NOMBRE) + "</strong>");
     else
@@ -816,6 +879,14 @@ function seleccionar_finca(codigo)
 
 function cargar_sugerencias(codigo)
     {
+    // Las sugerencias son solo de fincas (#078): un proveedor que no es finca
+    // no tiene.
+    if(!es_finca(codigo))
+        {
+        global_buscando_sugerencias = false;
+        pintar_nombres();
+        return;
+        }
     global_buscando_sugerencias = true;
     pintar_nombres();
     var url = "funciones_ajax.php?funcion=sugerencias_nombres_finca_dsft&parametro1=" + codigo;
@@ -922,6 +993,13 @@ function clic_finca_asignar(codigo)
         return;
     if(nombre.CODIGOFINCA == codigo)
         return;
+    // No es finca (#078): primero se pregunta si se cambia a finca; si el
+    // nombre ya tenia otra, la pregunta de siempre viene despues (OTRA|).
+    if(!es_finca(codigo))
+        {
+        preguntar_pasar_a_finca(indice, codigo);
+        return;
+        }
     if(nombre.CODIGOFINCA > 0)
         {
         preguntar_cambio(indice, nombre.CODIGOFINCA, codigo);
@@ -977,6 +1055,14 @@ $(document).on("change", ".casilla_nombre", function()
         return;
         }
     $(this).prop("disabled", true);
+    if(this.checked && !es_finca(finca))
+        {
+        // No es finca (#078): SI / NO antes; la casilla se marca al relacionar.
+        this.checked = false;
+        $(this).prop("disabled", false);
+        preguntar_pasar_a_finca(indice, finca);
+        return;
+        }
     if(this.checked)
         {
         if(nombre.CODIGOFINCA > 0 && nombre.CODIGOFINCA != finca)
@@ -1001,7 +1087,7 @@ $(document).on("change", ".casilla_nombre", function()
 function cambiar_relacion_local(indice, nueva)
     {
     var nombre = global_nombres[indice];
-    var anterior = finca_por_codigo(nombre.CODIGOFINCA);
+    var anterior = proveedor_por_codigo(nombre.CODIGOFINCA);
     if(nombre.CODIGOFINCA > 0 && anterior)
         anterior.RELACIONADOS = Math.max(0, (parseInt(anterior.RELACIONADOS) || 0) - 1);
     var clave = nombre.CLAVE;
@@ -1010,18 +1096,21 @@ function cambiar_relacion_local(indice, nueva)
         if(global_nombres[i-1].CLAVE == clave)
             global_nombres[i-1].CODIGOFINCA = nueva;
         }
-    var nueva_finca = finca_por_codigo(nueva);
+    var nueva_finca = proveedor_por_codigo(nueva);
     if(nueva > 0 && nueva_finca)
         nueva_finca.RELACIONADOS = (parseInt(nueva_finca.RELACIONADOS) || 0) + 1;
     }
 
-function relacionar_nombre(indice, finca, confirmar)
+// pasar_a_finca = 1 (#078): el proveedor no es finca y ya se dijo SI a
+// cambiarlo; el servidor lo cambia y relaciona en una sola transaccion.
+function relacionar_nombre(indice, finca, confirmar, pasar_a_finca)
     {
     var nombre = global_nombres[indice];
     var url = "funciones_ajax.php?funcion=relacionar_nombre_finca_dsft"
         + "&parametro1=" + finca
         + "&parametro2=" + encodeURIComponent(nombre.NOMBRE)
-        + "&parametro3=" + (confirmar ? 1 : 0);
+        + "&parametro3=" + (confirmar ? 1 : 0)
+        + "&parametro4=" + (pasar_a_finca ? 1 : 0);
     $.get(url, function(data)
         {
         var respuesta = String(data).trim();
@@ -1029,8 +1118,14 @@ function relacionar_nombre(indice, finca, confirmar)
             {
             // POR NOMBRE: la lista de antes del cambio, para elegir el siguiente.
             var antes = (global_modo == "NOMBRE" && indice == global_nombre_seleccionado) ? nombres_visibles_por_nombre() : null;
+            var paso_a_finca = !es_finca(finca);
+            if(paso_a_finca)
+                pasar_proveedor_a_fincas(finca);
             cambiar_relacion_local(indice, finca);
             pintar_todo();
+            // POR FINCA con ese proveedor elegido: ahora es finca y tiene sugerencias.
+            if(paso_a_finca && global_modo == "FINCA" && global_finca_seleccionada == finca)
+                cargar_sugerencias(finca);
             if(antes)
                 elegir_siguiente_nombre(antes, indice);
             return;
@@ -1042,7 +1137,7 @@ function relacionar_nombre(indice, finca, confirmar)
             if(actual != nombre.CODIGOFINCA)
                 cambiar_relacion_local(indice, actual);
             pintar_todo();
-            preguntar_cambio(indice, actual, finca);
+            preguntar_cambio(indice, actual, finca, pasar_a_finca);
             return;
             }
         pintar_todo();
@@ -1078,11 +1173,12 @@ function quitar_nombre(indice, finca)
         });
     }
 
-// SI / NO para pasar un nombre de una finca a otra.
-function preguntar_cambio(indice, finca_actual, finca_nueva)
+// SI / NO para pasar un nombre de una finca a otra. pasar_a_finca: se sigue
+// mandando si la nueva no es finca y ya se dijo SI a cambiarla (#078).
+function preguntar_cambio(indice, finca_actual, finca_nueva, pasar_a_finca)
     {
-    var actual = finca_por_codigo(finca_actual);
-    var nueva = finca_por_codigo(finca_nueva);
+    var actual = proveedor_por_codigo(finca_actual);
+    var nueva = proveedor_por_codigo(finca_nueva);
     $("#id_dialog_confirmar").html("<p>Este nombre está relacionado con <strong>"
         + escapar_html_dsft(actual ? actual.NOMBRE : "otra finca") + "</strong>. ¿Lo cambias a <strong>"
         + escapar_html_dsft(nueva ? nueva.NOMBRE : "esta finca") + "</strong>?</p>"
@@ -1100,7 +1196,7 @@ function preguntar_cambio(indice, finca_actual, finca_nueva)
                 click: function()
                     {
                     $(this).dialog("close");
-                    relacionar_nombre(indice, finca_nueva, 1);
+                    relacionar_nombre(indice, finca_nueva, 1, pasar_a_finca);
                     }
                 },
                 {
@@ -1112,6 +1208,76 @@ function preguntar_cambio(indice, finca_actual, finca_nueva)
         });
     }
 
+// Relacionar un nombre con un proveedor que no es finca (#078), en los dos
+// modos: SI / NO con el texto del servidor ("<proveedor> está como CARGUERA.
+// ¿Cambiarla a FINCA DE FLOR y relacionar el nombre?", con el aviso si es la
+// agencia de consolidados). SI: el servidor lo cambia a finca y relaciona en
+// una sola transaccion; si el nombre ya tenia otra finca, sigue la pregunta de
+// siempre. NO: no cambia nada.
+function preguntar_pasar_a_finca(indice, codigo)
+    {
+    var nombre = global_nombres[indice];
+    if(!nombre || codigo <= 0)
+        return;
+    $("#id_espera").show();
+    var url = "funciones_ajax.php?funcion=pregunta_pasar_a_finca_dsft"
+        + "&parametro1=" + codigo
+        + "&parametro2=" + encodeURIComponent(nombre.NOMBRE);
+    $.get(url, function(data)
+        {
+        $("#id_espera").hide();
+        var datos = null;
+        try
+            {
+            datos = JSON.parse(data);
+            }
+        catch(e)
+            {
+            datos = null;
+            }
+        if(!datos || datos.ERROR)
+            {
+            pintar_todo();
+            messageBox(escapar_html_dsft((datos && datos.ERROR) ? datos.ERROR : "No se pudo leer el proveedor"));
+            return;
+            }
+        // Otra persona ya la paso a finca: se relaciona como cualquier finca.
+        if(datos.ESFINCA)
+            {
+            relacionar_nombre(indice, codigo, 0, 1);
+            return;
+            }
+        $("#id_dialog_tipo").html(datos.PREGUNTA);
+        $("#id_dialog_tipo").dialog(
+            {
+            modal: true,
+            width: 460,
+            dialogClass: 'myTitleClass',
+            buttons:
+                [
+                    {
+                    text: "SI",
+                    class: 'cancelButton',
+                    click: function()
+                        {
+                        $(this).dialog("close");
+                        relacionar_nombre(indice, codigo, 0, 1);
+                        }
+                    },
+                    {
+                    text: "NO",
+                    class: 'cancelButton',
+                    click: function() { $(this).dialog("close"); }
+                    }
+                ]
+            });
+        }).fail(function()
+        {
+        $("#id_espera").hide();
+        messageBox("No se pudo leer el proveedor");
+        });
+    }
+
 // POR NOMBRE: basurero de la finca RELACIONADA. SI / NO antes de quitar la
 // relacion; despues el nombre sigue elegido.
 function preguntar_quitar(codigo)
@@ -1120,7 +1286,7 @@ function preguntar_quitar(codigo)
     codigo = parseInt(codigo) || 0;
     if(indice < 0 || codigo <= 0 || global_nombres[indice].CODIGOFINCA != codigo)
         return;
-    var finca = finca_por_codigo(codigo);
+    var finca = proveedor_por_codigo(codigo);
     $("#id_dialog_quitar").html("<p>¿Quitar la relación de <strong>"
         + escapar_html_dsft(global_nombres[indice].NOMBRE) + "</strong> con <strong>"
         + escapar_html_dsft(finca ? finca.NOMBRE : "esta finca") + "</strong>?</p>");
@@ -1196,14 +1362,18 @@ function preguntar_quitar(codigo)
                 <button type="button" id="id_boton_modo" class="boton_modo" onclick="cambiar_modo();">&#8644;</button>
             </div>
 
-            <!-- ===== FINCAS DEL SISTEMA ===== -->
+            <!-- ===== PROVEEDORES (fincas o todos, #078) ===== -->
             <div id="id_panel_fincas" class="aida panel_lista" style="order: 3;">
                 <div class="ribbed-crimson" style="height: 2px;"></div>
-                <span><center><strong>FINCAS DEL SISTEMA</strong></center></span>
+                <span><center><strong>PROVEEDORES</strong></center></span>
                 <div class="barra_panel">
                     <i class="icon-search" style="color: #88010e; vertical-align: middle;"></i>
                     <input type="text" id="id_busqueda_fincas" autocomplete="off" class="input_pequeno" style="width: 230px; display: inline-block; vertical-align: middle;"
                         placeholder="Nombre, comercial o RUC" onkeyup="pintar_fincas();" />
+                    <select id="id_filtro_tipo_proveedores" class="select_filtro" onchange="pintar_fincas();" title="Qué proveedores mostrar">
+                        <option value="FINCAS" selected>Fincas</option>
+                        <option value="TODOS">Todos los proveedores</option>
+                    </select>
                     <select id="id_filtro_fincas" class="select_filtro" onchange="pintar_fincas();" title="Qué fincas mostrar">
                         <option value="TODAS" selected>Todas</option>
                         <option value="REL">Relacionadas</option>
@@ -1235,6 +1405,7 @@ function preguntar_quitar(codigo)
     <div id="dialog" title="Alerta"></div>
     <div id="id_dialog_confirmar" title="Cambiar de finca"></div>
     <div id="id_dialog_quitar" title="Quitar la relación"></div>
+    <div id="id_dialog_tipo" title="Cambiar a finca"></div>
     <div id="id_espera"><strong><i class="icon-clock fg-white"></i></strong></div>
 
     <!-- ===== AYUDA (boton "?") =====
@@ -1266,10 +1437,17 @@ function preguntar_quitar(codigo)
         <ul>
             <li>Sugeridas <strong>RUC</strong>: el RUC de la finca está en al menos la mitad de las facturas de ese nombre (al pasar el mouse se ve en cuántas). Sugeridas <strong>NOMBRE</strong>: el nombre se parece al de la finca. Revíselas antes de asignar.</li>
             <li>Nombres: filtro <strong>Sin relacionar</strong> (al abrir), <strong>Relacionadas</strong> o <strong>Todas</strong>. En POR FINCA, con "Sin relacionar" se siguen viendo los nombres de la finca elegida.</li>
-            <li>Fincas: filtro <strong>Todas</strong> (al abrir), <strong>Relacionadas</strong> (con al menos un nombre) o <strong>Sin relacionar</strong>.</li>
+            <li>Proveedores: filtro <strong>Fincas</strong> (al abrir) o <strong>Todos los proveedores</strong>, y filtro <strong>Todas</strong> (al abrir), <strong>Relacionadas</strong> (con al menos un nombre) o <strong>Sin relacionar</strong>.</li>
             <li>Los buscadores filtran al instante. Clic en el encabezado de una columna para ordenar; la flecha (&#9650; o &#9660;) indica el orden.</li>
             <li># = cuántos nombres tiene relacionados cada finca. Arriba, cuántos nombres y cuántas facturas ya quedaron relacionados.</li>
             <li>El RUC de un nombre se muestra solo si está en al menos la mitad de sus facturas. Al pasar el mouse sobre esa columna se ven todos los RUC leídos en sus facturas.</li>
+        </ul>
+        <div class="ayuda_titulo">Proveedores que no son finca</div>
+        <ul>
+            <li>Si una finca no aparece, puede estar en el catálogo con otro tipo (por ejemplo CARGUERA). Elija <strong>Todos los proveedores</strong>: los que no son finca muestran su tipo en una etiqueta naranja (<span class="etiqueta_tipo" style="margin-left: 0;">CARGUERA</span>).</li>
+            <li>Al relacionar un nombre con uno de ellos, en cualquiera de los dos modos, se pregunta si se cambia a finca. <strong>SI</strong>: pasa a finca y queda relacionado, todo junto; desde ahí aparece con el filtro "Fincas". <strong>NO</strong>: no cambia nada.</li>
+            <li>Si ese proveedor es la agencia de consolidados, la pregunta lo avisa: en esos consolidados ya no va a aparecer en el selector de AGENCIA.</li>
+            <li>Las sugerencias son solo de fincas: un proveedor que no es finca nunca aparece como sugerido.</li>
         </ul>
     </div>
 </body>

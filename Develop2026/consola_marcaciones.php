@@ -2,7 +2,7 @@
 include("variables_globales.php"); 
 include("funciones.php");
 include("valida_sesion.php"); 
-// CHEQUEO PERMISOS 
+// CHEQUEO PERMISOS  
 $permiso[] = NULL; 
 consulta_permisos($_SESSION['s_codigo'], $permiso);
 $usuario_web = $_SESSION['s_codigo'];
@@ -48,6 +48,7 @@ for($i=0; $i<$numero_trucks; $i++)
 <!-- Select2 -->
 <link href="css/select2.min.css" rel="stylesheet" />
 <script src="js/select2.min.js"></script>
+<script src="js_comun_dsft.js?v=20261212"></script>
 <style>
 body.metro {
     background-color: #edededff !important;
@@ -250,6 +251,11 @@ function devuelve_marcacion(codigo)
         $("#id_porcentaje_comision").val(datos.PORCENTAJECOMISION || "");
         $("#id_rango_invoice").val(datos.RANGOINVOICE || "");
         $("#id_datos_bancarios").val(datos.DATOSBANCARIOS || "");
+        // #082: correos y comisionista.
+        $("#id_correo_facturacion").val(datos.CORREOFACTURACION || "");
+        $("#id_correo_packing").val(datos.CORREOPACKING || "");
+        poner_comisionista_marcacion(datos.CODIGOCOMISIONISTA);
+        $("#id_porcentaje_comisionista").val(datos.PORCENTAJECOMISIONISTA || "");
         if(parseInt(datos.ESTADO) == 0)
             {
             $("#id_estado_activo").prop('checked', false);
@@ -313,7 +319,124 @@ function valida_formulario()
     var cliente_sel = parseInt($("#id_codigocliente").val());
     if(isNaN(cliente_sel) || cliente_sel <= 0)
         return "Por favor seleccione el CLIENTE";
+    // #082: mismos mensajes que graba_marcacion_dsft.
+    var mensaje = valida_correos_marcacion($("#id_correo_facturacion").val(), "CORREO FACTURACIÓN");
+    if(mensaje != "OK")
+        return mensaje;
+    mensaje = valida_correos_marcacion($("#id_correo_packing").val(), "CORREO PACKING");
+    if(mensaje != "OK")
+        return mensaje;
+    if(parseInt($("#id_codigocomisionista").val()) > 0)
+        {
+        var porcentaje = $.trim($("#id_porcentaje_comisionista").val());
+        if(porcentaje == "")
+            return "Por favor ingrese el % COMISIONISTA";
+        if(!/^[0-9]{1,3}(\.[0-9]{1,2})?$/.test(porcentaje) || parseFloat(porcentaje) > 100)
+            return "El % COMISIONISTA debe estar entre 0 y 100, con hasta 2 decimales";
+        }
     return "OK";
+    }
+
+// ===== Correos y comisionista (#082) =====
+// Un correo valido: el mismo patron que patron_correo_dsft() (funciones_v2.php).
+var PATRON_CORREO_MARCACION = /^[A-Za-z0-9._%+'-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}$/;
+
+// Correos separados por coma o punto y coma, sin espacios a los lados y sin
+// repetidos (sin importar mayusculas), como parsear_correos_dsft().
+function parsear_correos_marcacion(texto)
+    {
+    var partes = String(texto || "").split(/[,;]+/);
+    var validos = [];
+    var invalidos = [];
+    var vistos = {};
+    for(var i=1; i<=partes.length; i++)
+        {
+        var correo = $.trim(partes[i-1]);
+        if(correo == "")
+            continue;
+        var clave = correo.toLowerCase();
+        if(vistos[clave])
+            continue;
+        vistos[clave] = 1;
+        if(PATRON_CORREO_MARCACION.test(correo))
+            validos.push(correo);
+        else
+            invalidos.push(correo);
+        }
+    return {VALIDOS: validos, INVALIDOS: invalidos};
+    }
+
+function valida_correos_marcacion(texto, etiqueta)
+    {
+    var correos = parsear_correos_marcacion(texto);
+    if(correos.INVALIDOS.length == 1)
+        return etiqueta + ": \"" + correos.INVALIDOS[0] + "\" no es un correo válido";
+    if(correos.INVALIDOS.length > 1)
+        return etiqueta + ": no son correos válidos: \"" + correos.INVALIDOS.join("\", \"") + "\"";
+    if(correos.VALIDOS.join(", ").length > 500)
+        return etiqueta + ": máximo 500 caracteres";
+    return "OK";
+    }
+
+// Comisionistas: proveedores de tipo COMISIONISTA (lista_comisionistas_dsft).
+function cargar_comisionistas_marcacion(despues)
+    {
+    var url = "funciones_ajax.php?funcion=lista_comisionistas_dsft";
+    var obj_ajax = $.get(url, function(data, status){;});
+    obj_ajax.success(function(data, status)
+        {
+        var lista = [];
+        try
+            {
+            lista = JSON.parse(data);
+            }
+        catch(e)
+            {
+            lista = {ERROR: "No se pudo cargar la lista de comisionistas"};
+            }
+        if(lista.ERROR)
+            messageBox(escapar_html_dsft(lista.ERROR));
+        else
+            {
+            var select = $("#id_codigocomisionista");
+            for(var i=1; i<=lista.length; i++)
+                {
+                select.append(new Option(lista[i-1].NOMBRE, String(lista[i-1].CODIGO)));
+                }
+            }
+        if(despues)
+            despues();
+        });
+    obj_ajax.error(function()
+        {
+        if(despues)
+            despues();
+        });
+    }
+
+// Pone el comisionista de la marcacion. Si ya no es de tipo COMISIONISTA (no
+// esta en la lista), se muestra como "(código N)" y se conserva.
+function poner_comisionista_marcacion(codigo)
+    {
+    var select = $("#id_codigocomisionista");
+    select.find("option.opcion_especial_comisionista").remove();
+    var valor = (codigo && parseInt(codigo) > 0) ? String(parseInt(codigo)) : "0";
+    if(select.find("option").filter(function() { return $(this).val() === valor; }).length == 0)
+        {
+        var opcion = new Option("(código " + valor + ")", valor);
+        $(opcion).addClass("opcion_especial_comisionista");
+        select.append(opcion);
+        }
+    select.val(valor).trigger("change");
+    }
+
+// Sin comisionista, el % no se usa (queda NULL).
+function cambio_comisionista_marcacion()
+    {
+    var con_comisionista = parseInt($("#id_codigocomisionista").val()) > 0;
+    $("#id_porcentaje_comisionista").prop("disabled", !con_comisionista);
+    if(!con_comisionista)
+        $("#id_porcentaje_comisionista").val("");
     }
 
 // ===== Grabar (INSERT si codigo == 0, UPDATE si > 0) =====
@@ -322,7 +445,8 @@ function grabar_marcacion()
     var mensaje = valida_formulario();
     if(mensaje != "OK")
         {
-        messageBox(mensaje);
+        // Escapado: el aviso de correos repite lo que se escribio (#082).
+        messageBox(escapar_html_dsft(mensaje));
         return;
         }
     var estado_val = $('input[name="grp_estado"]:checked').val();
@@ -339,7 +463,11 @@ function grabar_marcacion()
         + "&parametro7=" + global_codigo_usuario
         + "&parametro8=" + encodeURIComponent($("#id_porcentaje_comision").val())
         + "&parametro9=" + encodeURIComponent($("#id_rango_invoice").val())
-        + "&parametro10=" + encodeURIComponent($("#id_datos_bancarios").val());
+        + "&parametro10=" + encodeURIComponent($("#id_datos_bancarios").val())
+        + "&parametro11=" + encodeURIComponent($("#id_correo_facturacion").val())
+        + "&parametro12=" + encodeURIComponent($("#id_correo_packing").val())
+        + "&parametro13=" + encodeURIComponent($("#id_codigocomisionista").val())
+        + "&parametro14=" + encodeURIComponent($("#id_porcentaje_comisionista").val());
     var obj_ajax = $.get(url, function(data, status){;});
     obj_ajax.success(function(data, status)
         {
@@ -352,7 +480,7 @@ function grabar_marcacion()
             }
         else
             {
-            messageBox("Error al grabar: " + data);
+            messageBox("Error al grabar: " + escapar_html_dsft(data));
             }
         });
     }
@@ -402,6 +530,9 @@ function boton_nuevo()
     $("#id_porcentaje_comision").val("");
     $("#id_rango_invoice").val("");
     $("#id_datos_bancarios").val("");
+    $("#id_correo_facturacion").val("");
+    $("#id_correo_packing").val("");
+    poner_comisionista_marcacion(0);
     $("#id_estado_activo").prop('checked', true);
     $("#id_estado_inactivo").prop('checked', false);
     $("#id_listado_marcaciones .grupo_marcacion").removeClass("grupo_marcacion_seleccionado");
@@ -436,14 +567,29 @@ $(document).ready(function()
         placeholder: "-- SELECCIONE --"
         });
 
+    // #082: COMISIONISTA con Select2; sin comisionista, el % no se usa.
+    $('#id_codigocomisionista').select2(
+        {
+        width: '100%',
+        minimumResultsForSearch: 3
+        });
+    $("#id_codigocomisionista").on("change", function()
+        {
+        cambio_comisionista_marcacion();
+        });
+
     boton_nuevo();
     actualiza_listado();
 
-    // Si la URL trae ?codigo=N, cargar esa marcacion automaticamente.
+    // Si la URL trae ?codigo=N, cargar esa marcacion automaticamente (cuando
+    // este la lista de comisionistas).
     // Usado por consola_clientes_dsft.php para abrir una marcacion en pestana nueva.
     var codigo_url = new URLSearchParams(window.location.search).get("codigo");
-    if(codigo_url && parseInt(codigo_url) > 0)
-        devuelve_marcacion(parseInt(codigo_url));
+    cargar_comisionistas_marcacion(function()
+        {
+        if(codigo_url && parseInt(codigo_url) > 0)
+            devuelve_marcacion(parseInt(codigo_url));
+        });
     });
 </script>
 </head>
@@ -564,6 +710,45 @@ $(document).ready(function()
                         <td style="padding-bottom: 8px;">
                             <textarea id="id_datos_bancarios" maxlength="2000" rows="5"
                                 style="width: 100%; text-transform: uppercase; font-size: 11px; padding: 5px 6px; border: 1px solid #c0c0c0; border-radius: 2px; box-sizing: border-box; resize: vertical; font-family: monospace;"></textarea>
+                        </td>
+                    </tr>
+                    <!-- CORREO FACTURACION (#082): correos adicionales del invoice -->
+                    <tr>
+                        <td style="text-align: right; padding-right: 8px; padding-bottom: 8px; white-space: nowrap;">CORREO FACT:</td>
+                        <td style="padding-bottom: 8px;">
+                            <input type="text" id="id_correo_facturacion" class="input_pequeno" maxlength="500"
+                                style="text-transform: none;" autocomplete="off"
+                                placeholder="correo@ejemplo.com, otro@ejemplo.com"
+                                title="Correos adicionales para el invoice, separados por coma" />
+                        </td>
+                    </tr>
+                    <!-- CORREO PACKING (#082) -->
+                    <tr>
+                        <td style="text-align: right; padding-right: 8px; padding-bottom: 8px; white-space: nowrap;">CORREO PACKING:</td>
+                        <td style="padding-bottom: 8px;">
+                            <input type="text" id="id_correo_packing" class="input_pequeno" maxlength="500"
+                                style="text-transform: none;" autocomplete="off"
+                                placeholder="correo@ejemplo.com, otro@ejemplo.com"
+                                title="Correos para el packing, separados por coma" />
+                        </td>
+                    </tr>
+                    <!-- COMISIONISTA (#082): proveedor de tipo COMISIONISTA -->
+                    <tr>
+                        <td style="text-align: right; padding-right: 8px; padding-bottom: 8px; white-space: nowrap;">COMISIONISTA:</td>
+                        <td style="padding-bottom: 8px;">
+                            <select id="id_codigocomisionista" style="width: 100%;">
+                                <option value="0">-- Sin comisionista --</option>
+                            </select>
+                        </td>
+                    </tr>
+                    <!-- % COMISIONISTA (#082): para el balance de comisionistas -->
+                    <tr>
+                        <td style="text-align: right; padding-right: 8px; padding-bottom: 8px; white-space: nowrap;">% COMISIONISTA:</td>
+                        <td style="padding-bottom: 8px;">
+                            <input type="text" id="id_porcentaje_comisionista" class="input_pequeno" maxlength="6"
+                                style="width: 80px; text-align: right;"
+                                placeholder="0.00" autocomplete="off"
+                                oninput="this.value = this.value.replace(/[^0-9.]/g, '');" />
                         </td>
                     </tr>
                     <!-- ESTADO -->

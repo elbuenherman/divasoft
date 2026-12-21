@@ -30,6 +30,10 @@ $sql_cab = "SELECT CODIGO AS CODIGO, NUMEROINVOICE AS NUMEROINVOICE,
 $res_cab   = mysqli_query($link, $sql_cab);
 $cab       = ($res_cab && mysqli_num_rows($res_cab) > 0) ? mysqli_fetch_assoc($res_cab) : null;
 
+// Title del sobre (#082): el ultimo envio por correo de este invoice.
+$titulos_correo = ($cab !== null) ? titulos_envio_correo_dsft("INVOICE", "CODIGOFACTURACLIENTE", array($codigo_factura_cliente)) : array();
+$titulo_correo  = isset($titulos_correo[$codigo_factura_cliente]) ? $titulos_correo[$codigo_factura_cliente] : "Enviar por correo";
+
 // Opciones de tipo de cobro (para el dialog "Agregar cobro"). Se vuelcan inline
 // en el <select> estatico del dialog (el placeholder ya es la primera opcion).
 $sql_tipos_cobro          = "SELECT CODIGO, NOMBRE FROM tipo_cobro WHERE ESTADO = 1 ORDER BY NOMBRE";
@@ -67,6 +71,7 @@ $awb         = ($cab !== null) ? htmlspecialchars((string)$cab["AWB"], ENT_QUOTE
 <!-- Select2 -->
 <link href="css/select2.min.css" rel="stylesheet" />
 <script src="js/select2.min.js"></script>
+<script src="js_comun_dsft.js?v=20261212"></script>
 <style>
 body.metro {
     background-color: #edededff !important;
@@ -93,7 +98,7 @@ textarea, input[type="text"] {
 /* Fix para que Select2 no se corte dentro de dialogs jQuery UI */
 .ui-dialog { overflow: visible !important; }
 .ui-dialog .ui-dialog-content { overflow: visible !important; }
-
+ 
 /* Header del invoice. */ 
 .invoice_wrap {
     max-width: 1150px;
@@ -199,6 +204,7 @@ textarea, input[type="text"] {
 var global_codigo_factura       = <?php echo (int)$codigo_factura_cliente; ?>;
 var global_codigo_usuario       = <?php echo (int)$_SESSION['s_codigo']; ?>;
 var flatpickr_shipdate          = null;
+var global_enviando_correo      = false;   // #082: mientras envia, el sobre no se puede volver a apretar
 
 function messageBox(texto)
     {
@@ -390,6 +396,101 @@ function descargar_invoice(formato)
         window.open("funciones_ajax.php?funcion=generar_excel_factura_cliente_dsft&parametro1=" + global_codigo_factura, "_blank");
     }
 
+// ===== Envio del invoice por correo (#082) =====
+// Lo que va a pasar, para el SI / NO (datos de preparar_envio_invoice_dsft).
+// Todo escapado: los correos y el asunto vienen de la base.
+function html_envio_correo_invoice(datos)
+    {
+    var html = "";
+    if(parseInt(datos.MODOPRUEBA) == 1)
+        html += '<p style="margin: 0 0 8px; color: #e65100; font-weight: bold;">MODO PRUEBA: se enviará solo a ' + escapar_html_dsft(datos.CORREOPRUEBA) + '</p>';
+    for(var i=1; i<=datos.CORREOS.length; i++)
+        {
+        var correo = datos.CORREOS[i-1];
+        html += '<p style="margin: 0 0 6px;"><strong>Para:</strong> ' + escapar_html_dsft(correo.DESTINATARIOS.join(", ")) + '</p>';
+        if(correo.DESCARTADOS.length > 0)
+            html += '<p style="margin: 0 0 6px; color: #c62828; font-size: 12px;">No son correos válidos y no se usan: ' + escapar_html_dsft(correo.DESCARTADOS.join(", ")) + '</p>';
+        }
+    html += '<p style="margin: 0 0 6px;"><strong>Asunto:</strong> ' + escapar_html_dsft(datos.ASUNTO) + '</p>';
+    html += '<p style="margin: 0 0 10px;"><strong>Archivo:</strong> ' + escapar_html_dsft(datos.ARCHIVO) + '</p>';
+    html += '<p style="margin: 0;">¿Enviar el invoice por correo?</p>';
+    return html;
+    }
+
+function preparar_envio_invoice()
+    {
+    if(global_enviando_correo)
+        return;
+    $("#id_espera").show();
+    var url = "funciones_ajax.php?funcion=preparar_envio_invoice_dsft&parametro1=" + global_codigo_factura;
+    var obj_ajax = $.get(url, function(data, status){;});
+    obj_ajax.success(function(data, status)
+        {
+        $("#id_espera").hide();
+        var datos = null;
+        try
+            {
+            datos = JSON.parse(data);
+            }
+        catch(e)
+            {
+            datos = {ERROR: "No se pudo preparar el envío"};
+            }
+        if(datos.ERROR)
+            {
+            var texto = escapar_html_dsft(datos.ERROR);
+            if(datos.DESCARTADOS && datos.DESCARTADOS.length > 0)
+                texto += "<br><br>No son correos válidos: " + escapar_html_dsft(datos.DESCARTADOS.join(", "));
+            messageBox(texto);
+            return;
+            }
+        $("#id_dialog_correo").html(html_envio_correo_invoice(datos)).dialog("open");
+        });
+    obj_ajax.error(function()
+        {
+        messageBox("No se pudo preparar el envío");
+        });
+    }
+
+// SI: el servidor vuelve a armar todo, genera el PDF, envia y registra.
+function enviar_invoice_correo()
+    {
+    if(global_enviando_correo)
+        return;
+    global_enviando_correo = true;
+    var sobre = $("#id_enviar_invoice_correo");
+    sobre.css({"opacity": "0.4", "cursor": "wait"});
+    $("#id_espera").show();
+    var obj_ajax = $.post("funciones_ajax.php?funcion=enviar_invoice_correo_dsft", {codigo: global_codigo_factura}, function(data, status){;});
+    obj_ajax.success(function(data, status)
+        {
+        global_enviando_correo = false;
+        sobre.css({"opacity": "", "cursor": "pointer"});
+        $("#id_espera").hide();
+        var datos = null;
+        try
+            {
+            datos = JSON.parse(data);
+            }
+        catch(e)
+            {
+            datos = {ERROR: "No se pudo enviar el correo"};
+            }
+        if(datos.TITULO)
+            sobre.attr("title", datos.TITULO);
+        if(datos.ERROR)
+            messageBox(escapar_html_dsft(datos.ERROR));
+        else
+            aviso_breve(datos.MENSAJE, sobre[0]);
+        });
+    obj_ajax.error(function()
+        {
+        global_enviando_correo = false;
+        sobre.css({"opacity": "", "cursor": "pointer"});
+        messageBox("No se pudo enviar el correo");
+        });
+    }
+
 $(document).ready(function()
     {
     $("#id_espera").hide();
@@ -399,6 +500,24 @@ $(document).ready(function()
         buttons: [{text: "Aceptar", class: 'cancelButton', click: function() {$(this).dialog("close");}}],
         autoOpen: false,
         dialogClass: 'myTitleClass'
+        });
+
+    // #082: envio por correo (sobre junto a Excel y PDF; SI / NO antes).
+    $("#id_dialog_correo").dialog(
+        {
+        modal: true,
+        width: 520,
+        autoOpen: false,
+        dialogClass: 'myTitleClass',
+        buttons:
+            [
+            {text: "SI", class: 'cancelButton', click: function() { $(this).dialog("close"); enviar_invoice_correo(); }},
+            {text: "NO", class: 'cancelButton', click: function() { $(this).dialog("close"); }}
+            ]
+        });
+    $(document).on("click", "#id_enviar_invoice_correo", function()
+        {
+        preparar_envio_invoice();
         });
 
     // Dialog de "Agregar cobro" (estatico, se abre desde dialog_agregar_cobro()).
@@ -469,6 +588,7 @@ $(document).ready(function()
             <div style="text-align:right;">
                 <a onclick="descargar_invoice('xlsx');" style="cursor:pointer; color:#2e7d32; font-size:20px; margin-right:8px;" title="Descargar Excel"><i class="icon-file-excel"></i></a>
                 <a onclick="descargar_invoice('pdf');" style="cursor:pointer; color:#88010e; font-size:20px;" title="Descargar PDF"><i class="icon-file-pdf"></i></a>
+                <a id="id_enviar_invoice_correo" style="cursor:pointer; color:#155a60; font-size:20px; margin-left:8px;" title="<?php echo htmlspecialchars($titulo_correo, ENT_QUOTES, 'UTF-8'); ?>"><i class="icon-mail"></i></a>
             </div>
         </div>
 
@@ -501,6 +621,7 @@ $(document).ready(function()
     <!-- Dialogs y overlays -->
     <div id="dialog" title="Alerta"></div>
     <div id="id_dialog_confirma" title="Confirmar"></div>
+    <div id="id_dialog_correo" title="Enviar por correo" style="display: none;"></div>
 
     <!-- Dialog "Agregar cobro" (estatico; el select se llena inline con PHP). -->
     <div id="id_dialog_agregar_cobro" style="display:none;">

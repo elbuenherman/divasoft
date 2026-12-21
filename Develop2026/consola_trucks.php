@@ -4,7 +4,7 @@ include("funciones.php");
 include("valida_sesion.php");  
   
 // CHEQUEO PERMISOS.
-$permiso[] = NULL; 
+$permiso[] = NULL;  
 consulta_permisos($_SESSION['s_codigo'], $permiso);
 $usuario_web = $_SESSION['s_codigo'];
 
@@ -326,6 +326,8 @@ function actualiza_listado()
         $("#id_listado_trucks").html(data);
         // Reaplicar el filtro de texto si el usuario tenia algo escrito.
         filtrar_listado_local();
+        // El truck pudo cargarse antes que el listado (?codigo=N).
+        marca_truck_seleccionado();
         });
     }
 
@@ -358,6 +360,12 @@ $(document).ready(function()
 
     boton_nuevo();
     actualiza_listado();
+
+    // Si la URL trae ?codigo=N, cargar ese truck (#080): lo usa el mapa
+    // de clientes para abrirlo en pestana nueva.
+    var codigo_url = new URLSearchParams(window.location.search).get("codigo");
+    if(codigo_url && parseInt(codigo_url) > 0)
+        devuelve_truck(parseInt(codigo_url));
     });
 </script>
 </head>
