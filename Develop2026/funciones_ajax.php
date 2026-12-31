@@ -2,10 +2,17 @@
 // Sesion obligatoria ANTES de cualquier dispatch (incluido el POST de
 // subir_archivo_factura_dsft): sin sesion responde 401 y no ejecuta nada.
 // No hay funciones que se llamen legitimamente sin sesion (todas las llamadas
-// salen de consolas con sesion iniciada). 
+// salen de consolas con sesion iniciada).  
+// #105 (parte 3): la sesion se LEE SIN BLOQUEARLA (sin session_start): las
+// llamadas en paralelo de una pantalla no se esperan entre si ni esperan a otra
+// pagina o reporte del mismo usuario. $_SESSION queda igual que antes (se lee,
+// no se escribe) y sin sesion la respuesta es la misma (401). La mantiene viva
+// la barra (mantiene_sesion.php). PARA APAGARLO RAPIDO: poner 0 aqui abajo
+// (vuelve al metodo de siempre, con session_start).
+$sesion_sin_bloqueo_dsft = 1;
 require(__DIR__."/sesion_requerida_dsft.php");
-include("variables_globales.php");       
-include("funciones.php");        
+include("variables_globales.php");         
+include("funciones.php");                
 include("funciones_v2.php");    
 // ini_set('display_errors', 1);  
 // error_reporting(E_ALL); 
@@ -109,7 +116,7 @@ if($funcion == 'elimina_usuario')
 
 	
 	
-// CIUDAD
+// CIUDAD  
 // funcion devuelve_ciudad por codigo
 if($funcion == 'devuelve_ciudad')
 	echo array2xml(devuelve_ciudad_por_codigo($parametro1));
@@ -394,6 +401,12 @@ if($funcion == 'graba_cliente_dsft')
     echo graba_cliente_dsft($parametro1, $parametro2, $parametro3, $parametro4, $parametro5, $parametro6, $parametro7, $parametro8, $parametro9, $parametro10, $parametro11, $parametro12, $parametro13);
 if($funcion == 'elimina_cliente_dsft')
     echo elimina_cliente_dsft($parametro1, $parametro2);
+// #099: la trazabilidad de un elemento (la tablita de eventos). Solo consulta.
+// parametro1: CONSOLIDADO, FACTURA, CLIENTE, MARCACION, TRUCK, PROVEEDOR,
+// INVOICE, CORREO, CUENTA, TIPOCOBRO o TIPOPRODUCTO; parametro2: su codigo;
+// parametro3: solo en CUENTA (CLIENTE, FINCA o COMISIONISTA).
+if($funcion == 'muestra_trazabilidad')
+    echo muestra_trazabilidad(isset($parametro1) ? $parametro1 : "", isset($parametro2) ? $parametro2 : 0, isset($parametro3) ? $parametro3 : "");
 if($funcion == 'trazabilidad_cliente_dsft')
     echo trazabilidad_cliente_dsft($parametro1);
 
@@ -427,11 +440,58 @@ if($funcion == 'lista_comisionistas_dsft')
 if($funcion == 'preparar_envio_invoice_dsft')
     echo preparar_envio_invoice_dsft($parametro1);
 if($funcion == 'enviar_invoice_correo_dsft')
-    echo enviar_invoice_correo_dsft(isset($_POST['codigo']) ? $_POST['codigo'] : 0, (int)$_SESSION['s_codigo']);
+    echo enviar_invoice_correo_dsft(isset($_POST['codigo']) ? $_POST['codigo'] : 0, (int)$_SESSION['s_codigo'], isset($_POST['huella']) ? (string)$_POST['huella'] : null);
+// #098: alertas del invoice antes de generar o enviar, y el aviso de que la
+// persona continuo con ellas (el usuario sale de la sesion).
+if($funcion == 'alertas_invoice_json_dsft')
+    echo alertas_invoice_json_dsft(isset($parametro1) ? $parametro1 : 0);
+if($funcion == 'continuar_con_alertas_invoice_dsft')
+    echo continuar_con_alertas_invoice_dsft(isset($_POST['codigo']) ? $_POST['codigo'] : 0, isset($_POST['accion']) ? $_POST['accion'] : "", isset($_POST['huella']) ? $_POST['huella'] : "", (int)$_SESSION['s_codigo']);
 if($funcion == 'preparar_envio_packing_dsft')
     echo preparar_envio_packing_dsft($parametro1);
 if($funcion == 'enviar_packing_correo_dsft')
     echo enviar_packing_correo_dsft(isset($_POST['codigo']) ? $_POST['codigo'] : 0, (int)$_SESSION['s_codigo']);
+// BALANCE (#083, #084): el dialogo de transmitir (preparar, GET) y lo que
+// graba (transmitir y devolver) solo por POST. Al transmitir, correo = 1 envia
+// el invoice al cliente y packing = 1 el packing de cada guia al cliente y al
+// truck. El usuario sale de la sesion, nunca del navegador.
+if($funcion == 'preparar_transmision_balance_dsft')
+    echo preparar_transmision_balance_dsft($parametro1);
+if($funcion == 'transmitir_balance_consolidado_dsft')
+    echo transmitir_balance_consolidado_dsft(isset($_POST['codigo']) ? $_POST['codigo'] : 0, (int)$_SESSION['s_codigo'],
+        isset($_POST['correo']) ? $_POST['correo'] : 0, isset($_POST['packing']) ? $_POST['packing'] : 0);
+// #084 complemento 1: corregir NUMEROFACTURA, FECHAFACTURACION, TOTAL o
+// CARGOCAJAS de una factura de finca (solo por POST; el usuario sale de la
+// sesion).
+if($funcion == 'actualizar_cabecera_factura_finca_dsft')
+    echo actualizar_cabecera_factura_finca_dsft(isset($_POST['codigo']) ? $_POST['codigo'] : 0, isset($_POST['campo']) ? $_POST['campo'] : "",
+        isset($_POST['valor']) ? $_POST['valor'] : "", (int)$_SESSION['s_codigo']);
+if($funcion == 'devolver_balance_dsft')
+    echo devolver_balance_dsft(isset($_POST['consolidado']) ? $_POST['consolidado'] : 0, isset($_POST['movimiento']) ? $_POST['movimiento'] : 0,
+        isset($_POST['motivo']) ? $_POST['motivo'] : "", (int)$_SESSION['s_codigo']);
+// BALANCES, ETAPA 2 (#085, consola_balances_dsft.php): el resumen y el estado
+// de cuenta por GET; lo que graba (agregar y anular), solo por POST. El
+// usuario sale de la sesion, nunca del navegador, y cada funcion exige el
+// permiso 55 (y el 56 para AJUSTE y SALDO INICIAL). El Excel y el PDF
+// escriben sus headers y el archivo.
+if($funcion == 'resumen_cuentas_balance_dsft')
+    echo resumen_cuentas_balance_dsft(isset($parametro1) ? $parametro1 : "", (int)$_SESSION['s_codigo']);
+if($funcion == 'estado_cuenta_balance_dsft')
+    echo estado_cuenta_balance_dsft(isset($parametro1) ? $parametro1 : "", isset($parametro2) ? $parametro2 : 0, isset($parametro3) ? $parametro3 : "",
+        isset($parametro4) ? $parametro4 : "", isset($parametro5) ? $parametro5 : 0, (int)$_SESSION['s_codigo']);
+if($funcion == 'excel_estado_cuenta_balance_dsft')
+    excel_estado_cuenta_balance_dsft(isset($parametro1) ? $parametro1 : "", isset($parametro2) ? $parametro2 : 0, isset($parametro3) ? $parametro3 : "",
+        isset($parametro4) ? $parametro4 : "", (int)$_SESSION['s_codigo']);
+if($funcion == 'pdf_estado_cuenta_balance_dsft')
+    pdf_estado_cuenta_balance_dsft(isset($parametro1) ? $parametro1 : "", isset($parametro2) ? $parametro2 : 0, isset($parametro3) ? $parametro3 : "",
+        isset($parametro4) ? $parametro4 : "", (int)$_SESSION['s_codigo']);
+if($funcion == 'agregar_movimiento_balance_dsft')
+    echo agregar_movimiento_balance_dsft(isset($_POST['tipo_cuenta']) ? $_POST['tipo_cuenta'] : "", isset($_POST['cuenta']) ? $_POST['cuenta'] : 0,
+        isset($_POST['tipo']) ? $_POST['tipo'] : "", isset($_POST['fecha']) ? $_POST['fecha'] : "", isset($_POST['monto']) ? $_POST['monto'] : "",
+        isset($_POST['detalle']) ? $_POST['detalle'] : "", isset($_POST['documento']) ? $_POST['documento'] : "",
+        isset($_POST['marcacion']) ? $_POST['marcacion'] : 0, (int)$_SESSION['s_codigo']);
+if($funcion == 'anular_movimiento_balance_dsft')
+    echo anular_movimiento_balance_dsft(isset($_POST['movimiento']) ? $_POST['movimiento'] : 0, isset($_POST['motivo']) ? $_POST['motivo'] : "", (int)$_SESSION['s_codigo']);
 if($funcion == 'elimina_marcacion_dsft')
     echo elimina_marcacion_dsft($parametro1, $parametro2);
 if($funcion == 'trazabilidad_marcacion_dsft')
@@ -468,6 +528,23 @@ if($funcion == 'render_grid_factura_dsft')
     echo render_grid_factura_dsft($parametro1); 
 if($funcion == 'actualizar_celda_detalle_dsft')
     echo actualizar_celda_detalle_dsft($parametro1, $parametro2, $parametro3);
+// #095: grabar una celda de la grilla (responde lo que hay que repintar) y
+// cambiar el tipo de una caja desde la columna FB.
+if($funcion == 'grabar_celda_grilla_dsft')
+    echo grabar_celda_grilla_dsft($parametro1, $parametro2, isset($parametro3) ? $parametro3 : "", isset($parametro4) ? $parametro4 : 0);
+if($funcion == 'cambiar_tipo_caja_dsft')
+    echo cambiar_tipo_caja_dsft($parametro1, $parametro2, isset($parametro3) ? $parametro3 : "");
+// #104 (A4): marcar o desmarcar una factura de finca como NO VOLO (por POST; el
+// usuario sale de la sesion).
+if($funcion == 'marcar_no_volo_factura_dsft')
+    echo marcar_no_volo_factura_dsft(isset($_POST['codigo']) ? $_POST['codigo'] : 0, isset($_POST['marcar']) ? $_POST['marcar'] : 0, (int)$_SESSION['s_codigo']);
+// #104 (A7): el dialogo del icono de trazabilidad de la etiqueta EN BALANCE
+// (parametro1: FACTURA o INVOICE; parametro2: su codigo). Solo consulta.
+if($funcion == 'detalle_balance_documento_dsft')
+    echo detalle_balance_documento_dsft(isset($parametro1) ? $parametro1 : "", isset($parametro2) ? $parametro2 : 0);
+// #104 (A2): la cantidad de cajas de un renglon, escrita en fulles en la celda FB.
+if($funcion == 'cambiar_cantidad_cajas_dsft')
+    echo cambiar_cantidad_cajas_dsft($parametro1, $parametro2, isset($parametro3) ? $parametro3 : "");
 if($funcion == 'eliminar_linea_detalle_dsft')
     echo eliminar_linea_detalle_dsft($parametro1);
 if($funcion == 'regenerar_detalle_factura_dsft')
@@ -478,6 +555,25 @@ if($funcion == 'agregar_caja_detalle_dsft')
     echo agregar_caja_detalle_dsft($parametro1, $parametro2);
 if($funcion == 'confirmar_finca_factura_dsft')
     echo confirmar_finca_factura_dsft($parametro1, $parametro2);
+// #087: "Confirmar todo" de una factura del consolidado (producto, finca, guia
+// y entrega en un paso). El dialogo lo arma el servidor; al aplicar, el usuario
+// es el de la sesion.
+if($funcion == 'preparar_confirmar_todo_factura_dsft')
+    echo preparar_confirmar_todo_factura_dsft(isset($parametro1) ? $parametro1 : 0);
+if($funcion == 'confirmar_todo_factura_dsft')
+    echo confirmar_todo_factura_dsft(isset($_POST['factura']) ? $_POST['factura'] : 0, (int)$_SESSION['s_codigo']);
+// #098: "Confirmar todo" del consolidado entero (el plan por GET; confirmar
+// solo por POST, con el usuario de la sesion).
+if($funcion == 'preparar_confirmar_todo_consolidado_dsft')
+    echo preparar_confirmar_todo_consolidado_dsft(isset($parametro1) ? $parametro1 : 0);
+if($funcion == 'confirmar_todo_consolidado_dsft')
+    echo confirmar_todo_consolidado_dsft(isset($_POST['consolidado']) ? $_POST['consolidado'] : 0, (int)$_SESSION['s_codigo']);
+// #087 c1: alerta de una linea (leerla y marcarla revisada o pendiente). El
+// usuario es el de la sesion.
+if($funcion == 'alerta_linea_dsft')
+    echo alerta_linea_dsft(isset($parametro1) ? $parametro1 : 0);
+if($funcion == 'marcar_alerta_revisada_dsft')
+    echo marcar_alerta_revisada_dsft(isset($_POST['linea']) ? $_POST['linea'] : 0, isset($_POST['revisada']) ? $_POST['revisada'] : '', (int)$_SESSION['s_codigo']);
 // SI / NO con las lineas que cambian, antes de confirmar el tipo (#073).
 if($funcion == 'render_confirma_tipo_producto_dsft')
     echo render_confirma_tipo_producto_dsft($parametro1, $parametro2);
@@ -530,6 +626,18 @@ if($funcion == 'quitar_guia_consolidado_dsft')
 // Seccion PACKING POR GUIA de los datos del consolidado (#070).
 if($funcion == 'render_packing_guias_dsft')
     echo render_packing_guias_dsft($parametro1);
+// #098: documentos de la guia (lista por GET; quitar solo por POST) y peso de
+// la guia (POST). El usuario sale de la sesion.
+// Subir documentos (varios archivos, por POST): la funcion va en la direccion
+// para poder avisar si el servidor descarta la subida por su tamano.
+if($funcion == 'subir_documentos_guia_dsft' && $_SERVER['REQUEST_METHOD'] == 'POST')
+    echo subir_documentos_guia_dsft((int)$_SESSION['s_codigo']);
+if($funcion == 'lista_documentos_guia_dsft')
+    echo lista_documentos_guia_dsft(isset($parametro1) ? $parametro1 : 0, isset($parametro2) ? $parametro2 : 0);
+if($funcion == 'quitar_documento_guia_dsft')
+    echo quitar_documento_guia_dsft(isset($_POST['codigo']) ? $_POST['codigo'] : 0, (int)$_SESSION['s_codigo']);
+if($funcion == 'grabar_peso_guia_dsft')
+    echo grabar_peso_guia_dsft(isset($_POST['consolidado']) ? $_POST['consolidado'] : 0, isset($_POST['guia']) ? $_POST['guia'] : 0, isset($_POST['peso']) ? $_POST['peso'] : "", (int)$_SESSION['s_codigo']);
 // Packing por guia (#071): numeros para el SI / NO, generacion (Excel + PDF,
 // guardados en packing_guia; el usuario sale de la sesion) y descarga de un
 // packing guardado (NO hace echo: manda headers y el archivo, y termina).
@@ -670,10 +778,12 @@ if($funcion == 'elimina_tipo_cobro_dsft')
 // INVOICE CLIENTE (factura_cliente)
 if($funcion == 'verifica_factura_cliente_dsft')
     echo verifica_factura_cliente_dsft($parametro1);
+// #083: un solo invoice por consolidado (si ya existe, devuelven ese). El
+// usuario sale de la sesion, nunca del navegador.
 if($funcion == 'crear_o_abrir_factura_cliente_dsft')
-    echo crear_o_abrir_factura_cliente_dsft($parametro1);
+    echo crear_o_abrir_factura_cliente_dsft($parametro1, (int)$_SESSION['s_codigo']);
 if($funcion == 'crear_factura_cliente_nueva_dsft')
-    echo crear_factura_cliente_nueva_dsft($parametro1, $parametro2);
+    echo crear_factura_cliente_nueva_dsft($parametro1, (int)$_SESSION['s_codigo']);
 if($funcion == 'eliminar_factura_cliente_fisico_dsft')
     echo eliminar_factura_cliente_fisico_dsft($parametro1);
 if($funcion == 'detalle_factura_cliente_dsft')
@@ -702,6 +812,30 @@ if($funcion == 'generar_pdf_factura_cliente_dsft')
     exit;
     }
 
+// #105 (parte 3): SESIONES WEB (consola_usuarios_conectados.php). El motivo de
+// la baja va en parametro2, que no pasa por urldecode(): $_REQUEST ya viene
+// decodificado y un segundo urldecode danaria los textos con % o +.
+if($funcion == 'lista_usuarios_conectados_dsft')
+    echo lista_usuarios_conectados_dsft(isset($parametro1) ? $parametro1 : 1);
+if($funcion == 'da_de_baja_sesion_web_dsft')
+    echo da_de_baja_sesion_web_dsft(isset($parametro1) ? $parametro1 : 0, isset($parametro2) ? $parametro2 : "");
+
+// #106: CONSOLA DE CONFIGURACION (consola_configuracion_dsft.php). Todas
+// exigen el permiso 66 dentro de la funcion. Las que graban van por POST.
+if($funcion == 'lista_interruptores_configuracion_dsft')
+    echo lista_interruptores_configuracion_dsft();
+if($funcion == 'lista_parametros_configuracion_dsft')
+    echo lista_parametros_configuracion_dsft();
+if($funcion == 'resumen_adjuntos_configuracion_dsft')
+    echo resumen_adjuntos_configuracion_dsft();
+if($funcion == 'cambiar_interruptor_configuracion_dsft')
+    echo cambiar_interruptor_configuracion_dsft(isset($_POST['codigo']) ? $_POST['codigo'] : 0, isset($_POST['encender']) ? $_POST['encender'] : "");
+if($funcion == 'grabar_parametro_configuracion_dsft')
+    echo grabar_parametro_configuracion_dsft(isset($_POST['codigo']) ? $_POST['codigo'] : 0, isset($_POST['valores']) ? $_POST['valores'] : "");
+if($funcion == 'mover_adjuntos_configuracion_dsft')
+    echo mover_adjuntos_configuracion_dsft(isset($_POST['desde']) ? $_POST['desde'] : 0, isset($_POST['evento']) ? $_POST['evento'] : 0);
+if($funcion == 'compactar_adjuntos_configuracion_dsft')
+    echo compactar_adjuntos_configuracion_dsft(isset($_POST['evento']) ? $_POST['evento'] : 0);
 
 mysqli_close($link);
 

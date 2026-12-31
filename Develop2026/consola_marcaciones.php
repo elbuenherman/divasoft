@@ -1,8 +1,12 @@
 <?php 
 include("variables_globales.php"); 
 include("funciones.php");
-include("valida_sesion.php"); 
-// CHEQUEO PERMISOS  
+include("valida_sesion.php");   
+// #093: ENTRADA A LA HOJA. Sin el permiso de esta hoja (29) vuelve a
+// home.php, como las hojas de siempre. Antes solo se ocultaba en el menu.
+// Para volver atras: restaurar este archivo desde respaldos_093.
+verifica_permisos_url("consola_marcaciones.php", $_SESSION['s_codigo']);
+// CHEQUEO PERMISOS    
 $permiso[] = NULL; 
 consulta_permisos($_SESSION['s_codigo'], $permiso);
 $usuario_web = $_SESSION['s_codigo'];
@@ -48,7 +52,7 @@ for($i=0; $i<$numero_trucks; $i++)
 <!-- Select2 -->
 <link href="css/select2.min.css" rel="stylesheet" />
 <script src="js/select2.min.js"></script>
-<script src="js_comun_dsft.js?v=20261212"></script>
+<script src="js_comun_dsft.js?v=20270101"></script>
 <style>
 body.metro {
     background-color: #edededff !important;
@@ -271,16 +275,10 @@ function devuelve_marcacion(codigo)
     }
 
 // ===== Trazabilidad =====
+// #099: la tablita comun (abrir_trazabilidad_dsft, js_comun_dsft.js).
 function muestra_trazabilidad_marcacion(codigo)
     {
-    $("#id_espera").show();
-    var url = "funciones_ajax.php?funcion=trazabilidad_marcacion_dsft&parametro1=" + codigo;
-    var obj_ajax = $.get(url, function(data, status){;});
-    obj_ajax.success(function(data, status)
-        {
-        $("#id_espera").hide();
-        messageBox(data);
-        });
+    abrir_trazabilidad_dsft("MARCACION", codigo, "");
     }
 
 // ===== Eliminacion logica (ESTADO = -1) =====
@@ -573,6 +571,8 @@ $(document).ready(function()
         width: '100%',
         minimumResultsForSearch: 3
         });
+    // #097: lista ancha en los tres selectores (lista_ancha_dsft, js_comun_dsft.js).
+    lista_ancha_dsft("#id_codigocliente, #id_codigotruck, #id_codigocomisionista");
     $("#id_codigocomisionista").on("change", function()
         {
         cambio_comisionista_marcacion();

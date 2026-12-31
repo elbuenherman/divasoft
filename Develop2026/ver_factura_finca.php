@@ -2,7 +2,7 @@
 // Sesion obligatoria: sin sesion responde 401 "Sesion expirada" (no redirige:
 // se abre en iframes y pestanas nuevas). Ver sesion_requerida_dsft.php.
 require(__DIR__."/sesion_requerida_dsft.php");
-    
+     
 // ============================================================================
 //  ver_factura_finca.php
 //  Vista web de una factura ya procesada (cabecera + detalle), con formato
@@ -17,6 +17,14 @@ error_reporting(E_ALL);
 include("variables_globales.php");
 $link = mysqli_connect($ip_bd, $usuario_bd, $password_bd, $instancia_bd);
 mysqli_query($link, "SET CHARACTER SET utf8");
+
+// #093: PERMISO. Los visores de correos y de consolidados aceptan cualquiera
+// de los dos permisos: el de correos / facturas (59) o el de consolidados
+// (60). Sin ninguno responde 403 "No tiene permiso para ver esta hoja." y
+// corta. funciones_v2.php no ejecuta nada al incluirse: solo trae la funcion.
+// Para volver atras: restaurar este archivo desde respaldos_093.
+require_once(__DIR__."/funciones_v2.php");
+exige_permiso_hoja_dsft(array("consola_consolidado.php", "consola_gestion_correos_facturas.php"));
 
 $codigo = isset($_GET["codigo"]) ? (int)$_GET["codigo"] : 0;
 if($codigo == 0)

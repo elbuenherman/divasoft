@@ -1,6 +1,6 @@
 // ============================================================================
 //  js_comun_dsft.js  -  JS compartido por las consolas (estilo v3).
-//   
+//       
 //  Vive aca lo que usan VARIAS pantallas: el aviso breve, el selector de guias
 //  (asignar y transferir) y la ayuda del boton "?", para no duplicarlo en cada
 //  consola.
@@ -161,7 +161,9 @@ function sel_guia_abrir_caja(codigo_ff, numero_caja, codigo_consolidado, codigo_
     sel_numero_caja = numero_caja;
     sel_consolidado = codigo_consolidado;
     sel_origen = elemento;
-    sel_guia_cargar(codigo_guia_actual, "Guía de la caja " + numero_caja);
+    // #089: una caja con rango se nombra completa ("Guia de las cajas 6 a 9").
+    var caja = etiqueta_caja_dsft(codigo_ff, numero_caja);
+    sel_guia_cargar(codigo_guia_actual, caja.VARIAS ? "Guía de las " + caja.TEXTO.toLowerCase() : "Guía de la caja " + numero_caja);
 }
 
 function sel_guia_abrir_factura(codigo_ff, codigo_consolidado, elemento) {
@@ -223,6 +225,8 @@ function sel_guia_armar_filtros() {
         dropdownParent: $("#id_dialog_selector_guias").closest(".ui-dialog"),
         minimumResultsForSearch: 3
     });
+    // #097: lista ancha y sin recortar por el borde del dialogo.
+    lista_ancha_dsft("#id_sel_marcacion_transferir");
     $("#id_sel_marcacion_transferir").on('change', function() {
         sel_guia_recargar_transferir();
     });
@@ -297,6 +301,15 @@ function sel_guia_asignar(codigo_guia, numero_guia, texto_fecha) {
     });
 }
 
+// Como nombrar una caja en un aviso: "Caja 6" o, si vale por un rango (#089),
+// "Cajas 6 a 9". Lo dice el icono de entrega de esa caja en la grilla del
+// consolidado (data-etiqueta y data-cajas); si no esta, "Caja N".
+function etiqueta_caja_dsft(codigo_ff, numero_caja) {
+    var icono = $("#id_ship_" + codigo_ff + "_" + numero_caja);
+    var cajas = parseInt(icono.attr("data-cajas")) || 1;
+    return { TEXTO: (cajas > 1 && icono.attr("data-etiqueta")) ? icono.attr("data-etiqueta") : "Caja " + numero_caja, VARIAS: (cajas > 1) };
+}
+
 function sel_guia_guardar_caja(d, codigo_guia, numero_guia) {
     var url = "funciones_ajax.php?funcion=asignar_guia_caja_dsft" +
         "&parametro1=" + d.codigo_ff +
@@ -308,10 +321,12 @@ function sel_guia_guardar_caja(d, codigo_guia, numero_guia) {
             messageBox(data);
             return;
         }
+        // #089: una caja con rango ("Cajas 6 a 9") recibe la guia completa.
+        var caja = etiqueta_caja_dsft(d.codigo_ff, d.numero_caja);
         if (codigo_guia > 0)
-            aviso_breve("Caja " + d.numero_caja + " asignada a la guía " + escapar_html_dsft(numero_guia), d.origen);
+            aviso_breve(caja.TEXTO + (caja.VARIAS ? " asignadas a la guía " : " asignada a la guía ") + escapar_html_dsft(numero_guia), d.origen);
         else
-            aviso_breve("Caja " + d.numero_caja + " sin guía", d.origen);
+            aviso_breve(caja.TEXTO + " sin guía", d.origen);
         sel_guia_refrescar({
             accion: "asignar",
             nivel: d.nivel,
@@ -597,3 +612,349 @@ function abrir_ayuda_dsft(id_contenido, titulo) {
     });
     contenido.dialog("moveToTop");
 }
+// ============================================================================
+// #097: AVISOS Y CONFIRMACIONES SIEMPRE ENCIMA, Y LISTAS DESPLEGABLES (Select2)
+// ----------------------------------------------------------------------------
+// Vale para todas las consolas que cargan este archivo, sin tocar el messageBox
+// de cada una: jQuery UI avisa en el documento cada vez que un dialogo se abre
+// ("dialogopen"), y ahi se acomoda.
+// PARA VOLVER ATRAS: borrar este bloque completo (hasta el final del archivo).
+// ============================================================================
+
+// Un dialogo que se abre con OTRO ya abierto (un aviso, un SI / NO):
+//   - queda por encima del que estaba (poner_dialogo_encima_dsft);
+//   - no empuja al de abajo: css/dienersoft_comun.css deja los dialogos en el
+//     flujo de la pagina (position: relative) y el que se abre movia a los
+//     demas; a este se lo saca del flujo y se lo vuelve a centrar;
+//   - si habia una lista de Select2 desplegada, se cierra (quedaria encima);
+//   - un aviso (#dialog) recibe el foco en su boton: Enter lo cierra.
+function acomodar_dialogo_abierto_dsft(contenido) {
+    contenido = $(contenido);
+    if (!contenido.hasClass("ui-dialog-content"))
+        return;
+    var dialogo = contenido.dialog("widget");
+    cerrar_listas_select2_dsft(dialogo);
+    var otros = $(".ui-dialog:visible").not(dialogo);
+    if (otros.length == 0)
+        return;
+    dialogo[0].style.setProperty("position", "absolute", "important");
+    contenido.dialog("option", "position", contenido.dialog("option", "position"));
+    poner_dialogo_encima_dsft(contenido);
+    if (contenido.attr("id") == "dialog")
+        dialogo.find(".ui-dialog-buttonpane button").first().trigger("focus");
+}
+
+// Cierra las listas de Select2 desplegadas, salvo las que viven dentro del
+// dialogo que se indica (el que se acaba de abrir).
+function cerrar_listas_select2_dsft(dialogo) {
+    $("select.select2-hidden-accessible").each(function() {
+        var select = $(this);
+        if (dialogo && dialogo.length > 0 && select.closest(dialogo).length > 0)
+            return;
+        var instancia = select.data("select2");
+        if (instancia && instancia.isOpen())
+            select.select2("close");
+    });
+}
+
+$(document).on("dialogopen", function(evento) {
+    acomodar_dialogo_abierto_dsft(evento.target);
+});
+
+// Al cerrar un dialogo se cierran las listas de Select2 que tenga desplegadas
+// (la lista puede estar dibujada en el <body> y quedaria suelta).
+$(document).on("dialogbeforeclose", function(evento) {
+    $(evento.target).find("select.select2-hidden-accessible").each(function() {
+        var instancia = $(this).data("select2");
+        if (instancia && instancia.isOpen())
+            $(this).select2("close");
+    });
+});
+
+// Aviso por un campo que falta: muestra el aviso y, al cerrarlo, devuelve el
+// foco a ese campo (si es un Select2, a su caja). messageBox es el de cada
+// consola.
+//   campo: selector o elemento del campo que falta.
+function aviso_campo_dsft(texto, campo) {
+    messageBox(texto);
+    $("#dialog").off("dialogclose.aviso_campo").one("dialogclose.aviso_campo", function() {
+        enfocar_campo_dsft(campo);
+    });
+}
+
+function enfocar_campo_dsft(campo) {
+    campo = $(campo).first();
+    if (campo.length == 0)
+        return;
+    if (campo.hasClass("select2-hidden-accessible"))
+        campo.next(".select2-container").find(".select2-selection").trigger("focus");
+    else
+        campo.trigger("focus");
+}
+
+// ----------------------------------------------------------------------------
+// Select2 dentro de un dialogo de jQuery UI. Un dialogo modal devuelve el foco
+// a si mismo cuando algo de afuera lo recibe; la lista de Select2 se dibuja en
+// el <body> (para que el borde del dialogo no la corte) y su buscador quedaba
+// sin poder recibir el foco. Se le dice a jQuery UI que la lista de Select2 es
+// parte permitida, como hace con su propio calendario.
+// ----------------------------------------------------------------------------
+// Se cambia solo ese metodo del dialogo, sin volver a definir el widget
+// (redefinirlo con $.widget le quitaba el dialogClass a todos los dialogos:
+// los titulos perdian su color).
+if ($.ui && $.ui.dialog && $.ui.dialog.prototype._allowInteraction) {
+    var global_allow_interaction_dialogo_dsft = $.ui.dialog.prototype._allowInteraction;
+    $.ui.dialog.prototype._allowInteraction = function(evento) {
+        if ($(evento.target).closest(".select2-container, .select2-dropdown, .flatpickr-calendar").length > 0)
+            return true;
+        return global_allow_interaction_dialogo_dsft.call(this, evento);
+    };
+}
+
+// ----------------------------------------------------------------------------
+// Lista desplegable ancha (#097, puntos 4 y 4.1). Para los Select2 marcados con
+// lista_ancha_dsft(): la lista toma el ancho del nombre mas largo (minimo 260,
+// maximo 420 px; el campo cerrado no cambia), cada opcion en un renglon (si no
+// cabe, "..." y el nombre completo en el title), letra de 12 px, unas 12
+// opciones a la vista, buscador a todo el ancho, por encima de los dialogos y,
+// si no cabe hacia la derecha, alineada al borde derecho del campo.
+// Las reglas van en una hoja propia que solo alcanza a las listas marcadas
+// (clase lista_ancha_dsft): el CSS global no se toca.
+// ----------------------------------------------------------------------------
+var global_estilo_lista_ancha_dsft = false;
+
+function estilo_lista_ancha_dsft() {
+    if (global_estilo_lista_ancha_dsft)
+        return;
+    global_estilo_lista_ancha_dsft = true;
+    var reglas = "" +
+        ".select2-dropdown.lista_ancha_dsft { min-width: 260px !important; max-width: 420px !important; box-sizing: border-box; }" +
+        ".select2-dropdown.lista_ancha_dsft .select2-results__option { font-size: 12px !important; line-height: 16px !important; padding: 3px 8px !important; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }" +
+        ".select2-dropdown.lista_ancha_dsft .select2-results > .select2-results__options { max-height: 268px !important; }" +
+        ".select2-dropdown.lista_ancha_dsft .select2-search--dropdown { padding: 4px; }" +
+        ".select2-dropdown.lista_ancha_dsft .select2-search--dropdown .select2-search__field { width: 100% !important; box-sizing: border-box !important; font-size: 12px !important; height: 26px !important; min-height: 0 !important; padding: 2px 6px !important; margin: 0 !important; }";
+    $("<style id='id_estilo_lista_ancha_dsft'></style>").text(reglas).appendTo("head");
+}
+
+// Marca uno o varios Select2 ya creados para que su lista sea la ancha.
+function lista_ancha_dsft(selector) {
+    estilo_lista_ancha_dsft();
+    $(selector).attr("data-lista-ancha", "1");
+}
+
+// Acomoda la lista recien desplegada de un Select2 marcado.
+function acomodar_lista_ancha_dsft(select) {
+    var instancia = select.data("select2");
+    if (!instancia || !instancia.$dropdown)
+        return;
+    var lista = instancia.$dropdown.find(".select2-dropdown").first();
+    var contenedor = instancia.$dropdown;
+    var campo = instancia.$container;
+    if (lista.length == 0)
+        return;
+    lista.addClass("lista_ancha_dsft");
+    // Select2 le pone a la lista el ancho del campo: aqui manda el contenido.
+    lista[0].style.setProperty("width", "max-content", "important");
+    lista[0].style.setProperty("margin-left", "0px", "important");
+    // Por encima de cualquier dialogo abierto.
+    var maximo = 1051;
+    $(".ui-dialog:visible").each(function() {
+        var z = parseInt($(this).css("z-index"), 10);
+        if (!isNaN(z) && z + 2 > maximo)
+            maximo = z + 2;
+    });
+    contenedor[0].style.setProperty("z-index", String(maximo), "important");
+    // Lista que se dibuja DENTRO de un dialogo (dropdownParent): el dialogo
+    // la recortaba en su borde (dienersoft_comun.css le pone overflow hidden).
+    // Se la deja salir; al contenido solo si no tiene desplazamiento propio.
+    var dialogo = contenedor.closest(".ui-dialog");
+    if (dialogo.length > 0) {
+        dialogo[0].style.setProperty("overflow", "visible", "important");
+        var contenido = dialogo.children(".ui-dialog-content").first();
+        if (contenido.length > 0 && contenido[0].scrollHeight <= contenido[0].clientHeight + 1)
+            contenido[0].style.setProperty("overflow", "visible", "important");
+    }
+    // Si no cabe hacia la derecha, se alinea al borde derecho del campo.
+    var caja_campo = campo[0].getBoundingClientRect();
+    var ancho = lista.outerWidth();
+    if (caja_campo.left + ancho > $(window).width() - 4 && caja_campo.right - ancho >= 0)
+        lista[0].style.setProperty("margin-left", Math.round(caja_campo.width - ancho) + "px", "important");
+}
+
+$(document).on("select2:open", "select[data-lista-ancha='1']", function() {
+    var select = $(this);
+    acomodar_lista_ancha_dsft(select);
+    // Select2 vuelve a ubicar la lista al terminar de abrirla y al filtrar.
+    setTimeout(function() {
+        acomodar_lista_ancha_dsft(select);
+        var instancia = select.data("select2");
+        if (instancia && instancia.$dropdown)
+            instancia.$dropdown.find(".select2-search__field").trigger("focus");
+    }, 0);
+});
+
+// El nombre completo en el title de la opcion que no cabe.
+$(document).on("mouseenter", ".select2-dropdown.lista_ancha_dsft .select2-results__option", function() {
+    if (this.scrollWidth > this.clientWidth)
+        this.title = $(this).text();
+    else if (this.title)
+        this.removeAttribute("title");
+});
+
+// ============================================================================
+// #099: TRAZABILIDAD (un solo dialogo para todas las consolas)
+// ----------------------------------------------------------------------------
+// Pide al servidor la tablita de un elemento (muestra_trazabilidad, en
+// funciones_v2.php) y la muestra en un dialogo de unos 760 px con CERRAR. El
+// servidor ya devuelve todo el texto escapado: aca no se arma nada. El div del
+// dialogo se crea la primera vez (ninguna consola tiene que traerlo).
+//   elemento: CONSOLIDADO, FACTURA, CLIENTE, MARCACION, TRUCK, PROVEEDOR,
+//             INVOICE, CORREO, CUENTA, TIPOCOBRO o TIPOPRODUCTO.
+//   codigo:   el codigo del elemento.
+//   clase:    solo para CUENTA: CLIENTE, FINCA o COMISIONISTA.
+// PARA VOLVER ATRAS: borrar este bloque completo (hasta el final del archivo).
+// ============================================================================
+// #103 (punto 9): el tamano del dialogo de trazabilidad: llena la pantalla
+// (cerca del 96 % del ancho y del 92 % del alto de la ventana). La tabla se
+// desplaza por dentro del dialogo, con su encabezado fijo.
+function medidas_trazabilidad_dsft() {
+    var ancho = Math.round($(window).width() * 0.96);
+    var alto = Math.round($(window).height() * 0.92);
+    if (ancho < 320)
+        ancho = 320;
+    if (alto < 250)
+        alto = 250;
+    return { ancho: ancho, alto: alto };
+}
+
+function abrir_trazabilidad_dsft(elemento, codigo, clase) {
+    codigo = parseInt(codigo, 10);
+    if (isNaN(codigo) || codigo <= 0)
+        return;
+    var contenido = $("#id_dialog_trazabilidad_dsft");
+    if (contenido.length == 0) {
+        contenido = $('<div id="id_dialog_trazabilidad_dsft" style="display:none;"></div>');
+        $("body").append(contenido);
+    }
+    var url = "funciones_ajax.php?funcion=muestra_trazabilidad" +
+        "&parametro1=" + encodeURIComponent(elemento) +
+        "&parametro2=" + codigo +
+        "&parametro3=" + encodeURIComponent((clase === null || clase === undefined) ? "" : clase);
+    $("#id_espera").show();
+    $.get(url, function(data) {
+        $("#id_espera").hide();
+        var medidas = medidas_trazabilidad_dsft();
+        contenido.html(data);
+        contenido.dialog({
+            modal: true,
+            width: medidas.ancho,
+            height: medidas.alto,
+            title: "Trazabilidad",
+            dialogClass: 'myTitleClass',
+            buttons: [{
+                text: "CERRAR",
+                class: 'cancelButton',
+                click: function() { $(this).dialog("close"); }
+            }]
+        });
+        // El encabezado de la tabla queda fijo contra el borde de arriba: sin
+        // este margen interior en cero, las filas asomarian por encima de el.
+        // Y la tabla se desplaza dentro del dialogo. Las dos cosas con
+        // prioridad: hay consolas con reglas "!important" para sus dialogos.
+        contenido[0].style.setProperty("padding-top", "0", "important");
+        contenido[0].style.setProperty("overflow-y", "auto", "important");
+        contenido[0].style.setProperty("overflow-x", "auto", "important");
+        contenido.scrollTop(0);
+    }).fail(function() {
+        $("#id_espera").hide();
+        if (typeof messageBox == "function")
+            messageBox("No se pudo cargar la trazabilidad");
+    });
+}
+
+// #103 (punto 9): si la ventana cambia de tamano con el dialogo abierto, el
+// dialogo se adapta.
+$(window).on("resize", function() {
+    var contenido = $("#id_dialog_trazabilidad_dsft");
+    if (contenido.length == 0 || !contenido.hasClass("ui-dialog-content") || !contenido.dialog("isOpen"))
+        return;
+    var medidas = medidas_trazabilidad_dsft();
+    contenido.dialog("option", "width", medidas.ancho);
+    contenido.dialog("option", "height", medidas.alto);
+});
+
+// #104 (A8): en la trazabilidad, la lista de alertas de un evento muestra 10 y
+// el enlace "ver las N": el clic despliega el resto ahi mismo.
+$(document).on("click", ".ver_alertas_trazabilidad", function(evento) {
+    evento.preventDefault();
+    evento.stopPropagation();
+    var caja = $(this).closest(".alertas_trazabilidad");
+    caja.find(".alerta_trazabilidad_resto").show();
+    $(this).remove();
+});
+
+// #104 (A7): el icono de trazabilidad que va junto a la etiqueta EN BALANCE (de
+// una factura de finca o del invoice): un dialogo del mismo estilo que la
+// trazabilidad comun con cuando y quien transmitio y, si hay cambios, que
+// cambio (el valor de antes y el de ahora). tipo: FACTURA o INVOICE.
+function abrir_balance_documento_dsft(tipo, codigo) {
+    codigo = parseInt(codigo, 10);
+    if (isNaN(codigo) || codigo <= 0)
+        return;
+    var contenido = $("#id_dialog_balance_documento_dsft");
+    if (contenido.length == 0) {
+        contenido = $('<div id="id_dialog_balance_documento_dsft" style="display:none;"></div>');
+        $("body").append(contenido);
+    }
+    var url = "funciones_ajax.php?funcion=detalle_balance_documento_dsft" +
+        "&parametro1=" + encodeURIComponent(tipo) +
+        "&parametro2=" + codigo;
+    $("#id_espera").show();
+    $.get(url, function(data) {
+        $("#id_espera").hide();
+        var respuesta = null;
+        try {
+            respuesta = JSON.parse(data);
+        } catch (error) {
+            respuesta = null;
+        }
+        if (!respuesta || respuesta.ERROR || !respuesta.HTML) {
+            if (typeof messageBox == "function")
+                messageBox(escapar_html_dsft((respuesta && respuesta.ERROR) ? respuesta.ERROR : "No se pudo cargar el detalle del balance"));
+            return;
+        }
+        // El HTML viene armado y escapado por el servidor.
+        contenido.html(respuesta.HTML);
+        contenido.dialog({
+            modal: true,
+            width: Math.min(760, Math.round($(window).width() * 0.96)),
+            title: respuesta.TITULO || "Trazabilidad del balance",
+            dialogClass: 'myTitleClass',
+            buttons: [{
+                text: "CERRAR",
+                class: 'cancelButton',
+                click: function() { $(this).dialog("close"); }
+            }]
+        });
+        if (typeof poner_dialogo_encima_dsft == "function")
+            poner_dialogo_encima_dsft(contenido);
+    }).fail(function() {
+        $("#id_espera").hide();
+        if (typeof messageBox == "function")
+            messageBox("No se pudo cargar el detalle del balance");
+    });
+}
+
+$(document).on("click", ".icono_balance_documento", function(evento) {
+    evento.preventDefault();
+    evento.stopPropagation();
+    abrir_balance_documento_dsft($(this).attr("data-tipo"), $(this).attr("data-codigo"));
+});
+
+// Los iconos de trazabilidad que el servidor dibuja dentro de un listado
+// llevan sus datos en data-: asi no hay texto dentro de un onclick.
+$(document).on("click", ".icono_trazabilidad_dsft", function(evento) {
+    evento.preventDefault();
+    evento.stopPropagation();
+    abrir_trazabilidad_dsft($(this).attr("data-elemento"), $(this).attr("data-codigo"), $(this).attr("data-clase"));
+});

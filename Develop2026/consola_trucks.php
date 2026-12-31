@@ -1,7 +1,11 @@
 <?php
 include("variables_globales.php");
 include("funciones.php");
-include("valida_sesion.php");  
+include("valida_sesion.php");      
+// #093: ENTRADA A LA HOJA. Sin el permiso de esta hoja (29, el de la consola de marcaciones) vuelve a
+// home.php, como las hojas de siempre. Antes solo se ocultaba en el menu.
+// Para volver atras: restaurar este archivo desde respaldos_093.
+verifica_permisos_url("consola_marcaciones.php", $_SESSION['s_codigo']);
   
 // CHEQUEO PERMISOS.
 $permiso[] = NULL;  
@@ -18,6 +22,8 @@ $fecha_hora_hoy = date("Y-m-d H:i:s");
 <meta name="viewport" content="user-scalable=no, width=device-width, initial-scale=1.0">
 <title><?php echo $titulo_hoja;?> - Trucks</title>
 <?php include("css_v4.php"); ?>
+<!-- #097: funciones comunes (avisos y confirmaciones siempre encima). -->
+<script src="js_comun_dsft.js?v=20270101"></script>
 <script language="javascript" src="controles_especiales.js"></script>
 <script type="text/javascript" src="js/jquery.mask.min.js"></script>
 <style>
@@ -211,16 +217,10 @@ function devuelve_truck(codigo)
     }
 
 // ===== Trazabilidad =====
+// #099: la tablita comun (abrir_trazabilidad_dsft, js_comun_dsft.js).
 function muestra_trazabilidad_truck(codigo)
     {
-    $("#id_espera").show();
-    var url = "funciones_ajax.php?funcion=trazabilidad_truck_dsft&parametro1=" + codigo;
-    var obj_ajax = $.get(url, function(data, status){;});
-    obj_ajax.success(function(data, status)
-        {
-        $("#id_espera").hide();
-        messageBox(data);
-        });
+    abrir_trazabilidad_dsft("TRUCK", codigo, "");
     }
 
 // ===== Eliminacion logica (ESTADO = -1) =====

@@ -1,7 +1,11 @@
 <?php 
 include("variables_globales.php");
 include("funciones.php");
-include("valida_sesion.php");
+include("valida_sesion.php");    
+// #093: ENTRADA A LA HOJA. Sin el permiso de esta hoja (63) vuelve a
+// home.php, como las hojas de siempre. Antes solo se ocultaba en el menu.
+// Para volver atras: restaurar este archivo desde respaldos_093.
+verifica_permisos_url("consola_fincas_nombres.php", $_SESSION['s_codigo']);
 // CHEQUEO PERMISOS (igual que consola_consolidado.php).
 $permiso[] = NULL; 
 consulta_permisos($_SESSION['s_codigo'], $permiso);
@@ -20,7 +24,7 @@ $titulo_hoja    = "DIVASOFT";
 <title><?php echo $titulo_hoja;?> - Nombres de fincas</title>
 <?php include("css_v4.php"); ?>
 <!-- JS compartido: escapar_html_dsft y la ayuda del boton "?". -->
-<script src="js_comun_dsft.js?v=20261212"></script>
+<script src="js_comun_dsft.js?v=20270101"></script>
 <style>
 body.metro {
     background-color: #edededff !important;

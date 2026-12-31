@@ -1,8 +1,12 @@
 <?php
 include("variables_globales.php"); 
-include("funciones.php");
-include("valida_sesion.php");
-// CHEQUEO PERMISOS
+include("funciones.php");  
+include("valida_sesion.php"); 
+// #093: ENTRADA A LA HOJA. Sin el permiso de esta hoja (62) vuelve a
+// home.php, como las hojas de siempre. Antes solo se ocultaba en el menu.
+// Para volver atras: restaurar este archivo desde respaldos_093.
+verifica_permisos_url("consola_proveedores_dsft.php", $_SESSION['s_codigo']);
+// CHEQUEO PERMISOS 
 $permiso[] = NULL; 
 consulta_permisos($_SESSION['s_codigo'], $permiso);
 $usuario_web = $_SESSION['s_codigo'];
@@ -21,7 +25,7 @@ $usuario_web = $_SESSION['s_codigo'];
 <!-- Select2 -->
 <link href="css/select2.min.css" rel="stylesheet" />
 <script src="js/select2.min.js"></script>
-<script src="js_comun_dsft.js?v=20261212"></script>
+<script src="js_comun_dsft.js?v=20270101"></script>
 <style>
 body.metro {
     background-color: #edededff !important;
@@ -474,10 +478,10 @@ function pintar_listado_proveedores()
 
     var html = '<table class="grid_proveedores"><thead><tr>'
         + '<th style="width: 11%;" data-campo="CODIGO" title="Ordenar por código">CÓDIGO' + flecha_orden_proveedor("CODIGO") + '</th>'
-        + '<th style="width: 37%;" data-campo="NOMBRE" title="Ordenar por nombre">NOMBRE' + flecha_orden_proveedor("NOMBRE") + '</th>'
-        + '<th style="width: 29%;" data-campo="COMERCIAL" title="Ordenar por nombre comercial">NOMBRE COMERCIAL' + flecha_orden_proveedor("COMERCIAL") + '</th>'
-        + '<th style="width: 18%;" data-campo="TIPO" title="Ordenar por tipo">TIPO' + flecha_orden_proveedor("TIPO") + '</th>'
-        + '<th style="width: 5%;" class="th_sin_orden"></th>'
+        + '<th style="width: 36%;" data-campo="NOMBRE" title="Ordenar por nombre">NOMBRE' + flecha_orden_proveedor("NOMBRE") + '</th>'
+        + '<th style="width: 28%;" data-campo="COMERCIAL" title="Ordenar por nombre comercial">NOMBRE COMERCIAL' + flecha_orden_proveedor("COMERCIAL") + '</th>'
+        + '<th style="width: 17%;" data-campo="TIPO" title="Ordenar por tipo">TIPO' + flecha_orden_proveedor("TIPO") + '</th>'
+        + '<th style="width: 8%;" class="th_sin_orden"></th>'
         + '</tr></thead><tbody>';
     for(var i=1; i<=visibles.length; i++)
         {
@@ -491,7 +495,8 @@ function pintar_listado_proveedores()
             + '<td title="' + nombre + '"><strong>' + nombre + '</strong></td>'
             + '<td title="' + comercial + '">' + comercial + '</td>'
             + '<td title="' + escapar_html_dsft(proveedor.TIPO) + '">' + celda_tipo + '</td>'
-            + '<td class="td_centro"><span class="boton_basurero" data-codigo="' + proveedor.CODIGO + '" data-nombre="' + nombre + '" title="Eliminar proveedor"><i class="icon-remove"></i></span></td>'
+            + '<td class="td_centro" style="white-space:nowrap;"><span class="boton_trazabilidad_proveedor" data-codigo="' + proveedor.CODIGO + '" style="cursor:pointer; margin-right:6px;" title="Trazabilidad"><i class="icon-accessibility fg-teal"></i></span>'
+            + '<span class="boton_basurero" data-codigo="' + proveedor.CODIGO + '" data-nombre="' + nombre + '" title="Eliminar proveedor"><i class="icon-remove"></i></span></td>'
             + '</tr>';
         }
     if(visibles.length == 0)
@@ -706,6 +711,9 @@ $(document).ready(function()
         width: '170px',
         minimumResultsForSearch: Infinity
         });
+    // #097: lista ancha en las listas del formulario y en el filtro
+    // (lista_ancha_dsft, js_comun_dsft.js).
+    lista_ancha_dsft("#id_tipo_proveedor, #id_pais_proveedor, #id_ciudad_proveedor, #id_banco_proveedor, #id_tipo_cuenta_proveedor, #id_tipo_identificacion, #id_filtro_tipo_proveedor");
 
     // Listado: buscar, filtro de tipo, orden y clic en una fila.
     $("#id_busqueda_listado").on("input", function()
@@ -719,6 +727,13 @@ $(document).ready(function()
     $("#id_listado_proveedores").on("click", "thead th[data-campo]", function()
         {
         ordenar_proveedores($(this).attr("data-campo"));
+        });
+    // #099: la trazabilidad del proveedor (y de sus nombres de finca). Igual
+    // que el basurero, corta el clic para no cargar la fila.
+    $("#id_listado_proveedores").on("click", ".boton_trazabilidad_proveedor", function(evento)
+        {
+        evento.stopPropagation();
+        abrir_trazabilidad_dsft("PROVEEDOR", parseInt($(this).attr("data-codigo")), "");
         });
     // El basurero va antes que la fila y corta el clic: no la carga.
     $("#id_listado_proveedores").on("click", ".boton_basurero", function(evento)

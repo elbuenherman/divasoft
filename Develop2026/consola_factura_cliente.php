@@ -3,6 +3,10 @@ include("variables_globales.php");
 include("funciones.php");
 include("funciones_v2.php");
 include("valida_sesion.php");
+// #093: ENTRADA A LA HOJA. Sin el permiso de esta hoja (60, el del consolidado: el invoice se abre desde ahi) vuelve a
+// home.php, como las hojas de siempre. Antes solo se ocultaba en el menu.
+// Para volver atras: restaurar este archivo desde respaldos_093.
+verifica_permisos_url("consola_consolidado.php", $_SESSION['s_codigo']);
 // CHEQUEO PERMISOS (igual que consola_consolidado.php).
 $permiso[] = NULL;
 consulta_permisos($_SESSION['s_codigo'], $permiso);
@@ -29,6 +33,13 @@ $sql_cab = "SELECT CODIGO AS CODIGO, NUMEROINVOICE AS NUMEROINVOICE,
       AND ESTADO >= 0";
 $res_cab   = mysqli_query($link, $sql_cab);
 $cab       = ($res_cab && mysqli_num_rows($res_cab) > 0) ? mysqli_fetch_assoc($res_cab) : null;
+
+// #083, #084: invoice transmitido al balance: etiqueta EN BALANCE (azul, o
+// naranja "con cambios" si lo que iria hoy al balance ya no es lo
+// transmitido). La cabecera, las lineas y los cobros se pueden corregir; la
+// transmision siguiente actualiza el balance. Borrarlo no (lo frena el
+// servidor). La etiqueta se repinta con cada recarga del detalle.
+$estado_balance = ($cab !== null) ? estado_balance_invoice_dsft($codigo_factura_cliente) : array("TRANSMITIDO" => 0, "CAMBIOS" => 0, "TEXTO" => "", "TITULO" => "", "URL" => "");
 
 // Title del sobre (#082): el ultimo envio por correo de este invoice.
 $titulos_correo = ($cab !== null) ? titulos_envio_correo_dsft("INVOICE", "CODIGOFACTURACLIENTE", array($codigo_factura_cliente)) : array();
@@ -71,7 +82,7 @@ $awb         = ($cab !== null) ? htmlspecialchars((string)$cab["AWB"], ENT_QUOTE
 <!-- Select2 -->
 <link href="css/select2.min.css" rel="stylesheet" />
 <script src="js/select2.min.js"></script>
-<script src="js_comun_dsft.js?v=20261212"></script>
+<script src="js_comun_dsft.js?v=20270101"></script>
 <style>
 body.metro {
     background-color: #edededff !important;
@@ -87,16 +98,15 @@ textarea, input[type="text"] {
     position:   fixed;
     z-index:    1000;
     top:        0;
-    left:       0;
+    left:       0; 
     height:     100%;
     width:      100%;
     background: rgba( 255, 255, 255, .8 ) url('http://i.stack.imgur.com/FhHRx.gif') 50% 50% no-repeat;
-    }
+    } 
 .myTitleClass .ui-dialog-titlebar { background: #88010e; color: #FFFFFF; }
 .ui-button.cancelButton { background: #88010e; color: #FFFFFF; }
-
+  
 /* Fix para que Select2 no se corte dentro de dialogs jQuery UI */
-.ui-dialog { overflow: visible !important; }
 .ui-dialog .ui-dialog-content { overflow: visible !important; }
  
 /* Header del invoice. */ 
@@ -146,7 +156,33 @@ textarea, input[type="text"] {
 .celda_editable_fc:hover {
     background-color: rgba(136,1,14,0.08) !important;
     }
-
+/* #083, #084: invoice transmitido al balance. */
+.etiqueta_balance {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 3px;
+    background: #1565c0;
+    color: #fff;
+    font-size: 11px;
+    font-weight: bold;
+    vertical-align: middle;
+    cursor: default;
+    }   
+/* EN BALANCE (con cambios): se actualiza al transmitir el consolidado. */
+.etiqueta_balance.etiqueta_balance_cambios {
+    background: #d4890e;
+    }
+/* #104 (A7): la etiqueta es un boton (un enlace) que abre Balances en la
+   cuenta del cliente; conserva sus colores. */
+a.etiqueta_balance,
+a.etiqueta_balance:hover,
+a.etiqueta_balance:visited,
+a.etiqueta_balance:focus {
+    color: #fff !important;
+    cursor: pointer;
+    text-decoration: none;
+    }
+   
 /* Select2. */
 .select2-selection__rendered {
     font-size: 13px !important;
@@ -202,9 +238,15 @@ textarea, input[type="text"] {
 </style>
 <script language="javascript">
 var global_codigo_factura       = <?php echo (int)$codigo_factura_cliente; ?>;
+// #103 (punto 7): el consolidado del invoice, para el boton CERRAR.
+var global_consolidado_invoice  = <?php echo ($cab !== null) ? (int)$cab["CODIGOCONSOLIDADO"] : 0; ?>;
+var global_cerrando_invoice     = false;   // #103: CERRAR ya esta en marcha
 var global_codigo_usuario       = <?php echo (int)$_SESSION['s_codigo']; ?>;
 var flatpickr_shipdate          = null;
 var global_enviando_correo      = false;   // #082: mientras envia, el sobre no se puede volver a apretar
+var global_huella_alertas_correo = "";     // #098: las alertas que la persona vio en el dialogo del correo
+var global_alertas_cambiaron    = false;   // #098: el envio se detuvo porque las alertas cambiaron
+var global_transmitido          = <?php echo (int)$estado_balance["TRANSMITIDO"]; ?>;   // #083, #084: en el balance (se puede corregir)
 
 function messageBox(texto)
     {
@@ -224,7 +266,37 @@ function cargar_detalle()
         {
         $("#id_espera").hide();
         $("#id_detalle_invoice").html(data);
+        pintar_etiqueta_balance_invoice();
         });
+    }
+
+// #084: la etiqueta EN BALANCE se repinta con el dato que trae el detalle
+// (html_estado_balance_invoice_dsft): azul, naranja "con cambios" o nada.
+function pintar_etiqueta_balance_invoice()
+    {
+    var estado = $("#id_estado_balance_invoice");
+    if(estado.length == 0)
+        return;
+    global_transmitido = parseInt(estado.attr("data-transmitido")) || 0;
+    var etiqueta = $("#id_etiqueta_balance_invoice");
+    if(global_transmitido != 1)
+        {
+        etiqueta.hide();
+        $("#id_icono_balance_invoice").hide();
+        return;
+        }
+    etiqueta.text(estado.attr("data-texto"))
+        .attr("title", estado.attr("data-titulo"))
+        .toggleClass("etiqueta_balance_cambios", parseInt(estado.attr("data-cambios")) == 1)
+        .show();
+    // #104 (A7): la etiqueta abre Balances en la cuenta del cliente, y al lado
+    // va el icono de trazabilidad del balance.
+    var url = estado.attr("data-url") || "";
+    if(url != "")
+        etiqueta.attr("href", url);
+    else
+        etiqueta.removeAttr("href");
+    $("#id_icono_balance_invoice").show();
     }
 
 // ===== Edicion inline de celdas del grid =====
@@ -299,12 +371,46 @@ function guardar_cabecera(campo, valor)
         var resp = data.trim();
         if(resp.indexOf("ERROR:") === 0)
             messageBox(resp);
+        else if(global_transmitido == 1)
+            cargar_detalle(); // #084: el numero puede dejarlo "con cambios"
         });
     }
 
 // ===== Cobros =====
 // El dialog es un div estatico inicializado en document.ready (autoOpen:false).
 // Aqui solo se limpian los campos y se abre.
+// #103 (punto 7): boton CERRAR. Primero termina lo que este en edicion (al
+// quitarle el foco, la celda o el dato de cabecera se graba) y espera a que no
+// quede ningun pedido en curso. Despues cierra la pestana, que es como abre el
+// invoice la consola de Consolidados (window.open). Si la pestana no se puede
+// cerrar (se abrio escribiendo la direccion, o el navegador no lo permite), va
+// a la consola de Consolidados en el consolidado de este invoice.
+function cerrar_invoice()
+    {
+    // Una sola vez: el boton llama al apretar y al soltar (ver su comentario).
+    if(global_cerrando_invoice)
+        return;
+    global_cerrando_invoice = true;
+    if(document.activeElement && document.activeElement !== document.body && typeof document.activeElement.blur == "function")
+        document.activeElement.blur();
+    var intentos = 0;
+    var espera   = setInterval(function()
+        {
+        intentos++;
+        if($.active > 0 && intentos < 100)
+            return;
+        clearInterval(espera);
+        var destino = "consola_consolidado.php" + ((global_consolidado_invoice > 0) ? "?codigo=" + global_consolidado_invoice : "");
+        if(window.opener && !window.opener.closed)
+            window.close();
+        // Si la pestana sigue abierta, se navega.
+        setTimeout(function()
+            {
+            window.location.href = destino;
+            }, 300);
+        }, 100);
+    }
+
 function dialog_agregar_cobro()
     {
     $("#id_select_tipo_cobro").val("0").trigger("change");
@@ -318,7 +424,8 @@ function ejecutar_agregar_cobro()
     var monto = $("#id_monto_cobro").val();
     if(tipo == null || tipo == "" || tipo == "0")
         {
-        messageBox("Por favor seleccione un tipo de cobro");
+        // #097: al cerrar el aviso el foco vuelve al selector que faltaba.
+        aviso_campo_dsft("Por favor seleccione un tipo de cobro", "#id_select_tipo_cobro");
         return;
         }
     $("#id_espera").show();
@@ -387,8 +494,105 @@ function eliminar_cobro_fc(codigo_cobro)
     $("#id_dialog_confirma").dialog("open");
     }
 
+// ===== Alertas del invoice (#098) =====
+// Las mismas alertas del TRANSMITIR al balance y la diferencia con las fincas.
+// Vienen ocultas dentro del detalle (id_alertas_invoice), asi que estan al dia
+// con lo que se ve: {ALERTAS: [...], DIFERENCIA: [...], HUELLA}.
+function alertas_del_invoice()
+    {
+    var datos = null;
+    try
+        {
+        datos = JSON.parse($("#id_alertas_invoice").attr("data-alertas") || "");
+        }
+    catch(e)
+        {
+        datos = null;
+        }
+    if(!datos || !datos.ALERTAS)
+        datos = {ALERTAS: [], DIFERENCIA: [], HUELLA: ""};
+    return datos;
+    }
+
+// El bloque rojo con las alertas y, debajo, la diferencia con las fincas.
+// Todo escapado: son textos armados con datos de la base.
+function html_alertas_invoice(datos)
+    {
+    var html = "";
+    if(datos.ALERTAS.length > 0)
+        {
+        html += '<div class="bloque_alertas_invoice" style="margin: 0 0 8px; padding: 6px 10px; border: 1px solid #ef9a9a; background: #ffebee; color: #c62828; font-size: 12px;">';
+        html += '<strong>ALERTAS DEL CONSOLIDADO</strong><ul style="margin: 4px 0 0 18px; padding: 0;">';
+        for(var i=1; i<=datos.ALERTAS.length; i++)
+            html += '<li>' + escapar_html_dsft(datos.ALERTAS[i-1]) + '</li>';
+        html += '</ul></div>';
+        }
+    if(datos.DIFERENCIA.length > 0)
+        {
+        html += '<div class="bloque_diferencia_invoice" style="margin: 0 0 8px; padding: 6px 10px; border: 1px solid #ef9a9a; background: #ffebee; color: #c62828; font-size: 12px;">';
+        html += '<strong>DIFERENCIA CON LAS FINCAS</strong><ul style="margin: 4px 0 0 18px; padding: 0;">';
+        for(var j=1; j<=datos.DIFERENCIA.length; j++)
+            html += '<li>' + escapar_html_dsft(datos.DIFERENCIA[j-1]) + '</li>';
+        html += '</ul></div>';
+        }
+    return html;
+    }
+
+// Deja dicho en el servidor que la persona continuo con alertas (quien,
+// cuando, la accion y la lista: su evento de trazabilidad). Si las alertas ya
+// no son las que vio, se recarga el detalle y se le avisa.
+function avisar_continuar_con_alertas(accion, huella)
+    {
+    var obj_ajax = $.post("funciones_ajax.php?funcion=continuar_con_alertas_invoice_dsft", {codigo: global_codigo_factura, accion: accion, huella: huella}, function(data, status){;});
+    obj_ajax.success(function(data, status)
+        {
+        var datos = null;
+        try
+            {
+            datos = JSON.parse(data);
+            }
+        catch(e)
+            {
+            datos = null;
+            }
+        if(datos && parseInt(datos.CAMBIARON) == 1)
+            {
+            cargar_detalle();
+            messageBox("Las alertas del invoice cambiaron desde que se cargó esta pantalla: revise la franja de arriba.");
+            }
+        });
+    }
+
 // ===== Descarga Excel / PDF =====
+// #098: con alertas o con diferencia, antes sale un solo aviso con la lista y
+// CONTINUAR (CONTINUAR CON DIFERENCIA si la hay) o CANCELAR. Sin nada que
+// avisar, descarga directo como siempre.
 function descargar_invoice(formato)
+    {
+    var datos = alertas_del_invoice();
+    if(datos.ALERTAS.length == 0 && datos.DIFERENCIA.length == 0)
+        {
+        abrir_descarga_invoice(formato);
+        return;
+        }
+    var texto_boton = (datos.DIFERENCIA.length > 0) ? "CONTINUAR CON DIFERENCIA" : "CONTINUAR";
+    var html = html_alertas_invoice(datos)
+        + '<p style="margin: 0;">¿Generar el ' + (formato == "pdf" ? "PDF" : "Excel") + ' del invoice de todas formas?</p>';
+    $("#id_dialog_alertas_invoice").html(html)
+        .dialog("option", "buttons",
+            [
+            {text: texto_boton, class: 'cancelButton', click: function()
+                {
+                $(this).dialog("close");
+                abrir_descarga_invoice(formato);
+                avisar_continuar_con_alertas(formato == "pdf" ? "PDF" : "EXCEL", datos.HUELLA);
+                }},
+            {text: "CANCELAR", class: 'cancelButton', click: function() { $(this).dialog("close"); }}
+            ])
+        .dialog("open");
+    }
+
+function abrir_descarga_invoice(formato)
     {
     if(formato == "pdf")
         window.open("funciones_ajax.php?funcion=generar_pdf_factura_cliente_dsft&parametro1=" + global_codigo_factura, "_blank");
@@ -401,7 +605,12 @@ function descargar_invoice(formato)
 // Todo escapado: los correos y el asunto vienen de la base.
 function html_envio_correo_invoice(datos)
     {
-    var html = "";
+    // #098: arriba y en rojo, las alertas del TRANSMITIR y la diferencia con
+    // las fincas (si las hay).
+    // #107 (3): en el mismo recuadro, la alerta del peso que cambio despues del
+    // ultimo Excel o PDF (ALERTASPESO: la decide el servidor con la misma
+    // condicion del aviso "peso cambiado: generar de nuevo").
+    var html = html_alertas_invoice({ALERTAS: (datos.ALERTAS || []).concat(datos.ALERTASPESO || []), DIFERENCIA: datos.DIFERENCIA || []});
     if(parseInt(datos.MODOPRUEBA) == 1)
         html += '<p style="margin: 0 0 8px; color: #e65100; font-weight: bold;">MODO PRUEBA: se enviará solo a ' + escapar_html_dsft(datos.CORREOPRUEBA) + '</p>';
     for(var i=1; i<=datos.CORREOS.length; i++)
@@ -412,7 +621,19 @@ function html_envio_correo_invoice(datos)
             html += '<p style="margin: 0 0 6px; color: #c62828; font-size: 12px;">No son correos válidos y no se usan: ' + escapar_html_dsft(correo.DESCARTADOS.join(", ")) + '</p>';
         }
     html += '<p style="margin: 0 0 6px;"><strong>Asunto:</strong> ' + escapar_html_dsft(datos.ASUNTO) + '</p>';
-    html += '<p style="margin: 0 0 10px;"><strong>Archivo:</strong> ' + escapar_html_dsft(datos.ARCHIVO) + '</p>';
+    // #105 (parte 1): por que el asunto lleva "CORRECT / ".
+    if(parseInt(datos.CORRECCION) == 1)
+        html += '<p id="id_nota_correccion_correo" style="margin: -4px 0 6px; color: #8a4b00; font-size: 12px;">Sale como corrección: el invoice cambió desde el envío del ' + escapar_html_dsft(datos.ENVIOANTERIOR || "") + '.</p>';
+    // #098: los adjuntos que van a salir (el Excel y el PDF).
+    if(datos.ADJUNTOS && datos.ADJUNTOS.length > 0)
+        {
+        html += '<p style="margin: 0 0 2px;"><strong>Adjuntos (' + datos.ADJUNTOS.length + '):</strong></p><ul id="id_lista_adjuntos_correo" style="margin: 0 0 10px 18px; padding: 0;">';
+        for(var a=1; a<=datos.ADJUNTOS.length; a++)
+            html += '<li>' + escapar_html_dsft(datos.ADJUNTOS[a-1].NOMBRE) + (datos.ADJUNTOS[a-1].TAMANO ? ' <span style="color: #777;">(' + escapar_html_dsft(datos.ADJUNTOS[a-1].TAMANO) + ')</span>' : '') + '</li>';
+        html += '</ul>';
+        }
+    else
+        html += '<p style="margin: 0 0 10px;"><strong>Archivo:</strong> ' + escapar_html_dsft(datos.ARCHIVO) + '</p>';
     html += '<p style="margin: 0;">¿Enviar el invoice por correo?</p>';
     return html;
     }
@@ -444,7 +665,23 @@ function preparar_envio_invoice()
             messageBox(texto);
             return;
             }
-        $("#id_dialog_correo").html(html_envio_correo_invoice(datos)).dialog("open");
+        // #098: con alertas el envio no se bloquea, pero hay que pulsar
+        // ENVIAR CON ALERTAS a proposito; sin alertas, el SI / NO de siempre.
+        var con_alertas = ((datos.ALERTAS && datos.ALERTAS.length > 0) || (datos.DIFERENCIA && datos.DIFERENCIA.length > 0) || (datos.ALERTASPESO && datos.ALERTASPESO.length > 0));
+        global_huella_alertas_correo = datos.HUELLA || "";
+        var botones = con_alertas
+            ? [
+              {text: "ENVIAR CON ALERTAS", class: 'cancelButton', click: function() { $(this).dialog("close"); enviar_invoice_correo(); }},
+              {text: "CANCELAR", class: 'cancelButton', click: function() { $(this).dialog("close"); }}
+              ]
+            : [
+              {text: "SI", class: 'cancelButton', click: function() { $(this).dialog("close"); enviar_invoice_correo(); }},
+              {text: "NO", class: 'cancelButton', click: function() { $(this).dialog("close"); }}
+              ];
+        $("#id_dialog_correo").html((global_alertas_cambiaron ? '<p style="margin: 0 0 8px; color: #e65100;"><strong>Las alertas cambiaron mientras tanto: revíselas de nuevo.</strong></p>' : '') + html_envio_correo_invoice(datos))
+            .dialog("option", "buttons", botones)
+            .dialog("open");
+        global_alertas_cambiaron = false;
         });
     obj_ajax.error(function()
         {
@@ -461,7 +698,7 @@ function enviar_invoice_correo()
     var sobre = $("#id_enviar_invoice_correo");
     sobre.css({"opacity": "0.4", "cursor": "wait"});
     $("#id_espera").show();
-    var obj_ajax = $.post("funciones_ajax.php?funcion=enviar_invoice_correo_dsft", {codigo: global_codigo_factura}, function(data, status){;});
+    var obj_ajax = $.post("funciones_ajax.php?funcion=enviar_invoice_correo_dsft", {codigo: global_codigo_factura, huella: global_huella_alertas_correo}, function(data, status){;});
     obj_ajax.success(function(data, status)
         {
         global_enviando_correo = false;
@@ -478,6 +715,15 @@ function enviar_invoice_correo()
             }
         if(datos.TITULO)
             sobre.attr("title", datos.TITULO);
+        // #098: las alertas cambiaron entre el dialogo y el envio: no se
+        // envio nada y el dialogo se muestra otra vez con las de ahora.
+        if(parseInt(datos.CAMBIARON) == 1)
+            {
+            global_alertas_cambiaron = true;
+            cargar_detalle();
+            preparar_envio_invoice();
+            return;
+            }
         if(datos.ERROR)
             messageBox(escapar_html_dsft(datos.ERROR));
         else
@@ -506,7 +752,7 @@ $(document).ready(function()
     $("#id_dialog_correo").dialog(
         {
         modal: true,
-        width: 520,
+        width: 620,
         autoOpen: false,
         dialogClass: 'myTitleClass',
         buttons:
@@ -514,6 +760,15 @@ $(document).ready(function()
             {text: "SI", class: 'cancelButton', click: function() { $(this).dialog("close"); enviar_invoice_correo(); }},
             {text: "NO", class: 'cancelButton', click: function() { $(this).dialog("close"); }}
             ]
+        });
+    // #098: aviso de alertas antes de generar el Excel o el PDF.
+    $("#id_dialog_alertas_invoice").dialog(
+        {
+        modal: true,
+        width: 620,
+        autoOpen: false,
+        dialogClass: 'myTitleClass',
+        buttons: []
         });
     $(document).on("click", "#id_enviar_invoice_correo", function()
         {
@@ -544,6 +799,10 @@ $(document).ready(function()
         placeholder: "-- SELECCIONE TIPO COBRO --",
         dropdownParent: $("#id_dialog_agregar_cobro")
         });
+    // #097: la lista sale completa por encima del borde del dialogo, ancha,
+    // un renglon por opcion y con el foco en su buscador (lista_ancha_dsft,
+    // js_comun_dsft.js).
+    lista_ancha_dsft("#id_select_tipo_cobro");
 
     // SHIP DATE = fecha de vuelo del invoice (FECHAVUELO), la que muestran el
     // Excel y el PDF. FECHAINVOICE es la fecha de creacion y no se edita.
@@ -586,10 +845,22 @@ $(document).ready(function()
                 Phone: +593999135857, +59326010256
             </div>
             <div style="text-align:right;">
-                <a onclick="descargar_invoice('xlsx');" style="cursor:pointer; color:#2e7d32; font-size:20px; margin-right:8px;" title="Descargar Excel"><i class="icon-file-excel"></i></a>
-                <a onclick="descargar_invoice('pdf');" style="cursor:pointer; color:#88010e; font-size:20px;" title="Descargar PDF"><i class="icon-file-pdf"></i></a>
-                <a id="id_enviar_invoice_correo" style="cursor:pointer; color:#155a60; font-size:20px; margin-left:8px;" title="<?php echo htmlspecialchars($titulo_correo, ENT_QUOTES, 'UTF-8'); ?>"><i class="icon-mail"></i></a>
+                <!-- #103 (punto 7): CERRAR vuelve a Consolidados. Los cuatro iconos
+                     bajaron: van debajo de la linea roja (id_iconos_invoice). Responde
+                     ya al apretar el boton (onmousedown), ademas del clic: con una
+                     celda en edicion, apretar el boton la manda a grabar y sale la
+                     pantalla de espera; el clic ya no llegaba al boton y habia que
+                     pulsarlo dos veces. -->
+                <button type="button" id="id_boton_cerrar_invoice" class="button bg-darkRed bg-hover-red fg-white" onmousedown="if(event.button == 0) cerrar_invoice();" onclick="cerrar_invoice();" title="Cerrar el invoice y volver a Consolidados">CERRAR</button>
+                <div style="margin-top:6px;"><?php /* #104 (A7): la etiqueta es un enlace a Balances (pestana balances_dsft) y al lado va el icono de trazabilidad del balance. */ ?><a id="id_etiqueta_balance_invoice" class="etiqueta_balance<?php echo ((int)$estado_balance["CAMBIOS"] == 1) ? ' etiqueta_balance_cambios' : ''; ?>" target="balances_dsft"<?php echo ($estado_balance["URL"] != "") ? ' href="'.htmlspecialchars($estado_balance["URL"], ENT_QUOTES, 'UTF-8').'"' : ''; ?>
+                    title="<?php echo htmlspecialchars($estado_balance["TITULO"], ENT_QUOTES, 'UTF-8'); ?>"<?php echo ((int)$estado_balance["TRANSMITIDO"] == 1) ? '' : ' style="display:none;"'; ?>><?php echo htmlspecialchars($estado_balance["TEXTO"], ENT_QUOTES, 'UTF-8'); ?></a><?php echo html_icono_balance_documento_dsft("INVOICE", $codigo_factura_cliente, "id_icono_balance_invoice", (int)$estado_balance["TRANSMITIDO"] == 1); ?></div>
             </div>
+        </div>
+        <div id="id_iconos_invoice" style="text-align:right; margin:4px 0 2px;">
+            <a onclick="descargar_invoice('xlsx');" style="cursor:pointer; color:#2e7d32; font-size:20px; margin-right:8px;" title="Descargar Excel"><i class="icon-file-excel"></i></a>
+            <a onclick="descargar_invoice('pdf');" style="cursor:pointer; color:#88010e; font-size:20px;" title="Descargar PDF"><i class="icon-file-pdf"></i></a>
+            <a id="id_enviar_invoice_correo" style="cursor:pointer; color:#155a60; font-size:20px; margin-left:8px;" title="<?php echo htmlspecialchars($titulo_correo, ENT_QUOTES, 'UTF-8'); ?>"><i class="icon-mail"></i></a>
+            <a id="id_trazabilidad_invoice" class="icono_trazabilidad_dsft" data-elemento="INVOICE" data-codigo="<?php echo (int)$codigo_factura_cliente; ?>" style="cursor:pointer; font-size:20px; margin-left:8px;" title="Trazabilidad del invoice"><i class="icon-accessibility fg-teal"></i></a>
         </div>
 
         <div style="display:flex; gap:40px; flex-wrap:wrap; margin-top:6px;">
@@ -622,6 +893,8 @@ $(document).ready(function()
     <div id="dialog" title="Alerta"></div>
     <div id="id_dialog_confirma" title="Confirmar"></div>
     <div id="id_dialog_correo" title="Enviar por correo" style="display: none;"></div>
+    <!-- #098: alertas del invoice antes de generar el Excel o el PDF. -->
+    <div id="id_dialog_alertas_invoice" title="Alertas del invoice" style="display: none;"></div>
 
     <!-- Dialog "Agregar cobro" (estatico; el select se llena inline con PHP). -->
     <div id="id_dialog_agregar_cobro" style="display:none;">

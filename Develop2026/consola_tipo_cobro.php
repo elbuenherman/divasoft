@@ -1,8 +1,12 @@
 <?php
 include("variables_globales.php");
-include("funciones.php");
+include("funciones.php"); 
 include("valida_sesion.php");
- 
+// #093: ENTRADA A LA HOJA. Sin el permiso de esta hoja (62, el de la consola de proveedores) vuelve a
+// home.php, como las hojas de siempre. Antes solo se ocultaba en el menu.
+// Para volver atras: restaurar este archivo desde respaldos_093.
+verifica_permisos_url("consola_proveedores_dsft.php", $_SESSION['s_codigo']);
+   
 // CHEQUEO PERMISOS.
 $permiso[] = NULL;
 consulta_permisos($_SESSION['s_codigo'], $permiso);
@@ -18,6 +22,8 @@ $fecha_hora_hoy = date("Y-m-d H:i:s");
 <meta name="viewport" content="user-scalable=no, width=device-width, initial-scale=1.0">
 <title><?php echo $titulo_hoja;?> - Tipos de Cobro</title>
 <?php include("css_v4.php"); ?>
+<!-- #097: funciones comunes (avisos y confirmaciones siempre encima). -->
+<script src="js_comun_dsft.js?v=20270101"></script>
 <script language="javascript" src="controles_especiales.js"></script>
 <script type="text/javascript" src="js/jquery.mask.min.js"></script>
 <style>

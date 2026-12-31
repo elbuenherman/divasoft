@@ -2,6 +2,10 @@
 include("variables_globales.php");
 include("funciones.php"); 
 include("valida_sesion.php");
+// #093: ENTRADA A LA HOJA. Sin el permiso de esta hoja (59) vuelve a
+// home.php, como las hojas de siempre. Antes solo se ocultaba en el menu.
+// Para volver atras: restaurar este archivo desde respaldos_093.
+verifica_permisos_url("consola_gestion_correos_facturas.php", $_SESSION['s_codigo']);
 // CHEQUEO PERMISOS        
 $permiso[] = NULL;       
 consulta_permisos($_SESSION['s_codigo'], $permiso);
@@ -31,7 +35,7 @@ $titulo_hoja    = "DIVASOFT";
 <link href="css/select2.min.css" rel="stylesheet" />
 <script src="js/select2.min.js"></script>
 <!-- JS compartido: aviso breve y selector de guias (asignar y transferir). -->
-<script src="js_comun_dsft.js?v=20261212"></script>
+<script src="js_comun_dsft.js?v=20270101"></script>
 <style>
 body.metro {
     background-color: #edededff !important;
@@ -277,6 +281,11 @@ var flatpickr_rango_correos  = null;
 var global_ultima_recarga_opciones = 0;
 var global_ordenamiento = "FECHAHORA";
 var global_direccion = "DESC";
+// #096: valor de la opcion "(sin marcacion)" del selector MARCACION, y si la
+// proxima recarga del listado debe volver arriba (al cambiar el orden) en vez
+// de conservar la posicion.
+var global_valor_sin_marcacion = "__SIN_MARCACION__";
+var global_listado_volver_arriba = false;
 var global_intervalo_progreso = null;
 
 function messageBox(texto)
@@ -284,9 +293,12 @@ function messageBox(texto)
     $("#id_espera").hide();
     $("#dialog").html(texto);
     $("#dialog").dialog("open");
-    // Si ya habia otro dialogo abierto (el selector de guias), el aviso nace
-    // con un z-index menor y quedaria detras. moveToTop lo sube al frente.
-    $("#dialog").dialog("moveToTop");
+    // Si ya habia otro dialogo abierto (el selector de guias, el de elegir
+    // consolidado), el aviso quedaba detras: dienersoft_comun.css fija el mismo
+    // z-index a todos y moveToTop no le gana (#096). poner_dialogo_encima_dsft
+    // (js_comun_dsft.js) lo sube por encima del que este a la vista, igual que
+    // en la consola de consolidados.
+    poner_dialogo_encima_dsft("#dialog");
     }
 
 // ===== Filtro local por texto (maqueta: recorre los grupos de correo del grid) =====
@@ -299,6 +311,11 @@ function filtrar_listado_local()
     {
     var texto    = $("#id_busqueda_listado").val().toUpperCase();
     var solo_sin = $("#id_solo_sin_consolidado").is(":checked");
+    // #096: la marcacion elegida ("" = Todas). Deja solo las facturas de esa
+    // marcacion, cada una con la linea de su correo.
+    var marcacion = $("#id_marcacion_filtro").val();
+    if(marcacion == null)
+        marcacion = "";
 
     $("#id_listado_correos .grupo_correo").each(function()
         {
@@ -312,6 +329,8 @@ function filtrar_listado_local()
             var ocultar  = solo_sin
                         && (fila_adj.attr("data-asignado") == "1"
                          || fila_adj.attr("data-excluido") == "1");
+            if(!ocultar && marcacion != "")
+                ocultar = (marcacion_de_fila(fila_adj) != marcacion);
             if(ocultar)
                 {
                 fila_adj.hide();
@@ -327,21 +346,125 @@ function filtrar_listado_local()
         // quedarle al menos un adjunto visible (si no, se oculta tambien la fila
         // del correo, que vive en el mismo tbody).
         var coincide = (texto == "" || grupo.text().toUpperCase().indexOf(texto) > -1);
-        if(coincide && (!solo_sin || visibles > 0))
+        if(coincide && ((!solo_sin && marcacion == "") || visibles > 0))
             grupo.show();
         else
             grupo.hide();
         });
+    // #103 (punto 1): el pie cuenta lo que quedo a la vista.
+    actualizar_pie_correos();
+    }
+
+// #103 (punto 1): el pie de la lista. Sin filtros dice "Total: 8 correos
+// (rango)", que es lo que mando el servidor; con algun filtro activo (MARCACION,
+// el texto de BUSCAR o "Solo sin consolidado") dice "Mostrando 1 de 8 correos
+// (rango)", contando los correos que quedaron a la vista (un correo cuenta una
+// vez aunque su linea se repita por el orden).
+function actualizar_pie_correos()
+    {
+    var pie = $("#id_pie_correos");
+    if(pie.length == 0)
+        return;
+    var total     = parseInt(pie.attr("data-total"), 10) || 0;
+    var rango     = pie.attr("data-rango") || "";
+    var marcacion = $("#id_marcacion_filtro").val();
+    var filtrado  = ($("#id_busqueda_listado").val() != "" || $("#id_solo_sin_consolidado").is(":checked") || (marcacion != null && marcacion != ""));
+    if(!filtrado)
+        {
+        pie.text("Total: " + total + " correos (" + rango + ")");
+        return;
+        }
+    var vistos   = {};
+    var a_la_vista = 0;
+    $("#id_listado_correos .grupo_correo").each(function()
+        {
+        if($(this).css("display") == "none")
+            return;
+        var correo = $(this).attr("data-correo");
+        if(vistos[correo])
+            return;
+        vistos[correo] = true;
+        a_la_vista++;
+        });
+    pie.text("Mostrando " + a_la_vista + " de " + total + " correos (" + rango + ")");
+    }
+
+// #096: la marcacion de una fila de adjunto, tal como la usa el selector
+// MARCACION: null si la fila no es una factura procesada, el valor de
+// "(sin marcacion)" si la factura no tiene marcacion, y si no la marcacion en
+// mayusculas.
+function marcacion_de_fila(fila_adj)
+    {
+    if(fila_adj.attr("data-factura") != "1")
+        return null;
+    var marca = $.trim(fila_adj.attr("data-marca") || "").toUpperCase();
+    if(marca == "")
+        return global_valor_sin_marcacion;
+    return marca;
+    }
+
+// #096: arma el selector MARCACION con lo que ya esta cargado en la lista (sin
+// consultas): "Todas", cada marcacion en orden alfabetico con su cantidad de
+// facturas, y "(sin marcacion)" si hay facturas sin marcacion. Si la marcacion
+// elegida sigue existiendo, queda elegida; si no, vuelve a "Todas".
+function reconstruir_marcaciones()
+    {
+    var select  = $("#id_marcacion_filtro");
+    var elegida = select.val();
+    var conteo  = {};
+    var nombres = [];
+    var sin_marcacion = 0;
+    $("#id_listado_correos tr.fila_adjunto").each(function()
+        {
+        var marca = marcacion_de_fila($(this));
+        if(marca == null)
+            return;
+        if(marca == global_valor_sin_marcacion)
+            {
+            sin_marcacion++;
+            return;
+            }
+        if(!conteo.hasOwnProperty(marca))
+            {
+            conteo[marca] = 0;
+            nombres.push(marca);
+            }
+        conteo[marca]++;
+        });  
+    nombres.sort(function(a, b)
+        {
+        return a.localeCompare(b, "es", {sensitivity: "base"});
+        });
+
+    select.empty();
+    select.append($("<option></option>").attr("value", "").text("Todas"));
+    var total = nombres.length;
+    for(var i=1; i<=total; i++)
+        select.append($("<option></option>").attr("value", nombres[i-1]).text(nombres[i-1] + " (" + conteo[nombres[i-1]] + ")"));
+    if(sin_marcacion > 0)
+        select.append($("<option></option>").attr("value", global_valor_sin_marcacion).text("(sin marcación) (" + sin_marcacion + ")"));
+
+    var sigue = false;
+    select.find("option").each(function()
+        {
+        if($(this).attr("value") == elegida)
+            sigue = true;
+        });
+    select.val(sigue ? elegida : "");
+    // change.select2 refresca solo el widget, sin disparar el filtro otra vez.
+    select.trigger("change.select2");
     }
 
 // ===== Marca visualmente el correo seleccionado =====
+// #096: por data-correo, porque la linea de un correo puede repetirse cuando el
+// orden separa sus facturas (el id solo va en la primera).
 function marca_correo_seleccionado()
     {
     $("#id_listado_correos .grupo_correo").removeClass("grupo_correo_seleccionado");
     if(global_codigo_correo_seleccionado > 0)
-       $("#id_grupo_correo_"+global_codigo_correo_seleccionado).addClass("grupo_correo_seleccionado");
+       $("#id_listado_correos .grupo_correo[data-correo='"+global_codigo_correo_seleccionado+"']").addClass("grupo_correo_seleccionado");
     }
- 
+  
 // ===== Placeholder: cargar el detalle del correo en el formulario (siguiente fase) =====
 function devuelve_correo(codigo)
     {
@@ -349,11 +472,11 @@ function devuelve_correo(codigo)
     marca_correo_seleccionado();
     // TODO: AJAX a devuelve_correo para llenar el formulario
     }
-    
-// ===== Placeholder: trazabilidad del correo (siguiente fase) =====
+     
+// ===== Trazabilidad del correo (#099): la tablita comun de js_comun_dsft.js =====
 function muestra_trazabilidad_correo(codigo)
     {
-    messageBox("Trazabilidad del correo " + codigo + " - pendiente implementar");
+    abrir_trazabilidad_dsft("CORREO", codigo, "");
     }
 
 // ===== Placeholder: ver adjunto PDF/Excel completo (siguiente fase) =====
@@ -390,6 +513,57 @@ function ver_adjunto_pdf(codigo_adjunto, nombre_archivo)
     $("#id_dialog_pdf").html('<iframe src="ver_adjunto.php?codigo=' + parseInt(codigo_adjunto, 10) + '" style="width:100%; height:100%; border:none;"></iframe>');
     $("#id_dialog_pdf").dialog("open");
     }
+
+// #103 (punto 4): la factura "como la entendio la IA" (ver_factura_finca.php)
+// se abre en un dialogo grande de la misma hoja, dentro de un iframe (la hoja
+// es del mismo sitio y la consola ya muestra asi el PDF y el cuerpo del
+// correo). Un solo dialogo: abrir otra factura reemplaza el contenido. La hoja
+// sigue pidiendo sus permisos (#093): sin permiso, el marco muestra su aviso.
+function ver_factura_procesada(codigo, numero, finca)
+    {
+    codigo = parseInt(codigo, 10);
+    if(isNaN(codigo) || codigo <= 0)
+        return;
+    numero = $.trim(String(numero || ""));
+    finca  = $.trim(String(finca || ""));
+    var titulo  = "Factura " + ((numero != "") ? numero : codigo) + ((finca != "") ? " — " + finca : "");
+    var dialogo = $("#id_dialog_factura_procesada");
+    var direccion = "ver_factura_finca.php?codigo=" + codigo;
+    dialogo.dialog("option", "title", titulo);
+    dialogo.dialog("option", "width", Math.max(600, Math.round($(window).width() * 0.9)));
+    dialogo.dialog("option", "height", Math.max(400, Math.round($(window).height() * 0.85)));
+    dialogo.html('<div style="text-align:right; font-size:11px; padding:0 6px 4px;"><a id="id_enlace_factura_procesada" href="' + direccion + '" target="_blank" style="color:#88010e; text-decoration:underline;">Abrir en otra pestaña</a></div>'
+        + '<iframe id="id_marco_factura_procesada" src="' + direccion + '" style="width:100%; height:calc(100% - 24px); border:none;"></iframe>');
+    // Esc tambien cierra cuando el foco esta dentro del marco.
+    $("#id_marco_factura_procesada").on("load", function()
+        {
+        try
+            {
+            $(this.contentWindow.document).on("keydown", function(evento)
+                {
+                if((evento.which || evento.keyCode) == 27)
+                    dialogo.dialog("close");
+                });
+            }
+        catch(error)
+            {
+            }
+        });
+    dialogo.dialog("open");
+    }
+
+$(document).on("click", ".ver_factura_procesada_dsft", function(evento)
+    {
+    evento.preventDefault();
+    // Si el enlace esta dentro de un aviso ("Ver factura procesada"), el aviso se cierra.
+    var aviso = $(this).closest(".ui-dialog-content");
+    var codigo = $(this).attr("data-codigo");
+    var numero = $(this).attr("data-numero");
+    var finca  = $(this).attr("data-finca");
+    if(aviso.length > 0 && aviso.attr("id") != "id_dialog_factura_procesada")
+        aviso.dialog("close");
+    ver_factura_procesada(codigo, numero, finca);
+    });
 
 // ===== Placeholder: grabar (siguiente fase) =====
 function grabar_correo()
@@ -432,7 +606,7 @@ function extraer_correos()
                 {
                 text: "SI",
                 class: 'cancelButton',
-                click: function()
+                click: function() 
                     {
                     $(this).dialog("close");
                     ejecutar_extraccion_correos(rango[0], rango[1]);
@@ -626,7 +800,8 @@ function asignar_consolidado(codigo_factura)
     var cod_consolidado = $("#id_consolidado_filtro").val();
     if(!cod_consolidado || cod_consolidado == "0")
         {
-        messageBox("Primero seleccione un consolidado en la barra superior.");
+        // #096: sin consolidado elegido arriba se elige aqui mismo.
+        elegir_consolidado_para_factura(codigo_factura);
         return;
         }
     var texto_consolidado = $("#id_consolidado_filtro option:selected").text();
@@ -662,6 +837,111 @@ function asignar_consolidado(codigo_factura)
                 },
                 {
                 text: "Cancelar",
+                click: function() { $(this).dialog("close"); }
+                }
+            ]
+        });
+    }
+
+// #096 c1: arma en select_destino las mismas opciones de select_origen, cada
+// una SOLO con su valor y su texto. No se copia el HTML del otro selector:
+// Select2 deja en cada opcion un atributo data-select2-id (la llave de sus
+// datos internos) y, copiado, la opcion del destino quedaba atada a la del
+// origen: al elegirla se marcaba la del origen.
+// PARA VOLVER ATRAS: restaurar este archivo desde respaldos_096c1/.
+function copiar_opciones_select(select_origen, select_destino)
+    {
+    var opciones = select_origen.find("option");
+    var total    = opciones.length;
+    select_destino.empty();
+    for(var i=1; i<=total; i++)
+        {
+        var opcion = opciones.eq(i-1);
+        select_destino.append($("<option></option>").attr("value", opcion.attr("value")).text(opcion.text()));
+        }
+    }
+
+// #096: dialogo para elegir el consolidado cuando no hay uno elegido en la
+// barra. Es la misma lista del selector de la barra (mismos valores y textos,
+// armados de nuevo: #096 c1), con buscador. Al aceptar asigna la factura y
+// deja ese consolidado elegido en la barra, para las siguientes facturas.
+function elegir_consolidado_para_factura(codigo_factura)
+    {
+    var dialogo = $("#id_dialog_elegir_consolidado");
+    var select  = $("#id_consolidado_elegir");
+    if(select.hasClass("select2-hidden-accessible"))
+        select.select2("destroy");
+    copiar_opciones_select($("#id_consolidado_filtro"), select);
+    select.val("0");
+    $("#id_factura_elegir_consolidado").text(codigo_factura);
+
+    dialogo.dialog(
+        {
+        modal: true,
+        width: 520,
+        dialogClass: 'myTitleClass',
+        open: function()
+            {
+            select.select2(
+                {
+                width: '100%',
+                minimumResultsForSearch: 0,
+                placeholder: '-- Consolidado --',
+                dropdownParent: dialogo.closest(".ui-dialog")
+                });
+            // #097: lista ancha y sin recortar por el borde del dialogo.
+            lista_ancha_dsft(select);
+            },
+        close: function()
+            {
+            if(select.hasClass("select2-hidden-accessible"))
+                select.select2("close");
+            },
+        buttons:
+            [
+                {
+                text: "ASIGNAR",
+                class: 'cancelButton',
+                click: function()
+                    {
+                    var cod_consolidado = select.val();
+                    if(!cod_consolidado || cod_consolidado == "0")
+                        {
+                        // #097: al cerrar el aviso el foco vuelve al selector.
+                        aviso_campo_dsft("Seleccione un consolidado.", select);
+                        return;
+                        }
+                    $(this).dialog("close");
+                    $("#id_espera").show();
+                    var url = "funciones_ajax.php?funcion=asignar_factura_consolidado_dsft"
+                        + "&parametro1=" + codigo_factura
+                        + "&parametro2=" + cod_consolidado;
+                    var obj_ajax = $.get(url, function(data, status){;});
+                    obj_ajax.success(function(data, status)
+                        {
+                        $("#id_espera").hide();
+                        if(data == "OK")
+                            {
+                            // El selector de la barra queda en ese consolidado.
+                            var select_barra = $("#id_consolidado_filtro");
+                            if(select_barra.find("option[value='" + cod_consolidado + "']").length > 0)
+                                select_barra.val(cod_consolidado).trigger("change.select2");
+                            actualiza_listado();
+                            }
+                        else
+                            {
+                            messageBox(data);
+                            }
+                        });
+                    obj_ajax.fail(function()
+                        {
+                        $("#id_espera").hide();
+                        messageBox("No se pudo asignar la factura. Intente de nuevo.");
+                        });
+                    }
+                },
+                {
+                text: "CANCELAR",
                 click: function() { $(this).dialog("close"); }
                 }
             ]
@@ -788,9 +1068,10 @@ function ejecutar_procesamiento_factura(codigo_adjunto, nombre_archivo)
                     $("#id_espera").hide();
                     var msg = escapar_html_dsft(p.mensaje || "Procesamiento completado");
                     if(p.codigo_factura > 0)
-                        msg += '<br><a href="ver_factura_finca.php?codigo='
-                             + p.codigo_factura
-                             + '" target="_blank" style="color:#88010e; font-weight:bold;">Ver factura procesada</a>';
+                        // #103 (punto 4): abre el dialogo de la misma hoja, no otra pestana.
+                        msg += '<br><a class="ver_factura_procesada_dsft" data-codigo="'
+                             + parseInt(p.codigo_factura, 10)
+                             + '" data-numero="" data-finca="" style="color:#88010e; font-weight:bold; cursor:pointer; text-decoration:underline;">Ver factura procesada</a>';
                     messageBox(msg);
                     actualiza_listado();
                     }
@@ -842,6 +1123,8 @@ function ordenar_por(campo)
         global_ordenamiento = campo;
         global_direccion = "ASC";
         }
+    // #096: con otro orden la lista se muestra desde arriba.
+    global_listado_volver_arriba = true;
     actualiza_listado();
     }
 
@@ -868,17 +1151,26 @@ function actualiza_listado(callback_post)
     obj_ajax.success(function(data, status)
         {
         $("#id_espera").hide();
+        // #096: la lista no pierde la posicion al refrescar (salvo al
+        // cambiar el orden, que vuelve arriba).
+        var posicion = global_listado_volver_arriba ? 0 : $("#id_listado_correos").scrollTop();
+        global_listado_volver_arriba = false;
         $("#id_listado_correos").html(data);
+        // #096: el selector MARCACION se rearma con lo que llego.
+        reconstruir_marcaciones();
         // Reaplicar el filtro de texto si el usuario tenia algo escrito,
         // asi un actualiza_listado() disparado tras procesar/extraer no
         // tira el estado del buscador.
         filtrar_listado_local();
+        marca_correo_seleccionado();
+        $("#id_listado_correos").scrollTop(posicion);
         if(typeof callback_post === "function")
             callback_post();
         });
     obj_ajax.fail(function(jqXHR, textStatus, errorThrown)
         {
         $("#id_espera").hide();
+        global_listado_volver_arriba = false;
         var msg = "Error al actualizar listado:\n";
         msg += "Estado: " + textStatus + "\n";
         msg += "HTTP: " + jqXHR.status + "\n";
@@ -926,6 +1218,17 @@ $(document).ready(function()
         autoOpen: false, modal: true, width: 600, height: 800, resizable: true,
         dialogClass: 'myTitleClass',
         buttons: [{text: "Cerrar", class: 'cancelButton', click: function() {$(this).dialog("close");}}]
+        });
+    // #103 (punto 4): la factura procesada, en un dialogo grande de la misma hoja.
+    $("#id_dialog_factura_procesada").dialog(
+        {
+        autoOpen: false, modal: true, width: 900, height: 600, resizable: true,
+        dialogClass: 'myTitleClass',
+        buttons: [{text: "CERRAR", class: 'cancelButton', click: function() {$(this).dialog("close");}}],
+        close: function()
+            {
+            $(this).empty();
+            }
         });
 
     // Tooltip de jQuery UI para las celdas DE / PARA (delegado, sirve para el listado cargado por AJAX)
@@ -1000,6 +1303,19 @@ $(document).ready(function()
         placeholder: '-- Consolidado --'
         });
 
+    // #096: selector MARCACION, con buscador. Se llena en reconstruir_marcaciones().
+    $('#id_marcacion_filtro').select2(
+        {
+        width: '210px',
+        minimumResultsForSearch: 0
+        });
+    // #097: lista ancha (lista_ancha_dsft, js_comun_dsft.js).
+    lista_ancha_dsft("#id_marcacion_filtro");
+    $('#id_marcacion_filtro').on("change", function()
+        {
+        filtrar_listado_local();
+        });
+
     boton_nuevo();
 
     // Al volver a esta pestana (por ejemplo despues de crear un consolidado
@@ -1047,7 +1363,7 @@ $(document).ready(function()
 
             <!-- Barra de controles: calendario + rango + ACTUALIZAR + EXTRAER + consolidado + buscar -->
             <div style="padding: 6px 10px; border-bottom: 1px solid #e0e0e0; background: #f9f9f9;">
-                <div style="display: flex; flex-direction: row; align-items: center; flex-wrap: nowrap; gap: 8px;">
+                <div style="display: flex; flex-direction: row; align-items: center; flex-wrap: wrap; gap: 8px;">
                     <i class="icon-calendar" style="color:#88010e; font-size:16px;" title="Rango de fechas (filtra el listado y se usa al EXTRAER)"></i>
                     <input type="text" id="id_rango_filtro" autocomplete="off"
                         style="width:170px; font-size:13px; padding:5px 6px; border:1px solid #c0c0c0; border-radius:2px; height:30px; box-sizing:border-box;"
@@ -1066,6 +1382,15 @@ $(document).ready(function()
                     <i class="icon-search" style="color:#88010e; font-size:14px; margin-left:6px;"></i>
                     <input type="text" id="id_busqueda_listado" autocomplete="off" class="input_pequeno"
                         style="width:200px; flex: 0 0 200px;" placeholder="Buscar..." onkeyup="filtrar_listado_local();" />
+                    <!-- #096: marcaciones de las facturas cargadas (reconstruir_marcaciones).
+                         La etiqueta y el selector van juntos: si la barra no entra en una
+                         linea (pantallas angostas), bajan los dos a la segunda. -->
+                    <div style="display: flex; flex-direction: row; align-items: center; flex-wrap: nowrap; gap: 8px; margin-left:6px;">
+                        <span style="font-size:12px; white-space:nowrap;"><strong>MARCACIÓN</strong></span>
+                        <select id="id_marcacion_filtro" style="width:210px;" title="Muestra solo las facturas de una marcación">
+                            <option value="">Todas</option>
+                        </select>
+                    </div>
                     <label style="font-size:12px; white-space:nowrap; cursor:pointer; margin-left:6px;"
                         title="Oculta los adjuntos ya asignados a un consolidado y los packing/statement">
                         <input type="checkbox" id="id_solo_sin_consolidado" onchange="filtrar_listado_local();"
@@ -1234,8 +1559,17 @@ $(document).ready(function()
     <!-- DIALOGOS -->
     <div id="dialog" title="Alerta"></div>
     <div id="id_dialog_cuerpo" title=""></div>
+    <!-- #103 (punto 4): la factura procesada (ver_factura_finca.php) en la misma hoja. -->
+    <div id="id_dialog_factura_procesada" title="" style="display:none;"></div>
     <div id="id_dialog_pdf" title=""></div>
     <div id="id_dialog_confirma_factura" title="Confirmar"></div>
+    <!-- #096: elegir el consolidado al asignar sin uno elegido en la barra. -->
+    <div id="id_dialog_elegir_consolidado" title="Elegir consolidado" style="display:none;">
+        <p>Asignar factura <strong><span id="id_factura_elegir_consolidado"></span></strong> al consolidado:</p>
+        <select id="id_consolidado_elegir" style="width:100%;">
+            <option value="0">-- Consolidado --</option>
+        </select>
+    </div>
     <div id="id_dialog_selector_guias" title="Guías"></div>
     <div id="id_espera"><strong><i class="icon-clock fg-white"></i></strong></div>
     <div id="id_progreso_extraccion" style="position:fixed; z-index:1001; top:50%; left:50%; transform:translate(-50%,-50%); background:rgba(255,255,255,0.95); padding:20px 30px; border-radius:8px; border:2px solid #88010e; font-size:14px; font-weight:bold; color:#88010e; display:none; text-align:center; min-width:280px;"></div>

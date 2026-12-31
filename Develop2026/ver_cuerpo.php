@@ -9,7 +9,7 @@ require(__DIR__."/sesion_requerida_dsft.php");
 // (<base target="_blank">), y esa pestana ya no queda aislada. Las imagenes
 // externas del correo dejan de cargarse. Va antes de cualquier salida.
 header("Content-Security-Policy: sandbox allow-popups allow-popups-to-escape-sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:");
-
+ 
 // ============================================================================
 //  ver_cuerpo.php
 //  Muestra el cuerpo de un correo de correo_facturas_fincas (cabecera + iframe).
@@ -21,6 +21,14 @@ include("variables_globales.php");
 // variables_globales.php solo define $link = NULL; abrir la conexion aqui.
 $link = mysqli_connect($ip_bd, $usuario_bd, $password_bd, $instancia_bd);
 mysqli_query($link, "SET CHARACTER SET utf8");
+
+// #093: PERMISO. Los visores de correos y de consolidados aceptan cualquiera
+// de los dos permisos: el de correos / facturas (59) o el de consolidados
+// (60). Sin ninguno responde 403 "No tiene permiso para ver esta hoja." y
+// corta. funciones_v2.php no ejecuta nada al incluirse: solo trae la funcion.
+// Para volver atras: restaurar este archivo desde respaldos_093.
+require_once(__DIR__."/funciones_v2.php");
+exige_permiso_hoja_dsft(array("consola_consolidado.php", "consola_gestion_correos_facturas.php"));
 
 if(!isset($_GET['codigo']) || !ctype_digit((string)$_GET['codigo']))
     {

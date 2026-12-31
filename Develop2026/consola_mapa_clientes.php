@@ -1,7 +1,11 @@
 <?php 
 include("variables_globales.php");
-include("funciones.php");
+include("funciones.php");    
 include("valida_sesion.php");
+// #093: ENTRADA A LA HOJA. Sin el permiso de esta hoja (61, el de la consola de clientes) vuelve a
+// home.php, como las hojas de siempre. Antes solo se ocultaba en el menu.
+// Para volver atras: restaurar este archivo desde respaldos_093.
+verifica_permisos_url("consola_clientes_dsft.php", $_SESSION['s_codigo']);
 // CHEQUEO PERMISOS
 $permiso[] = NULL;
 consulta_permisos($_SESSION['s_codigo'], $permiso);
@@ -19,7 +23,7 @@ $usuario_web = $_SESSION['s_codigo'];
 <!-- Select2 -->
 <link href="css/select2.min.css" rel="stylesheet" />
 <script src="js/select2.min.js"></script>
-<script src="js_comun_dsft.js?v=20261212"></script>
+<script src="js_comun_dsft.js?v=20270101"></script>
 <style>
 body.metro {
     background-color: #edededff !important;
@@ -84,12 +88,32 @@ textarea, input[type="text"] {
     gap: 10px 14px;
     font-size: 12px;
     }
-.barra_filtros_mapa label {
+.barra_filtros_mapa label,
+.barra_filtros_mapa .rotulo_filtro_mapa {
     display: flex;
     align-items: center;
     gap: 6px;
     margin: 0;
     font-size: 12px;
+    }
+/* #104 (A10): el <select> nativo de un selector no se ve ni recibe clics nunca
+   (ni antes de que el ready lo convierta a Select2): solo guarda el lugar del
+   Select2, con su mismo ancho y alto, para que la barra no salte. */
+.barra_filtros_mapa select {
+    visibility: hidden;
+    width: 190px;
+    height: 28px;
+    box-sizing: border-box;
+    margin: 0;
+    }
+.barra_filtros_mapa select#id_cliente_mental_mapa {
+    width: 260px;
+    }
+/* #107 (5): letra un poco mas pequena en los selectores CLIENTE y TRUCK. La
+   lista desplegable, mas ancha que el control y con su letra, va con
+   lista_ancha_dsft() (js_comun_dsft.js), como en las demas consolas. */
+.barra_filtros_mapa .select2-container .select2-selection__rendered {
+    font-size: 11px;
     }
 .barra_filtros_mapa input[type="text"] {
     width: 220px;
@@ -1440,6 +1464,9 @@ $(document).ready(function()
         minimumResultsForSearch: 3,
         placeholder: "-- SELECCIONE CLIENTE --"
         });
+    // #107 (5): la lista desplegable mas ancha que el control (toma el ancho del
+    // nombre mas largo) y con letra de 12 px, igual que en las demas consolas.
+    lista_ancha_dsft("#id_filtro_cliente_mapa, #id_filtro_truck_mapa, #id_cliente_mental_mapa");
 
     // Filtros del mapa completo.
     $("#id_buscar_mapa").on("input", function()
@@ -1528,8 +1555,11 @@ $(document).ready(function()
                 <h1 class="titulo_mapa"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#88010e" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="12" r="3"></circle><circle cx="19" cy="5" r="3"></circle><circle cx="19" cy="19" r="3"></circle><path d="M8 12h4m0 0 4-5m-4 5 4 5"></path></svg>MAPA DE CLIENTES, MARCACIONES Y TRUCKS</h1>
                 <div class="barra_filtros_mapa">
                     <label>BUSCAR:<input type="text" id="id_buscar_mapa" placeholder="Cliente, marcación o truck" autocomplete="off" /></label>
-                    <label>CLIENTE:<select id="id_filtro_cliente_mapa"><option value="0">Todos</option></select></label>
-                    <label>TRUCK:<select id="id_filtro_truck_mapa"><option value="0">Todos</option></select></label>
+                    <!-- #104 (A10): rotulo en un span, no en un label. Dentro de un label, el clic
+                         sobre el Select2 volvia como clic al <select> nativo oculto y el navegador
+                         abria un instante su lista nativa. -->
+                    <span class="rotulo_filtro_mapa">CLIENTE:<select id="id_filtro_cliente_mapa" aria-label="Cliente"><option value="0">Todos</option></select></span>
+                    <span class="rotulo_filtro_mapa">TRUCK:<select id="id_filtro_truck_mapa" aria-label="Truck"><option value="0">Todos</option></select></span>
                     <label><input type="checkbox" id="id_ver_inactivos_mapa" checked style="accent-color: #9a1616; width: 15px; height: 15px;" />Ver inactivos</label>
                     <div id="id_chips_mapa" class="chips_mapa"></div>
                 </div>
@@ -1562,7 +1592,7 @@ $(document).ready(function()
                 <h1 class="titulo_mapa"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#88010e" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle><circle cx="4" cy="5" r="2"></circle><circle cx="20" cy="5" r="2"></circle><circle cx="4" cy="19" r="2"></circle><circle cx="20" cy="19" r="2"></circle><path d="M6 6.5 9.6 10M18 6.5 14.4 10M6 17.5 9.6 14M18 17.5 14.4 14"></path></svg>MAPA MENTAL DEL CLIENTE</h1>
                 <div class="barra_filtros_mapa">
                     <a href="consola_mapa_clientes.php" id="id_volver_mapa" style="font-weight: 600; text-decoration: none;">&larr; Volver al mapa completo</a>
-                    <label>CLIENTE:<select id="id_cliente_mental_mapa"></select></label>
+                    <span class="rotulo_filtro_mapa">CLIENTE:<select id="id_cliente_mental_mapa" aria-label="Cliente"></select></span>
                     <div id="id_chips_mental_mapa" class="chips_mapa"></div>
                 </div>
             </section>
