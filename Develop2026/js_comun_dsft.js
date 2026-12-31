@@ -1,6 +1,6 @@
 // ============================================================================
 //  js_comun_dsft.js  -  JS compartido por las consolas (estilo v3).
-//       
+//        
 //  Vive aca lo que usan VARIAS pantallas: el aviso breve, el selector de guias
 //  (asignar y transferir) y la ayuda del boton "?", para no duplicarlo en cada
 //  consola.
@@ -958,3 +958,23 @@ $(document).on("click", ".icono_trazabilidad_dsft", function(evento) {
     evento.stopPropagation();
     abrir_trazabilidad_dsft($(this).attr("data-elemento"), $(this).attr("data-codigo"), $(this).attr("data-clase"));
 });
+
+// =====================================================================
+// #108: FORMATO UNICO DE LOS NUMEROS
+// =====================================================================
+// Todo numero que las consolas muestran sale sin separador de miles y con
+// punto decimal: 1250.50, 18550, 700.00 (igual que numero_dsft en el
+// servidor). decimales es la cantidad de decimales del dato (2 si no se
+// indica; 0 para los enteros). Lo que no es un numero sale como 0.
+function formato_numero_dsft(valor, decimales) {
+    var numero = parseFloat(valor);
+    if (isNaN(numero)) {
+        numero = 0;
+    }
+    decimales = parseInt(decimales, 10);
+    if (isNaN(decimales) || decimales < 0) {
+        decimales = 2;
+    }
+    // El mismo redondeo que tenian las consolas (toLocaleString), sin agrupar.
+    return numero.toLocaleString("en-US", { minimumFractionDigits: decimales, maximumFractionDigits: decimales, useGrouping: false });
+}

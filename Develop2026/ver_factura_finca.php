@@ -1,4 +1,4 @@
-<?php
+<?php 
 // Sesion obligatoria: sin sesion responde 401 "Sesion expirada" (no redirige:
 // se abre en iframes y pestanas nuevas). Ver sesion_requerida_dsft.php.
 require(__DIR__."/sesion_requerida_dsft.php");
@@ -207,7 +207,7 @@ for($g=0; $g<$num_grupos; $g++)
         $largo_linea  = isset($L["LARGO"])       ? (int)$L["LARGO"]       : 0;
         $tallos_total = isset($L["TALLOSTOTAL"]) ? (int)$L["TALLOSTOTAL"] : 0;
         $st_price     = formato_st_price(isset($L["PRECIOUNITARIO"]) ? $L["PRECIOUNITARIO"] : 0);
-        $total_line   = number_format(isset($L["PRECIOTOTAL"]) ? (float)$L["PRECIOTOTAL"] : 0, 2, '.', ',');
+        $total_line   = numero_dsft(isset($L["PRECIOTOTAL"]) ? (float)$L["PRECIOTOTAL"] : 0, 2);
         $alerta_line  = isset($L["ALERTA"])      ? (string)$L["ALERTA"]   : "";
 
         echo '<tr>';
@@ -235,8 +235,8 @@ for($g=0; $g<$num_grupos; $g++)
 
 // Pie con totales para verificacion visual.
 echo '<table class="totales">';
-echo '<tr><td>SUBTOTAL (suma detalle):</td><td class="num">'.number_format($suma_subtotal, 2, '.', ',').'</td></tr>';
-echo '<tr><td>TOTAL CABECERA:</td><td class="num">'.number_format((float)$cabecera["TOTAL"], 2, '.', ',').'</td></tr>';
+echo '<tr><td>SUBTOTAL (suma detalle):</td><td class="num">'.numero_dsft($suma_subtotal, 2).'</td></tr>';
+echo '<tr><td>TOTAL CABECERA:</td><td class="num">'.numero_dsft((float)$cabecera["TOTAL"], 2).'</td></tr>';
 echo '</table>';
 
 echo '</body></html>';

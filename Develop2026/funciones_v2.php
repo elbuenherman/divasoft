@@ -1960,6 +1960,10 @@ function asignar_factura_consolidado_base_dsft($codigo_factura, $codigo_consolid
     $bloqueo = bloqueo_balance_dsft("FACTURAFINCA", $codigo_factura);
     if($bloqueo != "")
         return $bloqueo;
+    // #108 (2.2): a un consolidado inactivo no se le asignan facturas (pudo
+    // inactivarse desde otra pestana con este selector ya cargado).
+    if(consolidado_inactivo_dsft($codigo_consolidado) == 1)
+        return "El consolidado ".$codigo_consolidado." está inactivo";
     $sql = "UPDATE factura_finca SET CODIGOCONSOLIDADO = ".$codigo_consolidado."
         WHERE CODIGO = ".$codigo_factura;
     $r = mysqli_query($link, $sql);
@@ -2047,6 +2051,9 @@ function opciones_consolidado_filtro_dsft($fecha_desde = "", $fecha_hasta = "")
     {
     global $link;
     mysqli_report(MYSQLI_REPORT_OFF);
+    // #108 (2.2): aqui se elige a que consolidado ASIGNAR una factura: solo
+    // salen los activos (ESTADO = 1). Los inactivos siguen en el listado de
+    // consolidados y las facturas que ya tienen siguen mostrando el suyo.
 
     // "Hoy" de Ecuador para el criterio de fecha futura: el mismo del rango por
     // defecto (su HASTA). Va a la consulta como fecha literal; no se usa
@@ -2073,7 +2080,7 @@ function opciones_consolidado_filtro_dsft($fecha_desde = "", $fecha_hasta = "")
             WHERE gc.CODIGOCONSOLIDADO = c.CODIGO) AS GUIAS
         FROM consolidado c
         LEFT JOIN marcacion m ON c.CODIGOMARCACION = m.CODIGO
-        WHERE c.ESTADO >= 0
+        WHERE c.ESTADO = 1
           AND (   (c.FECHACONSOLIDADO >= '".$fecha_desde."' AND c.FECHACONSOLIDADO <= '".$fecha_hasta."')
                OR c.FECHACONSOLIDADO > '".$fecha_hoy."'
                OR c.FECHACONSOLIDADO IS NULL )
@@ -2512,7 +2519,7 @@ function fila_adjunto_lista_correos_dsft($adj, $adjuntos_procesados, $consolidad
         $adj_visor_template = '<a target="_blank" href="ver_adjunto.php?codigo='.$adj_codigo.'" title="VISOR_TITLE"><i class="icon-file" style="color:#666; background:#fff;"></i></a>';
         $adj_nombre_link = '<a target="_blank" href="ver_adjunto.php?codigo='.$adj_codigo.'" title="'.$adj_nombre.'" style="color:#003366; text-decoration:underline; cursor:pointer;">'.$adj_nombre.'</a>';
         } 
-    $adj_tamano = number_format(((float)$adj['TAMANOBYTES']) / 1024, 1) . ' KB';
+    $adj_tamano = numero_dsft(((float)$adj['TAMANOBYTES']) / 1024, 1) . ' KB';
 
     // Determinar las celdas de FINCA/CONS/TAMANO segun si esta procesado.
     // Cuando ya esta procesado, mostrar datos de factura_finca; sino,
@@ -4724,20 +4731,18 @@ function lista_consolidados_dsft($campo_orden = "FECHACONSOLIDADO", $direccion_o
         $marca   = htmlspecialchars((string)(isset($arreglo[$i]['NOMBREMARCACION']) ? $arreglo[$i]['NOMBREMARCACION'] : ''), ENT_QUOTES, 'UTF-8');
         $cliente = htmlspecialchars((string)(isset($arreglo[$i]['NOMBRECLIENTE']) ? $arreglo[$i]['NOMBRECLIENTE'] : ''), ENT_QUOTES, 'UTF-8');
         $estado_n = (int)$arreglo[$i]['ESTADO'];
-        if($estado_n == 1)
-            $estado_label = '<span style="color: #2e7d32; font-weight: bold;">ACT</span>';
-        else
-            $estado_label = '<span style="color: #888;">INA</span>';
+        // #108 (2.2): ACT / INA se cambia con un clic (html_estado_consolidado_dsft).
+        $estado_label = html_estado_consolidado_dsft($codigo, $estado_n, isset($arreglo[$i]['FECHACONSOLIDADO']) ? $arreglo[$i]['FECHACONSOLIDADO'] : '');
 
         // Clic en cualquier parte de la fila abre el consolidado. Los iconos de
         // OPC son <a> y hacen lo suyo: clic_fila_consolidado() los deja pasar.
-        $html .= '<tr class="grupo_consolidado" id="id_grupo_consolidado_'.$codigo.'" onclick="clic_fila_consolidado(event, '.$codigo.');">';
+        $html .= '<tr class="grupo_consolidado'.(($estado_n == 1) ? '' : ' consolidado_inactivo').'" id="id_grupo_consolidado_'.$codigo.'" onclick="clic_fila_consolidado(event, '.$codigo.');">';
         $html .= '<td class="td_centro">'.$codigo.'</td>';
         $html .= '<td class="td_centro td_fec">'.$fecha.'</td>';
         $html .= '<td title="'.$guia.'"><strong>'.$guia.'</strong></td>';
         $html .= '<td title="'.$marca.'">'.$marca.'</td>';
         $html .= '<td title="'.$cliente.'">'.$cliente.'</td>';
-        $html .= '<td class="td_centro">'.$estado_label.'</td>';
+        $html .= '<td class="td_centro" id="id_estado_listado_'.$codigo.'">'.$estado_label.'</td>';
         // Pendientes: una celda por letra (P, F, E, G), con id para que la
         // consola las refresque despues de cada cambio en el detalle sin
         // recargar el listado. La clase td_pend las deja fuera del buscador.
@@ -5698,9 +5703,11 @@ function detalle_consolidado_dsft($codigo_consolidado)
         $html .= '</span>';
 
         // Grupo de la derecha: las nueve casillas.
-        $casilla_abre   = '<span class="casilla_icono_factura" style="display:inline-flex; align-items:center; justify-content:center; width:27px; height:18px; flex-shrink:0;">';
+        // #108 (2.1): iconos de 20 px (antes 17) en casillas de 32 px (antes 27); el
+        // alto de la casilla sigue en 18 px, asi la fila mide lo mismo.
+        $casilla_abre   = '<span class="casilla_icono_factura" style="display:inline-flex; align-items:center; justify-content:center; width:32px; height:18px; flex-shrink:0;">';
         $casilla_cierra = '</span>';
-        $html .= '<span class="iconos_factura_derecha" style="display:flex; align-items:center; flex-shrink:0; margin-left:auto; padding-left:10px; font-size:17px; line-height:18px;">';
+        $html .= '<span class="iconos_factura_derecha" style="display:flex; align-items:center; flex-shrink:0; margin-left:auto; padding-left:10px; font-size:20px; line-height:18px;">';
         // 1. PDF (solo si el adjunto es un PDF).
         $html .= $casilla_abre;
         if($es_pdf && $codigo_adj > 0)
@@ -5881,25 +5888,25 @@ function render_totales_factura_dsft($codigo_ff)
     // packing: una linea que vale por varias cajas ya trae los tallos de todas).
     // En rojo si la finca imprimio otro total.
     $tallos_mal = ($cuenta["TALLOSFACTURA"] !== null && $cuenta["TALLOSFACTURA"] > 0 && $cuenta["TALLOSFACTURA"] != $cuenta["TALLOS"]);
-    $html  = '<span id="id_tallos_factura_'.$codigo_ff.'"'.($tallos_mal ? ' style="color:#c62828;" title="La factura dice '.number_format($cuenta["TALLOSFACTURA"]).' tallos"' : '').'>TALLOS: <strong>'.number_format($cuenta["TALLOS"]).'</strong></span> | ';
+    $html  = '<span id="id_tallos_factura_'.$codigo_ff.'"'.($tallos_mal ? ' style="color:#c62828;" title="La factura dice '.numero_dsft($cuenta["TALLOSFACTURA"], 0).' tallos"' : '').'>TALLOS: <strong>'.numero_dsft($cuenta["TALLOS"], 0).'</strong></span> | ';
     // #104 (A3): FULL y PIEZAS de la factura, junto a los tallos. La consola
     // repinta este tramo (id_full_factura_N) cuando recarga la grilla.
     $html .= '<span id="id_full_factura_'.$codigo_ff.'">'.html_full_factura_dsft($cuenta["FULLES"], $cuenta["FULLESFACTURA"], $cuenta["PIEZAS"]).'</span> | ';
-    $html .= 'SUBTOTAL DETALLE: <strong>$'.number_format($cuenta["SUBTOTAL"], 2).'</strong>';
-    $html .= ' + CAJAS '.html_dato_cabecera_ff_dsft($codigo_ff, "CARGOCAJAS", number_format($cuenta["CAJAS"], 2, ".", ""), '$'.number_format($cuenta["CAJAS"], 2), '');
-    $html .= ' = <strong>$'.number_format($cuenta["SUMA"], 2).'</strong>';
+    $html .= 'SUBTOTAL DETALLE: <strong>$'.numero_dsft($cuenta["SUBTOTAL"], 2).'</strong>';
+    $html .= ' + CAJAS '.html_dato_cabecera_ff_dsft($codigo_ff, "CARGOCAJAS", number_format($cuenta["CAJAS"], 2, ".", ""), '$'.numero_dsft($cuenta["CAJAS"], 2), '');
+    $html .= ' = <strong>$'.numero_dsft($cuenta["SUMA"], 2).'</strong>';
     $html .= ' | TOTAL CABECERA: ';
     if($cuenta["TOTALCABECERA"] === null)
         $html .= html_dato_cabecera_ff_dsft($codigo_ff, "TOTAL", "", "sin ingresar", "color:#d4890e;");
     else
         {
-        $html .= html_dato_cabecera_ff_dsft($codigo_ff, "TOTAL", number_format($cuenta["TOTALCABECERA"], 2, ".", ""), '$'.number_format($cuenta["TOTALCABECERA"], 2), 'color:'.($cuadra ? 'green' : '#88010e').';');
+        $html .= html_dato_cabecera_ff_dsft($codigo_ff, "TOTAL", number_format($cuenta["TOTALCABECERA"], 2, ".", ""), '$'.numero_dsft($cuenta["TOTALCABECERA"], 2), 'color:'.($cuadra ? 'green' : '#88010e').';');
         if($cuadra)
             $html .= ' <span style="color:green;">&#10003;</span>';
         else if($cuenta["SINTOTAL"] == 1)
             $html .= ' <span style="color:#88010e;">&#10007; SIN TOTAL</span>';
         else
-            $html .= ' <span style="color:#88010e;">&#10007; DIFERENCIA: $'.number_format(abs($cuenta["DIFERENCIA"]), 2).'</span>';
+            $html .= ' <span style="color:#88010e;">&#10007; DIFERENCIA: $'.numero_dsft(abs($cuenta["DIFERENCIA"]), 2).'</span>';
         }
     if((int)$cuenta["NOVOLO"] == 1)
         $html .= ' | <strong style="color:#616161;" title="Carga no volada: no entra en el packing ni en el invoice; al balance de la finca va con valor 0">NO VOLÓ: al balance va con $0.00</strong>';
@@ -7831,8 +7838,8 @@ function _render_grid_factura($link, $codigo_ff, $finca, $codigo_consolidado = 0
             $html .= '<td class="celda_editable celda_cm" data-field="CM" data-cm="'.$cms[$c].'" style="padding:2px 3px; text-align:center; border:1px solid #ddd;">'.$val.'</td>';
             }
 
-        $precio_u     = ($d["PRECIOUNITARIO"] !== null) ? number_format((float)$d["PRECIOUNITARIO"], 2) : "";
-        $precio_t     = ($d["PRECIOTOTAL"] !== null) ? number_format((float)$d["PRECIOTOTAL"], 2) : "";
+        $precio_u     = ($d["PRECIOUNITARIO"] !== null) ? numero_dsft((float)$d["PRECIOUNITARIO"], 2) : "";
+        $precio_t     = ($d["PRECIOTOTAL"] !== null) ? numero_dsft((float)$d["PRECIOTOTAL"], 2) : "";
         $alerta_raw = (string)$d["ALERTA"];
 
         // ST PRICE editable (PRECIOUNITARIO). TOTAL y ALERTA no editables.
@@ -10106,6 +10113,7 @@ function render_resumen_guias_dsft($codigo_consolidado)
 
 // Consolidados candidatos para transferir, con sus guias. Excluye el actual.
 // Filtra por rango de FECHACONSOLIDADO y por marcacion (0 = todas).
+// #108 (2.2): solo los activos (ESTADO = 1); a un inactivo no se transfiere.
 function consolidados_para_transferir_dsft($codigo_actual, $fecha_desde = "", $fecha_hasta = "", $codigo_marcacion = 0)
     {
     global $link;
@@ -10126,7 +10134,7 @@ function consolidados_para_transferir_dsft($codigo_actual, $fecha_desde = "", $f
         m.NOMBREMARCACION AS MARCACION
         FROM consolidado c
         LEFT JOIN marcacion m ON c.CODIGOMARCACION = m.CODIGO
-        WHERE c.ESTADO >= 0
+        WHERE c.ESTADO = 1
           AND c.CODIGO <> ".$codigo_actual.
           $where."
         ORDER BY c.FECHACONSOLIDADO DESC, c.CODIGO DESC
@@ -10687,6 +10695,9 @@ function transferir_factura_base_dsft($codigo_ff, $codigo_consolidado_destino, $
         return "ERROR: La factura ya está en ese consolidado";
     if(consolidado_existe_dsft($codigo_destino) == 0)
         return "ERROR: El consolidado de destino no existe";
+    // #108 (2.2)
+    if(consolidado_inactivo_dsft($codigo_destino) == 1)
+        return "ERROR: El consolidado ".$codigo_destino." está inactivo";
 
     if(!mysqli_begin_transaction($link))
         return "ERROR: No se pudo transferir";
@@ -10728,6 +10739,9 @@ function transferir_consolidado_base_dsft($codigo_origen, $codigo_destino, $modo
         return "ERROR: Modo de transferencia inválido";
     if(consolidado_existe_dsft($codigo_destino) == 0)
         return "ERROR: El consolidado de destino no existe";
+    // #108 (2.2)
+    if(consolidado_inactivo_dsft($codigo_destino) == 1)
+        return "ERROR: El consolidado ".$codigo_destino." está inactivo";
 
     $sql_ff = "SELECT CODIGO AS CODIGO FROM factura_finca
         WHERE CODIGOCONSOLIDADO = ".$codigo_origen."
@@ -11313,9 +11327,10 @@ function seccion_packing_guias_dsft($codigo_consolidado, $datos, $packings)
         $filas .= '<td style="'.$estilo_celda.' text-align:center;'.(($cajas == 0) ? ' color:#999;' : '').'">'.$cajas.'</td>';
         // #095: si las cajas de la guia cambiaron (cantidad o tipo) despues de
         // su ultimo packing, se avisa junto a el.
+        // #108 (2.3): la condicion paso a cajas_packing_cambiaron_dsft, para que
+        // el dialogo de enviar el packing use exactamente la misma.
         $aviso_cajas = "";
-        if(is_array($packing) && isset($packing["CODIGO"]) && (int)$packing["CODIGO"] > 0
-           && ((int)$packing["TOTALCAJAS"] != $cajas || (isset($guia["FULLS"]) && $guia["FULLS"] !== null && isset($packing["TOTALFULL"]) && $packing["TOTALFULL"] !== null && abs((float)$packing["TOTALFULL"] - (float)$guia["FULLS"]) >= 0.001)))
+        if(cajas_packing_cambiaron_dsft($packing, $guia))
             $aviso_cajas = '<span class="aviso_packing_cajas" style="font-size:11px; color:#d4890e; margin-left:12px; white-space:nowrap;" title="Las cajas de esta guía cambiaron después del último packing (cantidad o tipo de caja)">cajas cambiadas: generar de nuevo</span>';
         // #098 (14.1): el peso de la guia, editable con un clic. Si cambio
         // despues del ultimo packing, se avisa junto a el.
@@ -11332,7 +11347,7 @@ function seccion_packing_guias_dsft($codigo_consolidado, $datos, $packings)
         $filas .= '<td style="'.$estilo_celda.' white-space:nowrap;">'.texto_ultimo_packing_dsft($packing).'</td>';
         $filas .= '<td class="celda_peso_guia" data-consolidado="'.$codigo_consolidado.'" data-guia="'.$codigo_guia.'" data-peso="'.(($peso === null) ? '' : number_format((float)$peso, 2, ".", "")).'"'
             .' style="'.$estilo_celda.' text-align:right; cursor:pointer; white-space:nowrap;" title="Peso total de la guía en KG, para el TOTAL WEIGHT del packing. Clic para cambiarlo">'
-            .(($peso === null) ? '' : number_format((float)$peso, 2)).'</td>';
+            .(($peso === null) ? '' : numero_dsft((float)$peso, 2)).'</td>';
         $filas .= '<td class="celda_opc_packing" style="'.$estilo_celda.' text-align:center; white-space:nowrap;">'
             .iconos_packing_guia_dsft($codigo_consolidado, array("CODIGO" => $codigo_guia, "NUMERO" => (string)$guia["NUMEROGUIA"], "CAJAS" => $cajas), $packing, isset($guia["DOCUMENTOS"]) ? $guia["DOCUMENTOS"] : 0)
             .'</td>';
@@ -13020,7 +13035,7 @@ function armar_excel_packing_dsft($codigo_consolidado, $datos)
     // #098 (14.1): con el peso de la guia ("1,250.50 KG"); sin peso, en blanco.
     if(isset($datos["PESOKG"]) && $datos["PESOKG"] !== null)
         {
-        $sheet->setCellValueExplicit('D'.$fila_actual, texto_peso_dsft($datos["PESOKG"]), \PhpOffice\PhpSpreadsheet\Cell\DataType::TYPE_STRING);
+        $sheet->setCellValueExplicit('D'.$fila_actual, texto_peso_excel_dsft($datos["PESOKG"]), \PhpOffice\PhpSpreadsheet\Cell\DataType::TYPE_STRING);
         $sheet->getStyle('D'.$fila_actual)->getAlignment()->setHorizontal('right');
         }
     $sheet->getStyle('B'.$fila_actual.':D'.$fila_actual)->getFont()->setBold(true);
@@ -14071,16 +14086,16 @@ function lista_cobros_factura_cliente_dsft($codigo_factura_cliente)
         $html .= '<tr style="background:'.$bg.';">';
         $html .= '<td style="padding:3px 6px; border:1px solid #ddd;">'.$tipo.'</td>';
         $html .= '<td style="padding:3px 6px; border:1px solid #ddd;">'.$nombre.'</td>';
-        $html .= '<td style="padding:3px 6px; text-align:right; border:1px solid #ddd;">'.number_format($monto, 2).'</td>';
-        $html .= '<td style="padding:3px 6px; text-align:right; border:1px solid #ddd;">'.(($pct > 0) ? number_format($pct, 2) : "").'</td>';
-        $html .= '<td style="padding:3px 6px; text-align:right; border:1px solid #ddd;">'.(($base > 0) ? number_format($base, 2) : "").'</td>';
+        $html .= '<td style="padding:3px 6px; text-align:right; border:1px solid #ddd;">'.numero_dsft($monto, 2).'</td>';
+        $html .= '<td style="padding:3px 6px; text-align:right; border:1px solid #ddd;">'.(($pct > 0) ? numero_dsft($pct, 2) : "").'</td>';
+        $html .= '<td style="padding:3px 6px; text-align:right; border:1px solid #ddd;">'.(($base > 0) ? numero_dsft($base, 2) : "").'</td>';
         $html .= '<td style="padding:3px 6px; text-align:center; border:1px solid #ddd;"><a onclick="eliminar_cobro_fc('.$codigo_c.');" style="cursor:pointer; color:#88010e;" title="Eliminar cobro"><i class="icon-cancel"></i></a></td>';
         $html .= '</tr>';
         }
 
     $html .= '<tr style="background:#f0f0f0; font-weight:bold;">';
     $html .= '<td colspan="2" style="padding:3px 6px; text-align:right; border:1px solid #ccc;">TOTAL COBROS</td>';
-    $html .= '<td style="padding:3px 6px; text-align:right; border:1px solid #ccc;">'.number_format($suma, 2).'</td>';
+    $html .= '<td style="padding:3px 6px; text-align:right; border:1px solid #ccc;">'.numero_dsft($suma, 2).'</td>';
     $html .= '<td colspan="3" style="border:1px solid #ccc;"></td>';
     $html .= '</tr>';
     $html .= '</table>';
@@ -14159,8 +14174,8 @@ function render_totales_factura_cliente_dsft($codigo_factura_cliente)
         $titulo  = isset($titulos_producto[$prod]) ? $titulos_producto[$prod] : $prod;
         $steems  = (int)$g["STEEMS"];
         $flores  = (float)$g["FLORES"];
-        $filas_izq .= '<tr><td style="padding:2px 8px;">- TOTAL '.htmlspecialchars($titulo, ENT_QUOTES, "UTF-8").' STEEMS:</td><td style="padding:2px 8px; text-align:right; font-weight:bold;">'.number_format($steems).'</td></tr>';
-        $filas_der .= '<tr><td style="padding:2px 8px;">'.htmlspecialchars($titulo, ENT_QUOTES, "UTF-8").':</td><td style="padding:2px 8px; text-align:right; font-weight:bold;">'.number_format($flores, 2).'</td></tr>';
+        $filas_izq .= '<tr><td style="padding:2px 8px;">- TOTAL '.htmlspecialchars($titulo, ENT_QUOTES, "UTF-8").' STEEMS:</td><td style="padding:2px 8px; text-align:right; font-weight:bold;">'.numero_dsft($steems, 0).'</td></tr>';
+        $filas_der .= '<tr><td style="padding:2px 8px;">'.htmlspecialchars($titulo, ENT_QUOTES, "UTF-8").':</td><td style="padding:2px 8px; text-align:right; font-weight:bold;">'.numero_dsft($flores, 2).'</td></tr>';
         }
 
     // Cobros (COMISION = tipo 1, extras = el resto) y TOTAL INVOICE: la misma
@@ -14179,11 +14194,11 @@ function render_totales_factura_cliente_dsft($codigo_factura_cliente)
     // Columna izquierda: steems y pesos.
     $html .= '<div style="flex:1; min-width:280px;">';
     $html .= '<table style="width:100%; font-size:12px;">';
-    $html .= '<tr><td style="padding:2px 8px; font-weight:bold; color:#88010e;">TOTAL FULL:</td><td style="padding:2px 8px; text-align:right; font-weight:bold;">'.number_format($total_fulles, 2).'</td></tr>';
+    $html .= '<tr><td style="padding:2px 8px; font-weight:bold; color:#88010e;">TOTAL FULL:</td><td style="padding:2px 8px; text-align:right; font-weight:bold;">'.numero_dsft($total_fulles, 2).'</td></tr>';
     // #104 (A5): las cajas del invoice contadas una por una.
-    $html .= '<tr><td style="padding:2px 8px; font-weight:bold; color:#88010e;">TOTAL PIECES:</td><td id="id_total_piezas_invoice" style="padding:2px 8px; text-align:right; font-weight:bold;">'.number_format(piezas_invoice_dsft($codigo_factura_cliente)).'</td></tr>';
+    $html .= '<tr><td style="padding:2px 8px; font-weight:bold; color:#88010e;">TOTAL PIECES:</td><td id="id_total_piezas_invoice" style="padding:2px 8px; text-align:right; font-weight:bold;">'.numero_dsft(piezas_invoice_dsft($codigo_factura_cliente), 0).'</td></tr>';
     $html .= $filas_izq;
-    $html .= '<tr style="border-top:2px solid #88010e;"><td style="padding:4px 8px; font-weight:bold;">TOTAL STEEMS:</td><td style="padding:4px 8px; text-align:right; font-weight:bold;">'.number_format($total_tallos).'</td></tr>';
+    $html .= '<tr style="border-top:2px solid #88010e;"><td style="padding:4px 8px; font-weight:bold;">TOTAL STEEMS:</td><td style="padding:4px 8px; text-align:right; font-weight:bold;">'.numero_dsft($total_tallos, 0).'</td></tr>';
     // #100 (parte 3): el peso sale de las guias del consolidado (los mismos del
     // packing), una linea por guia con peso y debajo la suma. TOTALPESO de la
     // cabecera ya no se muestra.
@@ -14204,9 +14219,9 @@ function render_totales_factura_cliente_dsft($codigo_factura_cliente)
     $html .= '<div style="flex:1; min-width:280px;">';
     $html .= '<table style="width:100%; font-size:12px;">';
     $html .= $filas_der;
-    $html .= '<tr><td style="padding:2px 8px;">COMMISSION:</td><td style="padding:2px 8px; text-align:right; font-weight:bold;">'.number_format($comision, 2).'</td></tr>';
-    $html .= '<tr><td style="padding:2px 8px;">AWB + EXTRAS:</td><td style="padding:2px 8px; text-align:right; font-weight:bold;">'.number_format($extras, 2).'</td></tr>';
-    $html .= '<tr style="border-top:2px solid #88010e;"><td style="padding:4px 8px; font-weight:bold; color:#88010e; font-size:14px;">TOTAL INVOICE:</td><td style="padding:4px 8px; text-align:right; font-weight:bold; color:#88010e; font-size:14px;">'.number_format($total_invoice, 2).'</td></tr>';
+    $html .= '<tr><td style="padding:2px 8px;">COMMISSION:</td><td style="padding:2px 8px; text-align:right; font-weight:bold;">'.numero_dsft($comision, 2).'</td></tr>';
+    $html .= '<tr><td style="padding:2px 8px;">AWB + EXTRAS:</td><td style="padding:2px 8px; text-align:right; font-weight:bold;">'.numero_dsft($extras, 2).'</td></tr>';
+    $html .= '<tr style="border-top:2px solid #88010e;"><td style="padding:4px 8px; font-weight:bold; color:#88010e; font-size:14px;">TOTAL INVOICE:</td><td style="padding:4px 8px; text-align:right; font-weight:bold; color:#88010e; font-size:14px;">'.numero_dsft($total_invoice, 2).'</td></tr>';
     $html .= '</table>';
     $html .= '</div>';
     $html .= '</div>';
@@ -14346,8 +14361,8 @@ function detalle_factura_cliente_dsft($codigo_factura_cliente)
                 $html .= '<td class="celda_editable_fc celda_cm_fc" data-codigo="'.$codigo_linea.'" data-campo="CM_'.$cms[$c].'" style="padding:2px 3px; text-align:center; border:1px solid #ddd; cursor:pointer;">'.$val.'</td>';
                 }
 
-            $precio_u = ($d["PRECIOUNITARIO"] !== null) ? number_format((float)$d["PRECIOUNITARIO"], 2) : "";
-            $precio_t = ($d["PRECIOTOTAL"] !== null) ? number_format((float)$d["PRECIOTOTAL"], 2) : "";
+            $precio_u = ($d["PRECIOUNITARIO"] !== null) ? numero_dsft((float)$d["PRECIOUNITARIO"], 2) : "";
+            $precio_t = ($d["PRECIOTOTAL"] !== null) ? numero_dsft((float)$d["PRECIOTOTAL"], 2) : "";
             $html .= '<td class="celda_editable_fc" data-codigo="'.$codigo_linea.'" data-campo="PRECIOUNITARIO" style="padding:2px 4px; text-align:right; border:1px solid #ddd; cursor:pointer;">'.$precio_u.'</td>';
             $html .= '<td style="padding:2px 4px; text-align:right; border:1px solid #ddd;">'.$precio_t.'</td>';
             $html .= '</tr>';
@@ -14366,13 +14381,13 @@ function detalle_factura_cliente_dsft($codigo_factura_cliente)
         // <strong>.
         $borde_total = 'border:1px solid #d9a8ad; border-top:2px solid #88010e;';
         $html .= '<tr class="fila_total_seccion_fc" style="background:#f2d7da; color:#88010e; font-weight:bold;">';
-        $html .= '<td style="padding:3px 4px; text-align:center; '.$borde_total.'"><strong>'.number_format($tot_fb, 2).'</strong></td>';
+        $html .= '<td style="padding:3px 4px; text-align:center; '.$borde_total.'"><strong>'.numero_dsft($tot_fb, 2).'</strong></td>';
         $html .= '<td style="padding:3px 4px; '.$borde_total.'"><strong>TOTAL</strong></td>';
         $html .= '<td style="padding:3px 4px; '.$borde_total.'"></td>';
         for($c=0; $c<$total_cms; $c++)
             $html .= '<td style="padding:3px 3px; text-align:center; '.$borde_total.'">'.(($tot_cm[$c] > 0) ? '<strong>'.$tot_cm[$c].'</strong>' : "").'</td>';
         $html .= '<td style="padding:3px 4px; '.$borde_total.'"></td>';
-        $html .= '<td style="padding:3px 4px; text-align:right; '.$borde_total.'"><strong>'.number_format($tot_costo, 2).'</strong></td>';
+        $html .= '<td style="padding:3px 4px; text-align:right; '.$borde_total.'"><strong>'.numero_dsft($tot_costo, 2).'</strong></td>';
         $html .= '</tr>';
         $html .= '</table>';
         $html .= '</div>';
@@ -14825,7 +14840,7 @@ function generar_excel_factura_cliente_base_dsft($codigo_factura_cliente, $forma
     // #100 (parte 3): el peso sale de las guias del consolidado (los mismos del
     // packing), una linea por guia con peso y debajo la suma; sin pesos, TOTAL
     // WEIGHT queda en blanco. TOTALPESO de la cabecera ya no se muestra.
-    $filas_peso       = filas_peso_invoice_dsft(pesos_de_factura_cliente_dsft($codigo_factura_cliente));
+    $filas_peso       = filas_peso_invoice_dsft(pesos_de_factura_cliente_dsft($codigo_factura_cliente), 1);
     $total_filas_peso = count($filas_peso);
     for($i=1; $i<=$total_filas_peso; $i++)
         {
@@ -16896,6 +16911,8 @@ function datos_correo_packing_dsft($codigo_packing)
         IF(p.ARCHIVOXLSX IS NULL, 0, 1) AS TIENEXLSX,
         COALESCE(LENGTH(p.ARCHIVOXLSX), 0) AS BYTESXLSX,
         COALESCE(p.CODIGOGUIA, 0) AS CODIGOGUIA,
+        p.TOTALCAJAS AS TOTALCAJAS,
+        p.TOTALFULL AS TOTALFULL,
         p.OBSERVACIONES AS OBSERVACIONESPACKING,
         m.NOMBREMARCACION AS NOMBREMARCACION,
         m.CORREOPACKING AS CORREOPACKING,
@@ -16980,7 +16997,12 @@ function datos_correo_packing_dsft($codigo_packing)
         // #098: para los documentos de la guia y el aviso del peso.
         "CODIGOGUIA"        => (int)$fila["CODIGOGUIA"],
         "BYTESXLSX"         => (int)$fila["BYTESXLSX"],
-        "PESOPACKING"       => peso_de_packing_dsft($fila["OBSERVACIONESPACKING"])
+        "PESOPACKING"       => peso_de_packing_dsft($fila["OBSERVACIONESPACKING"]),
+        // #108 (2.3): las cajas y los fulles con que se genero, para el aviso
+        // de cajas cambiadas.
+        "CODIGO"            => (int)$fila["CODIGO"],
+        "TOTALCAJAS"        => $fila["TOTALCAJAS"],
+        "TOTALFULL"         => $fila["TOTALFULL"]
         );
     }
 
@@ -17010,7 +17032,26 @@ function adjuntos_previstos_packing_dsft($datos)
             $aviso_peso = "El peso de la guía cambió después de generar este packing (".(($datos["PESOPACKING"] === null) ? "se generó sin peso" : "se generó con ".texto_peso_dsft($datos["PESOPACKING"]))
                 ." y ahora es ".(($peso === null) ? "sin peso" : texto_peso_dsft($peso))."): genérelo de nuevo antes de enviar. Si lo envía así, sale con el peso anterior.";
         }
-    return array("LISTA" => $lista, "AVISO" => aviso_tamano_adjuntos_dsft($lista), "PESO" => $aviso_peso);
+    // #108 (2.3): la hermana del aviso del peso: "cajas cambiadas: generar de
+    // nuevo", con la misma condicion que lo pinta en PACKING POR GUIA.
+    $aviso_cajas = "";
+    if($datos["CODIGOGUIA"] > 0 && isset($datos["CODIGO"]))
+        {
+        $guias_hoy = datos_packing_guias_dsft($datos["CODIGOCONSOLIDADO"]);
+        if(is_array($guias_hoy))
+            {
+            $total_guias_hoy = count($guias_hoy["GUIAS"]);
+            for($i=1; $i<=$total_guias_hoy; $i++)
+                {
+                if((int)$guias_hoy["GUIAS"][$i]["CODIGO"] != (int)$datos["CODIGOGUIA"])
+                    continue;
+                if(cajas_packing_cambiaron_dsft(array("CODIGO" => $datos["CODIGO"], "TOTALCAJAS" => $datos["TOTALCAJAS"], "TOTALFULL" => $datos["TOTALFULL"]), $guias_hoy["GUIAS"][$i]))
+                    $aviso_cajas = "Las cajas de esta guía cambiaron después de generar el packing: genérelo de nuevo antes de enviar. Si lo envía así, sale con las cajas anteriores.";
+                break;
+                }
+            }
+        }
+    return array("LISTA" => $lista, "AVISO" => aviso_tamano_adjuntos_dsft($lista), "PESO" => $aviso_peso, "CAJAS" => $aviso_cajas);
     }
 
 // AJAX: lo que va a pasar antes del SI / NO del packing, en JSON (como
@@ -17053,6 +17094,7 @@ function preparar_envio_packing_dsft($codigo_packing)
         "ADJUNTOS"     => $adjuntos,
         "TOTALADJUNTOS" => texto_tamano_dsft($suma),
         "AVISOPESO"    => $previstos["PESO"],
+        "AVISOCAJAS"   => $previstos["CAJAS"],
         "CORRECCION"   => $correccion["CORRECCION"] ? 1 : 0,
         "ENVIOANTERIOR" => $correccion["ANTERIOR"],
         "ASUNTO"       => $modo["ASUNTO"]
@@ -17334,13 +17376,13 @@ function texto_otros_cargos_factura_dsft($cuenta)
     {
     $partes = array();
     if(abs($cuenta["FLETE"]) >= 0.005)
-        $partes[] = "flete $".number_format($cuenta["FLETE"], 2);
+        $partes[] = "flete $".numero_dsft($cuenta["FLETE"], 2);
     if(abs($cuenta["OTROS"]) >= 0.005)
-        $partes[] = "otros $".number_format($cuenta["OTROS"], 2);
+        $partes[] = "otros $".numero_dsft($cuenta["OTROS"], 2);
     if(abs($cuenta["DESCUENTO"]) >= 0.005)
-        $partes[] = "descuento $".number_format($cuenta["DESCUENTO"], 2);
+        $partes[] = "descuento $".numero_dsft($cuenta["DESCUENTO"], 2);
     if(abs($cuenta["IVA"]) >= 0.005)
-        $partes[] = "IVA $".number_format($cuenta["IVA"], 2);
+        $partes[] = "IVA $".numero_dsft($cuenta["IVA"], 2);
     return implode(", ", $partes);
     }
 
@@ -17524,7 +17566,7 @@ function cambios_balance_dsft($en_balance, $monto, $documento, $fecha, $no_volo 
     $cambia_fecha     = ((string)$en_balance["FECHA"] !== (string)$fecha);
     $partes = array();
     if($cambia_monto)
-        $partes[] = "monto $".number_format((float)$en_balance["CARGO"], 2)." → $".number_format((float)$monto, 2);
+        $partes[] = "monto $".numero_dsft((float)$en_balance["CARGO"], 2)." → $".numero_dsft((float)$monto, 2);
     if($cambia_documento)
         $partes[] = "número ".(((string)$en_balance["DOCUMENTO"] == "") ? "(vacío)" : $en_balance["DOCUMENTO"])." → ".(((string)$documento == "") ? "(vacío)" : $documento);
     if($cambia_fecha)
@@ -17645,14 +17687,14 @@ function monto_comision_dsft($base, $porcentaje)
 // "3.00% de $2,500.00".
 function texto_cuenta_comision_dsft($porcentaje, $base)
     {
-    return number_format((float)$porcentaje, 2)."% de $".number_format((float)$base, 2);
+    return numero_dsft((float)$porcentaje, 2)."% de $".numero_dsft((float)$base, 2);
     }
 
 // "Comision de <comisionista>: 3.00% de $2,500.00 = $75.00", con su tilde (la linea del
 // dialogo de transmitir).
 function texto_comision_balance_dsft($comisionista, $porcentaje, $base, $monto)
     {
-    return "Comisión de ".$comisionista.": ".texto_cuenta_comision_dsft($porcentaje, $base)." = $".number_format((float)$monto, 2);
+    return "Comisión de ".$comisionista.": ".texto_cuenta_comision_dsft($porcentaje, $base)." = $".numero_dsft((float)$monto, 2);
     }
 
 // La comision de un invoice (una fila de sql_invoices_balance_dsft), su total
@@ -18130,7 +18172,7 @@ function titulo_etiqueta_balance_dsft($datos, $es_invoice)
     if((int)$datos["CAMBIOS"] == 1)
         $titulo .= "\nCon cambios sin actualizar (".$datos["DETALLE"]."): se actualiza al transmitir el consolidado.";
     if((int)$datos["CUADRA"] == 0)
-        $titulo .= "\nNo cuadra con su total: el balance conserva $".number_format((float)$datos["ANTES"], 2)." hasta que cuadre.";
+        $titulo .= "\nNo cuadra con su total: el balance conserva $".numero_dsft((float)$datos["ANTES"], 2)." hasta que cuadre.";
     $titulo .= $es_invoice
         ? "\nSe puede corregir; para borrarlo, devuélvalo del balance."
         : "\nSe puede corregir; para quitarla del consolidado, transferirla o cambiarle la finca, devuélvala del balance.";
@@ -18178,17 +18220,17 @@ function html_etiqueta_balance_dsft($id, $datos, $es_invoice, $codigo = 0)
     return $html;
     }
 
-// "1,860.75": un monto para los renglones del detalle del balance.
+// "1860.75": un monto para los renglones del detalle del balance.
 function monto_detalle_balance_dsft($monto)
     {
-    return number_format((float)$monto, 2);
+    return numero_dsft((float)$monto, 2);
     }
 
 // AJAX (#104, A7): el dialogo del icono de trazabilidad de la etiqueta EN
 // BALANCE. $tipo: FACTURA (una factura de finca) o INVOICE. Dice cuando y quien
 // transmitio y, si lo que iria hoy al balance ya no es lo transmitido, que
-// cambio, en renglones con el valor de antes y el de ahora ("Total: 1,860.75
-// antes, 1,982.28 ahora"), y la frase para actualizarlo. Solo consulta.
+// cambio, en renglones con el valor de antes y el de ahora ("Total: 1860.75
+// antes, 1982.28 ahora"), y la frase para actualizarlo. Solo consulta.
 // Devuelve JSON {TITULO, HTML (todo escapado)} o {ERROR}.
 function detalle_balance_documento_dsft($tipo, $codigo)
     {
@@ -19315,12 +19357,12 @@ function nombre_empresa_dsft()
     return $nombre;
     }
 
-// Un monto como texto: "$1,234.50", y con el signo menos tipografico delante
+// Un monto como texto: "$1234.50", y con el signo menos tipografico delante
 // si es negativo (U+2212 delante del signo de dolar).
 function texto_monto_dsft($valor)
     {
     $valor = round((float)$valor, 2);
-    return (($valor < 0) ? "−" : "")."$".number_format(abs($valor), 2);
+    return (($valor < 0) ? "−" : "")."$".numero_dsft(abs($valor), 2);
     }
 
 // #097: el saldo de un estado de cuenta dicho sin signo. Devuelve
@@ -19356,7 +19398,7 @@ function saldo_claro_balance_dsft($tipo_cuenta, $saldo)
         $titulo = ($saldo > 0) ? "EL CLIENTE DEBE" : "A FAVOR DEL CLIENTE";
         $corta  = ($saldo > 0) ? "debe" : "a favor";
         }
-    return array("TITULO" => $titulo, "CORTA" => $corta, "CLASE" => ($saldo > 0) ? "DEBE" : "AFAVOR", "MONTO" => $monto, "TEXTO" => $titulo.": $".number_format($monto, 2));
+    return array("TITULO" => $titulo, "CORTA" => $corta, "CLASE" => ($saldo > 0) ? "DEBE" : "AFAVOR", "MONTO" => $monto, "TEXTO" => $titulo.": $".numero_dsft($monto, 2));
     }
 
 // #097: los titulos de la caja de resumen del estado de cuenta (lo cargado, lo
@@ -19383,7 +19425,9 @@ function texto_resumen_estado_dsft($datos)
     $texto   .= " | ".$titulos["PAGOS"].": $".number_format($datos["TOTALES"]["PAGOS"], 2);
     if($titulos["CREDITOS"] != "")
         $texto .= " | ".$titulos["CREDITOS"].": $".number_format($datos["TOTALES"]["CREDITOS"], 2);
-    $texto   .= " | ".$datos["CLAROACTUAL"]["TEXTO"];
+    // #108: este renglon solo va al Excel del estado de cuenta, que no cambia
+    // de formato; por eso no usa el TEXTO de la pantalla (ya sin separador).
+    $texto   .= " | ".$datos["CLAROACTUAL"]["TITULO"].": $".number_format($datos["CLAROACTUAL"]["MONTO"], 2);
     return $texto;
     }
 
@@ -20441,8 +20485,8 @@ function errores_confirmar_todo_dsft($codigo_ff)
         if((int)$cuenta["SINTOTAL"] == 1)
             $errores[] = ($cuenta["TOTALCABECERA"] === null) ? "No cuadra: la cabecera no tiene TOTAL" : "No cuadra: el TOTAL de la cabecera está en 0";
         else
-            $errores[] = "No cuadra: diferencia $".number_format(abs((float)$cuenta["DIFERENCIA"]), 2)
-                ." (líneas + cajas $".number_format((float)$cuenta["SUMA"], 2).", TOTAL $".number_format((float)$cuenta["TOTALCABECERA"], 2).")";
+            $errores[] = "No cuadra: diferencia $".numero_dsft(abs((float)$cuenta["DIFERENCIA"]), 2)
+                ." (líneas + cajas $".numero_dsft((float)$cuenta["SUMA"], 2).", TOTAL $".numero_dsft((float)$cuenta["TOTALCABECERA"], 2).")";
         }
     return $errores;
     }
@@ -22150,8 +22194,8 @@ function control_precio_tallos_dsft($json)
 
             $alertas_nuevas = array();
             if($falla_precio)
-                $alertas_nuevas[] = "Revisar precio: ".precio_control_dsft($precio)." × ".cantidad_control_dsft($tallos)." tallos = ".number_format($precio * $tallos, 2, ".", ",")
-                    .", pero el total de la línea es ".number_format($total, 2, ".", ",").". El precio por tallo sería ".precio_control_dsft($total / $tallos).".";
+                $alertas_nuevas[] = "Revisar precio: ".precio_control_dsft($precio)." × ".cantidad_control_dsft($tallos)." tallos = ".numero_dsft($precio * $tallos, 2)
+                    .", pero el total de la línea es ".numero_dsft($total, 2).". El precio por tallo sería ".precio_control_dsft($total / $tallos).".";
             if($falla_tallos)
                 $alertas_nuevas[] = "Revisar tallos: ".cantidad_control_dsft($ramos)." ramos × ".cantidad_control_dsft($tallos_por_ramo)." = ".cantidad_control_dsft($tallos_calculados)
                     .", pero la línea dice ".cantidad_control_dsft($tallos)." tallos.";
@@ -22190,7 +22234,7 @@ function numero_positivo_control_dsft($valor)
 // 4 si los tiene (15.00, 0.60, 0.325, 0.0125).
 function precio_control_dsft($valor)
     {
-    $texto = rtrim(number_format((float)$valor, 4, ".", ","), "0");
+    $texto = rtrim(numero_dsft((float)$valor, 4), "0");
     $punto = strpos($texto, ".");
     $decimales = strlen($texto) - $punto - 1;
     if($decimales < 2)
@@ -22198,14 +22242,14 @@ function precio_control_dsft($valor)
     return $texto;
     }
 
-// #090: una cantidad (ramos, tallos) para el texto de la alerta: con separador
-// de miles y sin decimales si es entera (10,000; 400; 12.5).
+// #090: una cantidad (ramos, tallos) para el texto de la alerta: sin
+// separador de miles (#108) y sin decimales si es entera (10000; 400; 12.5).
 function cantidad_control_dsft($valor)
     {
     $valor = (float)$valor;
     if(round($valor, 2) == round($valor, 0))
-        return number_format($valor, 0, ".", ",");
-    return rtrim(rtrim(number_format($valor, 2, ".", ","), "0"), ".");
+        return numero_dsft($valor, 0);
+    return rtrim(rtrim(numero_dsft($valor, 2), "0"), ".");
     }
 
 // ============================================================================
@@ -22394,7 +22438,7 @@ function corrige_con_segunda_lectura_dsft($primera, $segunda)
             }
         if(round(abs($suma_1 - $suma_2), 6) > 0.02)
             {
-            $respuesta["MOTIVO"] = "la suma de los totales de la segunda lectura (".number_format($suma_2, 2, ".", ",").") no es la de la primera (".number_format($suma_1, 2, ".", ",").")";
+            $respuesta["MOTIVO"] = "la suma de los totales de la segunda lectura (".numero_dsft($suma_2, 2).") no es la de la primera (".numero_dsft($suma_1, 2).")";
             return $respuesta;
             }
         // d. Misma cantidad de lineas.
@@ -23002,7 +23046,7 @@ function verifica_lectura_55_sin_rejilla_dsft($json, $texto_pdf, $umbral_null = 
             $respuesta["NOTAS"][] = $total_impreso["FORMA"];
         if(!$total_impreso["IMPRESA"])
             {
-            $respuesta["MOTIVO"] = "condición d: la suma de las líneas (".number_format($suma, 2, ".", ",").") no aparece impresa en el PDF";
+            $respuesta["MOTIVO"] = "condición d: la suma de las líneas (".numero_dsft($suma, 2).") no aparece impresa en el PDF";
             return $respuesta;
             }
         // e.
@@ -23018,9 +23062,9 @@ function verifica_lectura_55_sin_rejilla_dsft($json, $texto_pdf, $umbral_null = 
             }
         if(round(abs($suma + $cargo_cajas - $total_factura), 6) > 0.02)
             {
-            $respuesta["MOTIVO"] = "condición e: la suma de las líneas (".number_format($suma, 2, ".", ",").")"
-                .($cargo_cajas > 0 ? " más el cargo por cajas (".number_format($cargo_cajas, 2, ".", ",").")" : "")
-                ." no da el TOTAL de la cabecera (".number_format($total_factura, 2, ".", ",").")";
+            $respuesta["MOTIVO"] = "condición e: la suma de las líneas (".numero_dsft($suma, 2).")"
+                .($cargo_cajas > 0 ? " más el cargo por cajas (".numero_dsft($cargo_cajas, 2).")" : "")
+                ." no da el TOTAL de la cabecera (".numero_dsft($total_factura, 2).")";
             return $respuesta;
             }
         // f.
@@ -24007,12 +24051,12 @@ function quita_resumen_repetido_dsft($json, $texto_pdf)
         }
     if(!monto_en_renglon_de_total_dsft($mitad, $texto_pdf))
         {
-        $respuesta["MOTIVO"] = "la suma de las líneas (".number_format($suma, 2, ".", ",").") no es el doble de un total impreso en el PDF";
+        $respuesta["MOTIVO"] = "la suma de las líneas (".numero_dsft($suma, 2).") no es el doble de un total impreso en el PDF";
         return $respuesta;
         }
     if(monto_en_renglon_de_total_dsft($suma, $texto_pdf))
         {
-        $respuesta["MOTIVO"] = "la suma de las líneas (".number_format($suma, 2, ".", ",").") también está impresa como total en el PDF";
+        $respuesta["MOTIVO"] = "la suma de las líneas (".numero_dsft($suma, 2).") también está impresa como total en el PDF";
         return $respuesta;
         }
     // b.
@@ -24071,7 +24115,7 @@ function quita_resumen_repetido_dsft($json, $texto_pdf)
         $respuesta["JSON"]["CAJAS"][$queda["CAJA"]]["CONTENIDO"][$queda["LINEA"]] = agrega_observacion_linea_dsft($respuesta["JSON"]["CAJAS"][$queda["CAJA"]]["CONTENIDO"][$queda["LINEA"]], "Se quitó un renglón de resumen repetido del PDF.");
         unset($respuesta["JSON"]["CAJAS"][$sale["CAJA"]]["CONTENIDO"][$sale["LINEA"]]);
         $respuesta["QUITADAS"]++;
-        $respuesta["TEXTOS"][] = "queda \"".$queda["VARIEDAD"]."\" y se quita su renglón de resumen \"".$sale["VARIEDAD"]."\" (".number_format($sale["TOTAL"], 2, ".", ",").")";
+        $respuesta["TEXTOS"][] = "queda \"".$queda["VARIEDAD"]."\" y se quita su renglón de resumen \"".$sale["VARIEDAD"]."\" (".numero_dsft($sale["TOTAL"], 2).")";
         }
     $cajas_nuevas = array();
     for($i=1; $i<=$total_cajas; $i++)
@@ -24631,7 +24675,7 @@ function gypsophila_precio_por_ramo_dsft($json)
         $linea = agrega_observacion_linea_dsft($linea, "Precio por ramo ".precio_control_dsft($precio)." → ".precio_control_dsft($nuevo)." por tallo (".cantidad_control_dsft($tallos_ramo)." tallos por ramo)");
         $respuesta["JSON"]["CAJAS"][$clave_caja]["CONTENIDO"][$clave_linea] = $linea;
         $respuesta["LINEAS"]++;
-        $respuesta["TEXTOS"][] = "línea ".$i." (".((isset($datos["VARIEDAD"]) && is_scalar($datos["VARIEDAD"])) ? (string)$datos["VARIEDAD"] : "?")."): gypsophila con el precio por ramo, ".precio_control_dsft($precio)." → ".precio_control_dsft($nuevo)." por tallo (".cantidad_control_dsft($tallos_ramo)." tallos por ramo; ".cantidad_control_dsft($tallos)." × ".precio_control_dsft($nuevo)." = ".number_format($monto, 2, ".", ",").")";
+        $respuesta["TEXTOS"][] = "línea ".$i." (".((isset($datos["VARIEDAD"]) && is_scalar($datos["VARIEDAD"])) ? (string)$datos["VARIEDAD"] : "?")."): gypsophila con el precio por ramo, ".precio_control_dsft($precio)." → ".precio_control_dsft($nuevo)." por tallo (".cantidad_control_dsft($tallos_ramo)." tallos por ramo; ".cantidad_control_dsft($tallos)." × ".precio_control_dsft($nuevo)." = ".numero_dsft($monto, 2).")";
         }
     return $respuesta;
     }
@@ -25723,8 +25767,8 @@ function linea_grilla_dsft($codigo)
         "VARIEDAD" => utf8_valido_dsft(strtoupper((string)$fila["VARIEDAD"])),
         "LARGO"    => ($fila["LARGO"] !== null) ? (int)$fila["LARGO"] : 0,
         "TALLOS"   => ($fila["TALLOSTOTAL"] !== null && $fila["LARGO"] !== null && (int)$fila["LARGO"] > 0) ? (string)(int)$fila["TALLOSTOTAL"] : "",
-        "PRECIO"   => ($fila["PRECIOUNITARIO"] !== null) ? number_format((float)$fila["PRECIOUNITARIO"], 2) : "",
-        "TOTAL"    => ($fila["PRECIOTOTAL"] !== null) ? number_format((float)$fila["PRECIOTOTAL"], 2) : "",
+        "PRECIO"   => ($fila["PRECIOUNITARIO"] !== null) ? numero_dsft((float)$fila["PRECIOUNITARIO"], 2) : "",
+        "TOTAL"    => ($fila["PRECIOTOTAL"] !== null) ? numero_dsft((float)$fila["PRECIOTOTAL"], 2) : "",
         "CRUDOS"   => $fila
         );
     }
@@ -25887,12 +25931,12 @@ function html_full_factura_dsft($fulles, $dice, $piezas = null)
     if($dice !== null && $dice !== "" && is_numeric($dice) && (float)$dice > 0 && abs((float)$dice - $fulles) >= 0.005)
         {
         $estilo = ' style="color:#c62828;"';
-        $titulo = "Las cajas de la grilla suman ".number_format($fulles, 2)." fulles y la factura de la finca dice ".number_format((float)$dice, 2);
-        $aparte = ' (la factura dice '.number_format((float)$dice, 2).')';
+        $titulo = "Las cajas de la grilla suman ".numero_dsft($fulles, 2)." fulles y la factura de la finca dice ".numero_dsft((float)$dice, 2);
+        $aparte = ' (la factura dice '.numero_dsft((float)$dice, 2).')';
         }
-    $html = '<span class="full_factura"'.$estilo.' title="'.htmlspecialchars($titulo, ENT_QUOTES, "UTF-8").'">FULL: <strong>'.number_format($fulles, 2).'</strong>'.$aparte.'</span>';
+    $html = '<span class="full_factura"'.$estilo.' title="'.htmlspecialchars($titulo, ENT_QUOTES, "UTF-8").'">FULL: <strong>'.numero_dsft($fulles, 2).'</strong>'.$aparte.'</span>';
     if($piezas !== null)
-        $html .= ' | <span class="piezas_factura" title="Cajas de la factura contadas una por una, sin importar el tipo">PIEZAS: <strong>'.number_format((int)$piezas).'</strong></span>';
+        $html .= ' | <span class="piezas_factura" title="Cajas de la factura contadas una por una, sin importar el tipo">PIEZAS: <strong>'.numero_dsft((int)$piezas, 0).'</strong></span>';
     return $html;
     }
 
@@ -26100,10 +26144,10 @@ function texto_tamano_dsft($bytes)
     {
     $bytes = (float)$bytes;
     if($bytes >= 1048576)
-        return number_format($bytes / 1048576, 2)." MB";
+        return numero_dsft($bytes / 1048576, 2)." MB";
     if($bytes >= 1024)
-        return number_format($bytes / 1024, 1)." KB";
-    return number_format($bytes, 0)." B";
+        return numero_dsft($bytes / 1024, 1)." KB";
+    return numero_dsft($bytes, 0)." B";
     }
 
 // Tipo MIME de un adjunto segun su extension (la misma regla de
@@ -26361,20 +26405,20 @@ function diferencias_invoice_fincas_dsft($codigo_factura_cliente)
             $titulo = $grupo["NOMBRE"];
         $textos = array();
         if($grupo["FINCAS"] === null)
-            $textos[] = "está en el invoice y no en el consolidado (".number_format($grupo["INVOICE"]["TALLOS"])." tallos, ".texto_fulles_dsft($grupo["INVOICE"]["FULLES"])." fulles, $".number_format($grupo["INVOICE"]["VALOR"], 2).")";
+            $textos[] = "está en el invoice y no en el consolidado (".numero_dsft($grupo["INVOICE"]["TALLOS"], 0)." tallos, ".texto_fulles_dsft($grupo["INVOICE"]["FULLES"])." fulles, $".numero_dsft($grupo["INVOICE"]["VALOR"], 2).")";
         else if($grupo["INVOICE"] === null)
-            $textos[] = "está en el consolidado y no en el invoice (".number_format($grupo["FINCAS"]["TALLOS"])." tallos, ".texto_fulles_dsft($grupo["FINCAS"]["FULLES"])." fulles, $".number_format($grupo["FINCAS"]["VALOR"], 2).")";
+            $textos[] = "está en el consolidado y no en el invoice (".numero_dsft($grupo["FINCAS"]["TALLOS"], 0)." tallos, ".texto_fulles_dsft($grupo["FINCAS"]["FULLES"])." fulles, $".numero_dsft($grupo["FINCAS"]["VALOR"], 2).")";
         else
             {
             $dif_tallos = (int)$grupo["INVOICE"]["TALLOS"] - (int)$grupo["FINCAS"]["TALLOS"];
             $dif_fulles = round((float)$grupo["INVOICE"]["FULLES"] - (float)$grupo["FINCAS"]["FULLES"], 3);
             $dif_valor  = round((float)$grupo["INVOICE"]["VALOR"] - (float)$grupo["FINCAS"]["VALOR"], 2);
             if($dif_tallos != 0)
-                $textos[] = "tallos: ".number_format($grupo["FINCAS"]["TALLOS"])." en la finca y ".number_format($grupo["INVOICE"]["TALLOS"])." en el invoice (".(($dif_tallos > 0) ? "+" : "−").number_format(abs($dif_tallos)).")";
+                $textos[] = "tallos: ".numero_dsft($grupo["FINCAS"]["TALLOS"], 0)." en la finca y ".numero_dsft($grupo["INVOICE"]["TALLOS"], 0)." en el invoice (".(($dif_tallos > 0) ? "+" : "−").numero_dsft(abs($dif_tallos), 0).")";
             if(abs($dif_fulles) >= 0.001)
                 $textos[] = "fulles: ".texto_fulles_dsft($grupo["FINCAS"]["FULLES"])." en la finca y ".texto_fulles_dsft($grupo["INVOICE"]["FULLES"])." en el invoice (".(($dif_fulles > 0) ? "+" : "−").texto_fulles_dsft(abs($dif_fulles)).")";
             if(abs($dif_valor) >= 0.005)
-                $textos[] = "valor de flores: $".number_format($grupo["FINCAS"]["VALOR"], 2)." en la finca y $".number_format($grupo["INVOICE"]["VALOR"], 2)." en el invoice (".(($dif_valor > 0) ? "+" : "−")."$".number_format(abs($dif_valor), 2).")";
+                $textos[] = "valor de flores: $".numero_dsft($grupo["FINCAS"]["VALOR"], 2)." en la finca y $".numero_dsft($grupo["INVOICE"]["VALOR"], 2)." en el invoice (".(($dif_valor > 0) ? "+" : "−")."$".numero_dsft(abs($dif_valor), 2).")";
             }
         if($grupo["FINCAS"] !== null)
             {
@@ -26400,8 +26444,8 @@ function diferencias_invoice_fincas_dsft($codigo_factura_cliente)
     if(count($detalle) > 0)
         {
         $respuesta["COINCIDE"] = false;
-        $detalle[] = "En total: ".number_format($respuesta["TOTALFINCAS"]["TALLOS"])." tallos, ".texto_fulles_dsft($respuesta["TOTALFINCAS"]["FULLES"])." fulles y $".number_format($respuesta["TOTALFINCAS"]["VALOR"], 2)
-            ." en las fincas; ".number_format($respuesta["TOTALINVOICE"]["TALLOS"])." tallos, ".texto_fulles_dsft($respuesta["TOTALINVOICE"]["FULLES"])." fulles y $".number_format($respuesta["TOTALINVOICE"]["VALOR"], 2)." en el invoice";
+        $detalle[] = "En total: ".numero_dsft($respuesta["TOTALFINCAS"]["TALLOS"], 0)." tallos, ".texto_fulles_dsft($respuesta["TOTALFINCAS"]["FULLES"])." fulles y $".numero_dsft($respuesta["TOTALFINCAS"]["VALOR"], 2)
+            ." en las fincas; ".numero_dsft($respuesta["TOTALINVOICE"]["TALLOS"], 0)." tallos, ".texto_fulles_dsft($respuesta["TOTALINVOICE"]["FULLES"])." fulles y $".numero_dsft($respuesta["TOTALINVOICE"]["VALOR"], 2)." en el invoice";
         }
     $respuesta["DETALLE"] = $detalle;
     $respuesta["HUELLA"]  = md5(implode("\n", $detalle));
@@ -26544,7 +26588,7 @@ function marcar_no_volo_factura_dsft($codigo_ff, $marcar, $codigo_usuario)
 // Fulles sin ceros de mas: 1, 0.5, 0.25, 2.125.
 function texto_fulles_dsft($fulles)
     {
-    $texto = number_format((float)$fulles, 3, ".", ",");
+    $texto = numero_dsft((float)$fulles, 3);
     if(strpos($texto, ".") !== false)
         $texto = rtrim(rtrim($texto, "0"), ".");
     return $texto;
@@ -26561,7 +26605,7 @@ function html_diferencias_invoice_fincas_dsft($codigo_factura_cliente)
     if($diferencias["COINCIDE"])
         return '<div id="id_diferencia_fincas" data-coincide="1" style="margin:0 0 8px; padding:6px 10px; border:1px solid #a5d6a7; background:#e8f5e9; color:#2e7d32; font-size:13px;">'
             .'<strong>COINCIDE CON LAS FINCAS &#10003;</strong>'
-            .'<span style="font-size:11px; color:#555; margin-left:10px;">'.number_format($diferencias["TOTALINVOICE"]["TALLOS"]).' tallos, '.texto_fulles_dsft($diferencias["TOTALINVOICE"]["FULLES"]).' fulles, $'.number_format($diferencias["TOTALINVOICE"]["VALOR"], 2).' de flores</span>'
+            .'<span style="font-size:11px; color:#555; margin-left:10px;">'.numero_dsft($diferencias["TOTALINVOICE"]["TALLOS"], 0).' tallos, '.texto_fulles_dsft($diferencias["TOTALINVOICE"]["FULLES"]).' fulles, $'.numero_dsft($diferencias["TOTALINVOICE"]["VALOR"], 2).' de flores</span>'
             .'</div>';
     $html  = '<div id="id_diferencia_fincas" data-coincide="0" style="margin:0 0 8px; padding:6px 10px; border:1px solid #ef9a9a; background:#ffebee; color:#c62828; font-size:13px;">';
     $html .= '<strong>DIFERENCIA CON LAS FINCAS</strong>';
@@ -26719,9 +26763,9 @@ function alertas_invoice_dsft($codigo_factura_cliente)
             $factura = $datos["NOCUADRAN"][$i-1];
             $numero  = trim((string)$factura["NUMERO"]);
             if((int)$factura["SINTOTAL"] == 1)
-                $motivo = "no tiene TOTAL en su cabecera (líneas + cajas = $".number_format($factura["SUMA"], 2).")";
+                $motivo = "no tiene TOTAL en su cabecera (líneas + cajas = $".numero_dsft($factura["SUMA"], 2).")";
             else
-                $motivo = "no cuadra: líneas + cajas = $".number_format($factura["SUMA"], 2)." y su TOTAL es $".number_format($factura["TOTALCABECERA"], 2)." (diferencia $".number_format(abs($factura["DIFERENCIA"]), 2).")";
+                $motivo = "no cuadra: líneas + cajas = $".numero_dsft($factura["SUMA"], 2)." y su TOTAL es $".numero_dsft($factura["TOTALCABECERA"], 2)." (diferencia $".numero_dsft(abs($factura["DIFERENCIA"]), 2).")";
             $respuesta["ALERTAS"][] = "Factura ".(($numero == "") ? "sin número" : $numero)." (".trim((string)$factura["FINCA"])."): ".$motivo;
             }
         }
@@ -27203,8 +27247,18 @@ function piezas_invoice_dsft($codigo_factura_cliente)
     return $piezas;
     }
 
-// "1,250.50 KG" o "" sin peso: lo que sale en TOTAL WEIGHT.
+// "1250.50 KG" o "" sin peso: lo que sale en TOTAL WEIGHT en las pantallas y
+// en los avisos (#108: sin separador de miles).
 function texto_peso_dsft($peso)
+    {
+    if($peso === null || $peso === "")
+        return "";
+    return numero_dsft((float)$peso, 2)." KG";
+    }
+
+// #108: el mismo peso para las celdas de los Excel (packing e invoice), que
+// no cambian de formato: "1,250.50 KG", como salio siempre.
+function texto_peso_excel_dsft($peso)
     {
     if($peso === null || $peso === "")
         return "";
@@ -27273,7 +27327,7 @@ function grabar_peso_guia_base_dsft($codigo_consolidado, $codigo_guia, $valor, $
             return json_encode(array("OK" => 0, "MENSAJE" => "No se pudo grabar el peso"));
             }
         }
-    return json_encode(array("OK" => 1, "CAMBIO" => $cambio ? 1 : 0, "PESO" => $peso, "TEXTO" => ($peso === null) ? "" : number_format($peso, 2)));
+    return json_encode(array("OK" => 1, "CAMBIO" => $cambio ? 1 : 0, "PESO" => $peso, "TEXTO" => ($peso === null) ? "" : numero_dsft($peso, 2)));
     }
 
 // ----- La tabla PACKING POR GUIA -----
@@ -27886,7 +27940,7 @@ function registra_cambios_tabla_dsft($tabla, $antes, $despues, $extra = array())
         $muestra = ($nueva !== null) ? $nueva : $previa;
         $nombre  = isset($muestra[$columna_nombre]) ? (string)$muestra[$columna_nombre] : "";
         if($tabla == "movimiento_balance")
-            $nombre = $nombre." ".(((float)$muestra["CARGO"] != 0) ? "$".number_format((float)$muestra["CARGO"], 2) : "$".number_format((float)$muestra["ABONO"], 2));
+            $nombre = $nombre." ".(((float)$muestra["CARGO"] != 0) ? "$".numero_dsft((float)$muestra["CARGO"], 2) : "$".numero_dsft((float)$muestra["ABONO"], 2));
         $datos   = $extra;
         if(isset($definicion["GRUPO"]) && isset($muestra[strtoupper($definicion["GRUPO"])]))
             $datos["GRUPO"] = (int)$muestra[strtoupper($definicion["GRUPO"])];
@@ -28827,7 +28881,7 @@ function muestra_trazabilidad($elemento, $codigo, $clase = "")
     $html  = '<div class="trazabilidad_dsft" data-elemento="'.escapar_html_dsft($elemento).'" data-codigo="'.$codigo.'">';
     $html .= '<div class="titulo_trazabilidad" style="text-align:center; font-size:13px; padding-top:8px; margin-bottom:6px;"><strong>'.escapar_html_dsft($titulo).'</strong></div>';
     if($total_eventos > 500)
-        $html .= '<div class="aviso_trazabilidad" style="text-align:center; font-size:11px; color:#8a4b00; margin-bottom:4px;">Hay '.number_format($total_eventos).' movimientos: se muestran los últimos 500.</div>';
+        $html .= '<div class="aviso_trazabilidad" style="text-align:center; font-size:11px; color:#8a4b00; margin-bottom:4px;">Hay '.numero_dsft($total_eventos, 0).' movimientos: se muestran los últimos 500.</div>';
     // #103 (punto 9): la tabla ocupa todo el ancho del dialogo (que ahora llena
     // la pantalla), con el encabezado fijo al desplazar: HORA, USUARIO y ACCION
     // lo justo y en un renglon; OBS. y DETALLE se reparten el resto, en 40 y
@@ -29882,7 +29936,7 @@ function pesos_de_factura_cliente_dsft($codigo_factura_cliente)
 // cada una y al final "TOTAL WEIGHT:" con la suma; con una sola guia con peso,
 // solo TOTAL WEIGHT; sin pesos, TOTAL WEIGHT en blanco (como el packing).
 // Devuelve array(1 => array("ROTULO", "VALOR", "TOTAL" => true en la ultima)).
-function filas_peso_invoice_dsft($pesos)
+function filas_peso_invoice_dsft($pesos, $para_excel = 0)
     {
     $filas  = array();
     $guias  = (is_array($pesos) && isset($pesos["GUIAS"]) && is_array($pesos["GUIAS"])) ? $pesos["GUIAS"] : array();
@@ -29893,11 +29947,11 @@ function filas_peso_invoice_dsft($pesos)
         for($i=1; $i<=$total; $i++)
             {
             $numero++;
-            $filas[$numero] = array("ROTULO" => "WEIGHT ".trim((string)$guias[$i]["NUMEROGUIA"]).":", "VALOR" => texto_peso_dsft($guias[$i]["PESOKG"]), "TOTAL" => false);
+            $filas[$numero] = array("ROTULO" => "WEIGHT ".trim((string)$guias[$i]["NUMEROGUIA"]).":", "VALOR" => ((int)$para_excel == 1) ? texto_peso_excel_dsft($guias[$i]["PESOKG"]) : texto_peso_dsft($guias[$i]["PESOKG"]), "TOTAL" => false);
             }
         }
     $numero++;
-    $filas[$numero] = array("ROTULO" => "TOTAL WEIGHT:", "VALOR" => ($total > 0 && isset($pesos["TOTAL"]) && $pesos["TOTAL"] !== null) ? texto_peso_dsft($pesos["TOTAL"]) : "", "TOTAL" => true);
+    $filas[$numero] = array("ROTULO" => "TOTAL WEIGHT:", "VALOR" => ($total > 0 && isset($pesos["TOTAL"]) && $pesos["TOTAL"] !== null) ? (((int)$para_excel == 1) ? texto_peso_excel_dsft($pesos["TOTAL"]) : texto_peso_dsft($pesos["TOTAL"])) : "", "TOTAL" => true);
     return $filas;
     }
 
@@ -30491,7 +30545,7 @@ function cajas_del_texto_dsft($json, $texto_pdf)
             {
             $antes                 = $linea["TALLOS_TOTAL"];
             $linea["TALLOS_TOTAL"] = (round($pares[$i-1]["TALLOS"], 6) == round($pares[$i-1]["TALLOS"], 0)) ? (int)round($pares[$i-1]["TALLOS"], 0) : $pares[$i-1]["TALLOS"];
-            $linea = agrega_observacion_linea_dsft($linea, "Tallos corregidos: ".cantidad_control_dsft($antes)." → ".cantidad_control_dsft($linea["TALLOS_TOTAL"])." (la columna de tallos del PDF; ".precio_control_dsft($linea["PRECIO_UNITARIO"])." × ".cantidad_control_dsft($linea["TALLOS_TOTAL"])." = ".number_format((float)$linea["PRECIO_TOTAL"], 2, ".", ",").")");
+            $linea = agrega_observacion_linea_dsft($linea, "Tallos corregidos: ".cantidad_control_dsft($antes)." → ".cantidad_control_dsft($linea["TALLOS_TOTAL"])." (la columna de tallos del PDF; ".precio_control_dsft($linea["PRECIO_UNITARIO"])." × ".cantidad_control_dsft($linea["TALLOS_TOTAL"])." = ".numero_dsft((float)$linea["PRECIO_TOTAL"], 2).")");
             $respuesta["TALLOS"]++;
             $respuesta["TEXTOS"][] = "línea ".$i." (".$variedad."): tallos ".cantidad_control_dsft($antes)." → ".cantidad_control_dsft($linea["TALLOS_TOTAL"])." (eran los de una caja; con los del renglón el precio da el total)";
             }
@@ -30508,9 +30562,9 @@ function cajas_del_texto_dsft($json, $texto_pdf)
                     $linea["RAMOS"] = (int)round($ramos * $veces, 0);
                 $linea["TALLOS_TOTAL"] = (int)round($tallos_antes * $veces, 0);
                 $linea["PRECIO_TOTAL"] = round($monto_antes * $veces, 2);
-                $linea = agrega_observacion_linea_dsft($linea, "Renglón de ".$veces." cajas: la lectura traía los valores de una caja (".cantidad_control_dsft($tallos_antes)." tallos, ".number_format($monto_antes, 2, ".", ",").") y quedan los del renglón del PDF (".cantidad_control_dsft($linea["TALLOS_TOTAL"])." tallos, ".number_format((float)$linea["PRECIO_TOTAL"], 2, ".", ",").")");
+                $linea = agrega_observacion_linea_dsft($linea, "Renglón de ".$veces." cajas: la lectura traía los valores de una caja (".cantidad_control_dsft($tallos_antes)." tallos, ".numero_dsft($monto_antes, 2).") y quedan los del renglón del PDF (".cantidad_control_dsft($linea["TALLOS_TOTAL"])." tallos, ".numero_dsft((float)$linea["PRECIO_TOTAL"], 2).")");
                 $respuesta["POR_CAJA"]++;
-                $respuesta["TEXTOS"][] = "línea ".$i." (".$variedad."): renglón de ".$veces." cajas, la lectura traía los valores de una; quedan ".cantidad_control_dsft($linea["TALLOS_TOTAL"])." tallos y ".number_format((float)$linea["PRECIO_TOTAL"], 2, ".", ",")." (la suma pasa a ser la impresa)";
+                $respuesta["TEXTOS"][] = "línea ".$i." (".$variedad."): renglón de ".$veces." cajas, la lectura traía los valores de una; quedan ".cantidad_control_dsft($linea["TALLOS_TOTAL"])." tallos y ".numero_dsft((float)$linea["PRECIO_TOTAL"], 2)." (la suma pasa a ser la impresa)";
                 }
             else
                 {
@@ -30651,13 +30705,13 @@ function corrige_suma_por_cajas_dsft($json, $texto_pdf)
             }
         if($dice === null)
             return $respuesta;
-        $respuesta["ALERTA"] = "Revisar total: las líneas suman ".number_format($suma, 2, ".", ",")." y la factura dice ".number_format($dice, 2, ".", ",")."; hay renglones que valen por varias cajas.";
+        $respuesta["ALERTA"] = "Revisar total: las líneas suman ".numero_dsft($suma, 2)." y la factura dice ".numero_dsft($dice, 2)."; hay renglones que valen por varias cajas.";
         $clave_caja  = $lineas[0]["CAJA"];
         $clave_linea = $lineas[0]["LINEA"];
         $previa      = (isset($json["CAJAS"][$clave_caja]["CONTENIDO"][$clave_linea]["ALERTA"]) && is_string($json["CAJAS"][$clave_caja]["CONTENIDO"][$clave_linea]["ALERTA"])) ? trim($json["CAJAS"][$clave_caja]["CONTENIDO"][$clave_linea]["ALERTA"]) : "";
         if(strpos($previa, "Revisar total:") === false)
             $respuesta["JSON"]["CAJAS"][$clave_caja]["CONTENIDO"][$clave_linea]["ALERTA"] = ($previa == "" || $previa === "null") ? $respuesta["ALERTA"] : $previa." | ".$respuesta["ALERTA"];
-        $respuesta["TEXTOS"][] = "renglones de varias cajas: la suma ".number_format($suma, 2, ".", ",")." no es la impresa y multiplicando no cuadra de una sola forma: queda como vino, con alerta";
+        $respuesta["TEXTOS"][] = "renglones de varias cajas: la suma ".numero_dsft($suma, 2)." no es la impresa y multiplicando no cuadra de una sola forma: queda como vino, con alerta";
         return $respuesta;
         }
     for($k=1; $k<=$total_candidatas; $k++)
@@ -30677,7 +30731,7 @@ function corrige_suma_por_cajas_dsft($json, $texto_pdf)
             $linea["RAMOS"] = (int)round($ramos * $veces, 0);
         $linea["TALLOS_TOTAL"] = (int)round($tallos_antes * $veces, 0);
         $linea["PRECIO_TOTAL"] = round($monto_antes * $veces, 2);
-        $linea = agrega_observacion_linea_dsft($linea, "Renglón de ".$veces." cajas: la lectura traía los valores de una caja (".cantidad_control_dsft($tallos_antes)." tallos, ".number_format($monto_antes, 2, ".", ",").") y quedan los del renglón completo (".cantidad_control_dsft($linea["TALLOS_TOTAL"])." tallos, ".number_format((float)$linea["PRECIO_TOTAL"], 2, ".", ",").")");
+        $linea = agrega_observacion_linea_dsft($linea, "Renglón de ".$veces." cajas: la lectura traía los valores de una caja (".cantidad_control_dsft($tallos_antes)." tallos, ".numero_dsft($monto_antes, 2).") y quedan los del renglón completo (".cantidad_control_dsft($linea["TALLOS_TOTAL"])." tallos, ".numero_dsft((float)$linea["PRECIO_TOTAL"], 2).")");
         $respuesta["JSON"]["CAJAS"][$clave_caja]["CONTENIDO"][$clave_linea] = $linea;
         $respuesta["LINEAS"]++;
         $respuesta["TEXTOS"][] = "línea ".$i." (".((isset($linea["VARIEDAD"]) && is_scalar($linea["VARIEDAD"])) ? (string)$linea["VARIEDAD"] : "?")."): renglón de ".$veces." cajas con los valores de una; multiplicado, la suma pasa a ser la impresa";
@@ -31549,7 +31603,7 @@ function total_cabecera_excel_dsft($json, $texto_hoja)
     $respuesta["CAMBIO"] = true;
     $respuesta["ANTES"]  = $total_cabecera;
     $respuesta["AHORA"]  = $suma;
-    $respuesta["TEXTO"]  = "el TOTAL de la cabecera que devolvió el modelo (".number_format($total_cabecera, 2, ".", ",").") no está en ninguna celda de la hoja y la suma de las líneas (".number_format($suma, 2, ".", ",").") sí: la cabecera toma la suma";
+    $respuesta["TEXTO"]  = "el TOTAL de la cabecera que devolvió el modelo (".numero_dsft($total_cabecera, 2).") no está en ninguna celda de la hoja y la suma de las líneas (".numero_dsft($suma, 2).") sí: la cabecera toma la suma";
     return $respuesta;
     }
 
@@ -32226,7 +32280,7 @@ function lista_usuarios_conectados_dsft($filtro)
         $html_filas .= '<td class="td_opc" onclick="event.stopPropagation();">';
         if($estado == 1 && $es_propia == 0)
             $html_filas .= '<a class="icono_opcion" href="javascript: abre_baja_sesion('.$codigo.');" title="Dar de baja (cerrar la sesión)"><i class="icon-switch" style="color: #88010e;"></i></a>';
-        $html_filas .= '</td>';
+        $html_filas .= '</td>'; 
         $html_filas .= '</tr>';
         }
 
@@ -33266,7 +33320,7 @@ function devuelve_adjuntos_a_la_base_dsft($desde_codigo = 0, $maximo = 0, $segun
 // Megas con un decimal, para los textos: 1572864 -> "1.5"
 function megas_adjuntos_dsft($bytes)
     {
-    return number_format(((float)$bytes) / 1048576, 1, '.', ',');
+    return numero_dsft(((float)$bytes) / 1048576, 1);
     }
 
 // EL RENGLON DE LA CORRIDA EN LA TRAZABILIDAD (tipo de evento 22): uno por
@@ -33333,9 +33387,9 @@ function registra_corrida_adjuntos_dsft($codigo_evento, $accion, $origen, $tanda
             }
         $parametros = parametros_adjuntos_disco_dsft();
         if($accion == "MOVER")
-            $observacion1 = "ADJUNTOS AL DISCO: ".$movidos." movidos (".number_format($megas, 1, '.', ',')." MB), ".$fallaron." fallaron, ".$faltan." faltan";
+            $observacion1 = "ADJUNTOS AL DISCO: ".$movidos." movidos (".numero_dsft($megas, 1)." MB), ".$fallaron." fallaron, ".$faltan." faltan";
         else
-            $observacion1 = "ADJUNTOS DEVUELTOS A LA BASE: ".$movidos." devueltos (".number_format($megas, 1, '.', ',')." MB), ".$fallaron." fallaron, ".$faltan." faltan";
+            $observacion1 = "ADJUNTOS DEVUELTOS A LA BASE: ".$movidos." devueltos (".numero_dsft($megas, 1)." MB), ".$fallaron." fallaron, ".$faltan." faltan";
         $observacion2 = "ORIGEN: [".$origen."], TANDAS: [".$tandas."], MESES EN LA BASE: [".intval($parametros['MESES'])."], CARPETA: [".$parametros['CARPETA']."]";
         if($codigo_evento == 0)
             return registra_transaccion(
@@ -33978,15 +34032,15 @@ function resumen_adjuntos_configuracion_dsft()
     if(intval($resumen['CARPETAOK']) == 0)
         $html .= '<div class="aviso_rojo" id="id_aviso_carpeta"><strong>'.escapar_html_dsft($resumen['CARPETAERROR']).'</strong><br>Mientras no se corrija, no se mueve ningún adjunto.</div>';
     $html .= '<table class="resumen_adjuntos">';
-    $html .= '<tr><td class="rotulo_resumen">En la base:</td><td><strong id="id_adjuntos_en_base">'.number_format($resumen['ENBASE']).'</strong> adjuntos, <strong>'.megas_adjuntos_dsft($resumen['BYTESBASE']).' MB</strong></td></tr>';
-    $html .= '<tr><td class="rotulo_resumen">En el disco:</td><td><strong id="id_adjuntos_en_disco">'.number_format($resumen['ENDISCO']).'</strong> adjuntos, <strong>'.megas_adjuntos_dsft($resumen['BYTESDISCO']).' MB</strong></td></tr>';
-    $html .= '<tr><td class="rotulo_resumen">Listos para moverse:</td><td><strong id="id_adjuntos_listos">'.number_format($resumen['LISTOS']).'</strong> adjuntos, <strong>'.megas_adjuntos_dsft($resumen['BYTESLISTOS']).' MB</strong>'
+    $html .= '<tr><td class="rotulo_resumen">En la base:</td><td><strong id="id_adjuntos_en_base">'.numero_dsft($resumen['ENBASE'], 0).'</strong> adjuntos, <strong>'.megas_adjuntos_dsft($resumen['BYTESBASE']).' MB</strong></td></tr>';
+    $html .= '<tr><td class="rotulo_resumen">En el disco:</td><td><strong id="id_adjuntos_en_disco">'.numero_dsft($resumen['ENDISCO'], 0).'</strong> adjuntos, <strong>'.megas_adjuntos_dsft($resumen['BYTESDISCO']).' MB</strong></td></tr>';
+    $html .= '<tr><td class="rotulo_resumen">Listos para moverse:</td><td><strong id="id_adjuntos_listos">'.numero_dsft($resumen['LISTOS'], 0).'</strong> adjuntos, <strong>'.megas_adjuntos_dsft($resumen['BYTESLISTOS']).' MB</strong>'
         .' (de correos con más de '.intval($resumen['MESES']).(($resumen['MESES'] == 1) ? ' mes' : ' meses').')</td></tr>';
     if(intval($resumen['SINFECHA']) > 0)
-        $html .= '<tr><td class="rotulo_resumen">Sin fecha:</td><td><strong>'.number_format($resumen['SINFECHA']).'</strong> adjuntos sin correo ni fecha propia: se quedan en la base</td></tr>';
+        $html .= '<tr><td class="rotulo_resumen">Sin fecha:</td><td><strong>'.numero_dsft($resumen['SINFECHA'], 0).'</strong> adjuntos sin correo ni fecha propia: se quedan en la base</td></tr>';
     $html .= '<tr><td class="rotulo_resumen">Carpeta del disco:</td><td>'.escapar_html_dsft($resumen['CARPETA']);
     if(intval($resumen['CARPETAOK']) == 1 && (float)$resumen['LIBRE'] >= 0)
-        $html .= ' &middot; '.number_format(((float)$resumen['LIBRE']) / 1073741824, 1).' GB libres';
+        $html .= ' &middot; '.numero_dsft(((float)$resumen['LIBRE']) / 1073741824, 1).' GB libres';
     $html .= '</td></tr>';
     $html .= '<tr><td class="rotulo_resumen">Última corrida:</td><td id="id_ultima_corrida">';
     if($resumen['ULTIMAFECHA'] != "")
@@ -34036,4 +34090,126 @@ function compactar_adjuntos_configuracion_dsft($codigo_evento)
     $compactada = compacta_tabla_adjuntos_dsft((int)$codigo_evento);
     suelta_candado_adjuntos_dsft();
     return json_encode($compactada);
+    }
+
+// =====================================================================
+// #108: FORMATO UNICO DE LOS NUMEROS
+// =====================================================================
+// Todo numero que DivaSOFT muestra (pantallas, dialogos, alertas, correos y
+// los textos nuevos de la trazabilidad) sale sin separador de miles y con
+// punto decimal: 1250.50, 18550, 700.00. $decimales es la cantidad de
+// decimales de cada dato (no cambia: 2 por defecto, 0 para los enteros).
+// No se usa en las celdas de los Excel, que conservan su formato.
+function numero_dsft($valor, $decimales = 2)
+    {
+    return number_format((float)$valor, (int)$decimales, ".", "");
+    }
+
+// =====================================================================
+// #108 (parte 2): CONSOLIDADO ACTIVO / INACTIVO y aviso de cajas del packing
+// =====================================================================
+
+// 1 si el consolidado existe y esta inactivo (ESTADO = 0); 0 si esta activo,
+// eliminado o no existe (eso lo avisan las comprobaciones de siempre).
+function consolidado_inactivo_dsft($codigo_consolidado)
+    {
+    global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
+    $codigo_consolidado = (int)$codigo_consolidado;
+    if($codigo_consolidado <= 0)
+        return 0;
+    $resultado = mysqli_query($link, "SELECT ESTADO AS ESTADO FROM consolidado WHERE CODIGO = ".$codigo_consolidado);
+    if(!$resultado || mysqli_num_rows($resultado) == 0)
+        return 0;
+    $fila = mysqli_fetch_assoc($resultado);
+    return ((int)$fila["ESTADO"] == 0) ? 1 : 0;
+    }
+
+// "2026-12-17" -> "17.12.2026" ("" si no es una fecha).
+function fecha_puntos_dsft($fecha)
+    {
+    if(!preg_match('/^(\d{4})-(\d{2})-(\d{2})/', trim((string)$fecha), $partes))
+        return "";
+    return $partes[3].".".$partes[2].".".$partes[1];
+    }
+
+// La celda EST del listado de consolidados: ACT (verde, como siempre) o INA
+// (gris), con clic para cambiarlo. Es un <a>: el clic no abre el consolidado
+// (clic_fila_consolidado deja pasar los <a>); lo atiende la consola con
+// data-codigo, data-activo y data-fecha (dd.mm.yyyy, para la pregunta).
+function html_estado_consolidado_dsft($codigo, $estado, $fecha)
+    {
+    $activo = ((int)$estado == 1);
+    $titulo = $activo
+        ? "Activo. Clic para inactivarlo: deja de salir en los selectores para asignar o transferir facturas (sigue en este listado)."
+        : "Inactivo: no sale en los selectores para asignar o transferir facturas. Clic para activarlo.";
+    return '<a class="estado_consolidado_listado" data-codigo="'.(int)$codigo.'" data-activo="'.($activo ? 1 : 0).'" data-fecha="'.htmlspecialchars(fecha_puntos_dsft($fecha), ENT_QUOTES, "UTF-8").'"'
+        .' style="cursor:pointer; text-decoration:none;" title="'.htmlspecialchars($titulo, ENT_QUOTES, "UTF-8").'">'
+        .($activo ? '<span style="color: #2e7d32; font-weight: bold;">ACT</span>' : '<span style="color: #888;">INA</span>')
+        .'</a>';
+    }
+
+// Cambia solo el estado de un consolidado: $activo "1" (activo) o "0"
+// (inactivo). No toca los eliminados. Devuelve "OK" o el mensaje.
+function cambiar_estado_consolidado_base_dsft($codigo, $activo, $codigo_usuario)
+    {
+    global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
+    $codigo         = (int)$codigo;
+    $codigo_usuario = (int)$codigo_usuario;
+    $activo         = trim((string)$activo);
+    if($codigo <= 0)
+        return "Consolidado inválido";
+    if($activo !== "0" && $activo !== "1")
+        return "Estado inválido";
+    $resultado = mysqli_query($link, "SELECT ESTADO AS ESTADO FROM consolidado WHERE CODIGO = ".$codigo);
+    if(!$resultado)
+        return "No se pudo cambiar el estado del consolidado";
+    if(mysqli_num_rows($resultado) == 0)
+        return "El consolidado no existe";
+    $fila = mysqli_fetch_assoc($resultado);
+    if((int)$fila["ESTADO"] < 0)
+        return "El consolidado fue eliminado";
+    if((int)$fila["ESTADO"] == (int)$activo)
+        return "OK";
+    $sql = "UPDATE consolidado SET
+        ESTADO                = ".(int)$activo.",
+        CODIGOUSUARIOMODIFICA = ".$codigo_usuario.",
+        FECHAMODIFICACION     = NOW()
+        WHERE CODIGO = ".$codigo."
+          AND ESTADO >= 0";
+    if(!mysqli_query($link, $sql))
+        return "No se pudo cambiar el estado del consolidado";
+    return "OK";
+    }
+
+// AJAX (POST): el clic en ACT / INA del listado. Con la trazabilidad de los
+// cambios del consolidado (#099: antes y ahora, usuario). Devuelve JSON
+// {"OK":1, "ESTADO":0|1, "HTML": la celda EST} o {"OK":0, "MENSAJE"}.
+function cambiar_estado_consolidado_dsft($codigo, $activo, $codigo_usuario)
+    {
+    global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
+    $codigo    = (int)$codigo;
+    $respuesta = graba_con_traza_tabla_dsft("cambiar_estado_consolidado_base_dsft", array($codigo, $activo, $codigo_usuario), "consolidado", "CODIGO = ".$codigo);
+    if($respuesta != "OK")
+        return json_encode(array("OK" => 0, "MENSAJE" => $respuesta));
+    $resultado = mysqli_query($link, "SELECT ESTADO AS ESTADO, FECHACONSOLIDADO AS FECHACONSOLIDADO FROM consolidado WHERE CODIGO = ".$codigo);
+    if(!$resultado || mysqli_num_rows($resultado) == 0)
+        return json_encode(array("OK" => 0, "MENSAJE" => "No se pudo leer el consolidado"));
+    $fila = mysqli_fetch_assoc($resultado);
+    return json_encode(array("OK" => 1, "ESTADO" => ((int)$fila["ESTADO"] == 1) ? 1 : 0, "HTML" => html_estado_consolidado_dsft($codigo, $fila["ESTADO"], $fila["FECHACONSOLIDADO"])));
+    }
+
+// #108 (2.3): si las cajas de una guia cambiaron (cantidad o tipo) despues de
+// su packing. $packing: CODIGO, TOTALCAJAS y TOTALFULL del packing; $guia:
+// CAJAS y FULLS de hoy (datos_packing_guias_dsft). Es la condicion del aviso
+// "cajas cambiadas: generar de nuevo" (#095), para la pantalla y el correo.
+function cajas_packing_cambiaron_dsft($packing, $guia)
+    {
+    if(!is_array($packing) || !isset($packing["CODIGO"]) || (int)$packing["CODIGO"] <= 0 || !is_array($guia))
+        return false;
+    if((int)$packing["TOTALCAJAS"] != (int)$guia["CAJAS"])
+        return true;
+    return (isset($guia["FULLS"]) && $guia["FULLS"] !== null && isset($packing["TOTALFULL"]) && $packing["TOTALFULL"] !== null && abs((float)$packing["TOTALFULL"] - (float)$guia["FULLS"]) >= 0.001);
     }

@@ -1,4 +1,4 @@
-<?php 
+<?php  
 // =====================================================================
 // consola_configuracion_dsft.php  (#106, parte 2)
 // =====================================================================
@@ -38,7 +38,7 @@ consulta_permisos($_SESSION['s_codigo'], $permiso);
 <?php include("css_v4.php"); ?>
 <title><?php echo $titulo_hoja;?> - Configuración</title>
 <!-- Funciones comunes (avisos y confirmaciones siempre encima). -->
-<script src="js_comun_dsft.js?v=20270101"></script>
+<script src="js_comun_dsft.js?v=20270102"></script>
 <style>
 body.metro {
     background-color: #edededff !important;
@@ -302,11 +302,6 @@ function ancho_dialogo(ancho_maximo)
     if(ancho_disponible < ancho_maximo)
         return ancho_disponible;
     return ancho_maximo;
-    }
-
-function numero_con_comas(numero)
-    {
-    return String(numero).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
     }
 
 // Confirmacion SI / NO: al tocar SI se ejecuta la accion
@@ -582,7 +577,7 @@ function pide_mover_adjuntos()
         messageBox("No hay adjuntos listos para moverse");
         return;
         }
-    var html = "¿Mover ahora al disco del servidor <strong>" + numero_con_comas(listos) + " adjuntos</strong> (" + escapar_html_dsft(datos.attr("data-megas-listos")) + " MB)?";
+    var html = "¿Mover ahora al disco del servidor <strong>" + formato_numero_dsft(listos, 0) + " adjuntos</strong> (" + escapar_html_dsft(datos.attr("data-megas-listos")) + " MB)?";
     html += '<div style="margin-top: 8px; font-size: 12px; line-height: 1.4;">Son los de correos con más de ' + parseInt(datos.attr("data-meses"), 10) + ' meses. Cada archivo se comprueba antes de quitarlo de la base. Se puede detener en cualquier momento: lo ya movido queda movido.</div>';
     pide_confirmacion("Mover adjuntos al disco", html, function()
         {
@@ -611,9 +606,9 @@ function muestra_avance_adjuntos(texto)
     {
     var hechos = global_movidos_adjuntos + global_fallaron_adjuntos;
     var porcentaje = (global_total_adjuntos > 0) ? Math.min(100, Math.round(hechos * 100 / global_total_adjuntos)) : 0;
-    var linea = "<strong>" + numero_con_comas(global_movidos_adjuntos) + "</strong> de <strong>" + numero_con_comas(global_total_adjuntos) + "</strong> adjuntos movidos (" + global_megas_adjuntos.toFixed(1) + " MB)";
+    var linea = "<strong>" + formato_numero_dsft(global_movidos_adjuntos, 0) + "</strong> de <strong>" + formato_numero_dsft(global_total_adjuntos, 0) + "</strong> adjuntos movidos (" + global_megas_adjuntos.toFixed(1) + " MB)";
     if(global_fallaron_adjuntos > 0)
-        linea += ", <strong>" + numero_con_comas(global_fallaron_adjuntos) + "</strong> no se pudieron mover";
+        linea += ", <strong>" + formato_numero_dsft(global_fallaron_adjuntos, 0) + "</strong> no se pudieron mover";
     $("#id_texto_avance").html(linea + ". " + escapar_html_dsft(texto));
     $("#id_barra_avance_llena").css("width", porcentaje + "%");
     }
@@ -650,7 +645,7 @@ function tanda_mover_adjuntos(desde)
             }
         if(global_detener_adjuntos == 1)
             {
-            termina_mover_adjuntos("Detenido: lo ya movido queda movido. Faltan " + numero_con_comas(parseInt(tanda.FALTAN, 10)) + ".", 0);
+            termina_mover_adjuntos("Detenido: lo ya movido queda movido. Faltan " + formato_numero_dsft(parseInt(tanda.FALTAN, 10), 0) + ".", 0);
             return;
             }
         muestra_avance_adjuntos("Moviendo…");

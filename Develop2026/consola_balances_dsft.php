@@ -1,7 +1,7 @@
 <?php
 include("variables_globales.php");
 include("funciones.php");
-include("valida_sesion.php");  
+include("valida_sesion.php");   
 // CHEQUEO PERMISOS: como las hojas de siempre. Sin el permiso de esta hoja
 // (55) vuelve a home.php. El permiso 56 deja ingresar y anular AJUSTE y SALDO
 // INICIAL: aqui solo decide que opciones se ven; el servidor lo vuelve a
@@ -55,7 +55,7 @@ $cuenta_inicial = (preg_match('/^[0-9]{1,9}$/', $cuenta_pedida) == 1) ? (int)$cu
 <!-- Select2 -->
 <link href="css/select2.min.css" rel="stylesheet" />
 <script src="js/select2.min.js"></script>
-<script src="js_comun_dsft.js?v=20270101"></script>
+<script src="js_comun_dsft.js?v=20270102"></script>
 <style>
 body.metro {
     background-color: #edededff !important;
@@ -568,14 +568,15 @@ function leer_json_balances(data, mensaje)
     return {ERROR: mensaje};
     }
 
-// 1234.5 -> "$1,234.50"; -50 -> lo mismo con el signo menos tipografico
-// (U+2212) delante, como texto_monto_dsft en el servidor.
+// 1234.5 -> "$1234.50"; -50 -> lo mismo con el signo menos tipografico
+// (U+2212) delante, como texto_monto_dsft en el servidor. #108: sin
+// separador de miles, con formato_numero_dsft (js_comun_dsft.js).
 function formato_monto(valor)
     {
     var numero = parseFloat(valor);
     if(isNaN(numero))
         numero = 0;
-    var texto = Math.abs(numero).toLocaleString("en-US", {minimumFractionDigits: 2, maximumFractionDigits: 2});
+    var texto = formato_numero_dsft(Math.abs(numero), 2);
     return (numero < 0 ? "−$" : "$") + texto;
     }
 
@@ -599,13 +600,13 @@ function clase_saldo_claro(claro)
     }
 
 // #097: un saldo de la columna SALDO: sin signo y con su palabra corta en
-// gris ("400.00 a favor", "1,200.00 debe"); azul si es a favor. En el title,
+// gris ("400.00 a favor", "1200.00 debe"); azul si es a favor. En el title,
 // la frase completa.
 function html_saldo_claro(claro)
     {
     if(!claro)
         return "";
-    var monto = parseFloat(claro.MONTO).toLocaleString("en-US", {minimumFractionDigits: 2, maximumFractionDigits: 2});
+    var monto = formato_numero_dsft(claro.MONTO, 2);
     return '<span title="' + escapar_html_dsft(claro.TEXTO) + '"><strong' + (claro.CLASE == "AFAVOR" ? ' class="monto_a_favor"' : '') + '>' + monto + '</strong>'
         + (claro.CORTA != "" ? '<span class="palabra_saldo">' + escapar_html_dsft(claro.CORTA) + '</span>' : '') + '</span>';
     }
@@ -1018,7 +1019,7 @@ function pintar_estado_cuenta()
             html += '<td>' + html_numero_documento(fila) + '</td>';
             html += '<td>' + escapar_html_dsft(fila.MARCACION) + '</td>';
             html += '<td class="td_centro">' + (fila.FULLS !== null ? formato_fulls(fila.FULLS) : '') + '</td>';
-            html += '<td class="td_monto">' + (fila.TALLOS !== null ? parseInt(fila.TALLOS).toLocaleString("en-US") : '') + '</td>';
+            html += '<td class="td_monto">' + (fila.TALLOS !== null ? formato_numero_dsft(parseInt(fila.TALLOS), 0) : '') + '</td>';
             html += '<td class="td_monto">' + html_monto_columna(fila.CARGO) + '</td>';
             html += '<td class="td_monto">' + html_monto_columna(fila.PAGO) + '</td>';
             html += '<td>' + escapar_html_dsft(fila.DETALLE) + '</td>';
@@ -1052,7 +1053,7 @@ function pintar_estado_cuenta()
     else if(es_finca)
         html += '<td colspan="2"><strong>TOTALES DEL RANGO</strong></td>'
             + '<td class="td_centro"><strong>' + formato_fulls(datos.TOTALES.FULLS) + '</strong></td>'
-            + '<td class="td_monto"><strong>' + parseInt(datos.TOTALES.TALLOS).toLocaleString("en-US") + '</strong></td>'
+            + '<td class="td_monto"><strong>' + formato_numero_dsft(parseInt(datos.TOTALES.TALLOS), 0) + '</strong></td>'
             + '<td class="td_monto"><strong>' + formato_monto(datos.TOTALES.CARGOS) + '</strong></td>'
             + '<td class="td_monto"><strong>' + formato_monto(datos.TOTALES.PAGOS) + '</strong></td>'
             + '<td></td>'

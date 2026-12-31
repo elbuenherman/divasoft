@@ -116,7 +116,7 @@ if($funcion == 'elimina_usuario')
 
 	
 	
-// CIUDAD  
+// CIUDAD   
 // funcion devuelve_ciudad por codigo
 if($funcion == 'devuelve_ciudad')
 	echo array2xml(devuelve_ciudad_por_codigo($parametro1));
@@ -518,6 +518,9 @@ if($funcion == 'graba_consolidado_dsft')
     echo graba_consolidado_dsft($parametro1, $parametro2, $parametro3, $parametro4, $parametro5, $parametro6, $parametro7, $parametro8, $parametro9, $parametro10);
 if($funcion == 'elimina_consolidado_dsft')
     echo elimina_consolidado_dsft($parametro1, $parametro2);
+// #108 (2.2): clic en ACT / INA del listado (solo por POST; el usuario sale de la sesion).
+if($funcion == 'cambiar_estado_consolidado_dsft')
+    echo cambiar_estado_consolidado_dsft(isset($_POST['codigo']) ? $_POST['codigo'] : 0, isset($_POST['activo']) ? $_POST['activo'] : "", (int)$_SESSION['s_codigo']);
 if($funcion == 'trazabilidad_consolidado_dsft') 
     echo trazabilidad_consolidado_dsft($parametro1);
 if($funcion == 'opciones_marcaciones_por_cliente_dsft')

@@ -130,7 +130,7 @@ if($res_tipos_js)
 <link href="css/select2.min.css" rel="stylesheet" />
 <script src="js/select2.min.js"></script>
 <!-- JS compartido con otras consolas: aviso breve y selector de guias. -->
-<script src="js_comun_dsft.js?v=20270101"></script>
+<script src="js_comun_dsft.js?v=20270102"></script>
 <style>
 body.metro {
     background-color: #edededff !important;
@@ -163,7 +163,7 @@ textarea, input[type="text"] {
     }
 .grid_consolidados thead {
     background-color: rgb(154, 22, 22);
-    color: white; 
+    color: white;  
     position: sticky;  
     top: 0; 
     z-index: 5;      
@@ -234,6 +234,13 @@ textarea, input[type="text"] {
     }
 .grid_consolidados tbody .grupo_consolidado_seleccionado td:first-child {
     box-shadow: inset 4px 0 0 #88010e !important;
+    }
+/* #108 (2.2): el consolidado inactivo, con el texto atenuado (tambien cuando
+   es el que esta abierto: conserva el fondo y la barra de la seleccion). Los
+   iconos de OPC y los pendientes conservan su color. */
+.grid_consolidados tbody .grupo_consolidado.consolidado_inactivo td,
+.grid_consolidados tbody .grupo_consolidado.consolidado_inactivo td strong {
+    color: #9e9e9e !important;
     }
 
 /* Ayuda del listado (boton "?" junto al titulo). Secciones compactas; las
@@ -702,6 +709,89 @@ function marca_consolidado_seleccionado()
 // Clic otra vez en la fila que YA esta abierta: no se recarga; alterna sus
 // facturas (si alguna esta expandida, contrae todas; si todas estan
 // contraidas, expande todas). Si no tiene facturas, se abre como siempre.
+// #108 (2.2): clic en ACT / INA del listado. Pide confirmacion SI / NO y
+// cambia el estado en el servidor (cambiar_estado_consolidado_dsft, que deja
+// la trazabilidad). Se repinta solo la celda, la fila queda atenuada si paso
+// a inactivo y, si ese consolidado esta abierto en DATOS DEL CONSOLIDADO, su
+// casilla ACTIVO acompana.
+function pide_cambiar_estado_consolidado(enlace)
+    {
+    enlace = $(enlace);
+    var codigo = parseInt(enlace.attr("data-codigo"), 10) || 0;
+    var activo = (enlace.attr("data-activo") == "1");
+    var fecha  = enlace.attr("data-fecha") || "";
+    if(codigo <= 0)
+        return;
+    $("#id_dialog_confirma_factura").html("<p>" + (activo ? "¿Inactivar" : "¿Activar") + " el consolidado <strong>" + codigo + "</strong>"
+        + (fecha != "" ? " del " + escapar_html_dsft(fecha) : "") + "?</p>"
+        + (activo ? '<p style="font-size: 11px; color: #666;">Inactivo deja de salir en los selectores para asignar o transferir facturas. Sigue en este listado y se puede volver a activar.</p>' : ""));
+    $("#id_dialog_confirma_factura").dialog(
+        {
+        modal: true,
+        width: 420,
+        title: activo ? "Inactivar consolidado" : "Activar consolidado",
+        dialogClass: 'myTitleClass',
+        open: function() { poner_dialogo_encima_dsft(this); },
+        buttons:
+            [
+                {
+                text: "SI",
+                class: 'cancelButton',
+                click: function()
+                    {
+                    $(this).dialog("close");
+                    cambiar_estado_consolidado(codigo, activo ? 0 : 1);
+                    }
+                },
+                {
+                text: "NO",
+                class: 'cancelButton',
+                click: function() { $(this).dialog("close"); }
+                }
+            ]
+        });
+    }
+
+function cambiar_estado_consolidado(codigo, activo)
+    {
+    $("#id_espera").show();
+    var obj_ajax = $.post("funciones_ajax.php?funcion=cambiar_estado_consolidado_dsft", {codigo: codigo, activo: activo});
+    obj_ajax.done(function(data)
+        {
+        $("#id_espera").hide();
+        var datos = null;
+        try
+            {
+            datos = JSON.parse(data);
+            }
+        catch(error)
+            {
+            datos = null;
+            }
+        if(!datos || parseInt(datos.OK) != 1)
+            {
+            messageBox((datos && datos.MENSAJE) ? escapar_html_dsft(datos.MENSAJE) : "No se pudo cambiar el estado del consolidado");
+            return;
+            }
+        $("#id_estado_listado_" + codigo).html(datos.HTML);
+        $("#id_grupo_consolidado_" + codigo).toggleClass("consolidado_inactivo", parseInt(datos.ESTADO) != 1);
+        if(parseInt($("#id_codigo_consolidado").val(), 10) == codigo)
+            $("#id_estado_consolidado").prop("checked", parseInt(datos.ESTADO) == 1);
+        });
+    obj_ajax.fail(function()
+        {
+        $("#id_espera").hide();
+        messageBox("No se pudo cambiar el estado del consolidado");
+        });
+    }
+
+$(document).on("click", ".estado_consolidado_listado", function(evento)
+    {
+    evento.preventDefault();
+    evento.stopPropagation();
+    pide_cambiar_estado_consolidado(this);
+    });
+
 function clic_fila_consolidado(evento, codigo)
     {
     if($(evento.target).closest("a").length > 0)
@@ -3176,10 +3266,16 @@ function html_envio_correo_packing(datos)
     // #107 (3): si el peso de la guia cambio despues de generar este packing, va
     // arriba y en rojo, como las alertas del invoice (el dato lo decide el
     // servidor: AVISOPESO). Con esta alerta el boton es ENVIAR CON ALERTAS.
-    if(datos.AVISOPESO)
+    // #108 (2.3): y si cambiaron las cajas (AVISOCAJAS), en el mismo recuadro.
+    if(datos.AVISOPESO || datos.AVISOCAJAS)
         {
         html += '<div class="bloque_alertas_packing" id="id_aviso_peso_correo" style="margin: 0 0 8px; padding: 6px 10px; border: 1px solid #ef9a9a; background: #ffebee; color: #c62828; font-size: 12px;">';
-        html += '<strong>ALERTAS DEL PACKING</strong><ul style="margin: 4px 0 0 18px; padding: 0;"><li>' + escapar_html_dsft(datos.AVISOPESO) + '</li></ul></div>';
+        html += '<strong>ALERTAS DEL PACKING</strong><ul style="margin: 4px 0 0 18px; padding: 0;">';
+        if(datos.AVISOPESO)
+            html += '<li>' + escapar_html_dsft(datos.AVISOPESO) + '</li>';
+        if(datos.AVISOCAJAS)
+            html += '<li>' + escapar_html_dsft(datos.AVISOCAJAS) + '</li>';
+        html += '</ul></div>';
         }
     if(parseInt(datos.MODOPRUEBA) == 1)
         html += '<p style="margin: 0 0 8px; color: #e65100; font-weight: bold;">MODO PRUEBA: se enviará solo a ' + escapar_html_dsft(datos.CORREOPRUEBA) + '</p>';
@@ -3254,7 +3350,7 @@ function cerrar_peso_guia(celda, grabar)
     global_peso_guia_editando = false;
     if(!grabar || valor == anterior)
         {
-        celda.html(anterior == "" ? "" : escapar_html_dsft(parseFloat(anterior).toLocaleString("en-US", {minimumFractionDigits: 2, maximumFractionDigits: 2})));
+        celda.html(anterior == "" ? "" : escapar_html_dsft(formato_numero_dsft(anterior, 2)));
         global_peso_guia_cerrando = false;
         return;
         }
@@ -3460,7 +3556,7 @@ function preparar_envio_packing(codigo_packing)
         global_packing_a_enviar = parseInt(codigo_packing);
         // #107 (3): con la alerta del peso hay que pulsar ENVIAR CON ALERTAS a
         // proposito; sin ella, el SI / NO de siempre.
-        var botones_packing = datos.AVISOPESO
+        var botones_packing = (datos.AVISOPESO || datos.AVISOCAJAS)
             ? [
               {text: "ENVIAR CON ALERTAS", class: 'cancelButton', click: function() { $(this).dialog("close"); enviar_packing_correo(); }},
               {text: "CANCELAR", class: 'cancelButton', click: function() { $(this).dialog("close"); }}
@@ -3797,13 +3893,11 @@ function leer_json_balance(data, mensaje)
     return {ERROR: mensaje};
     }
 
-// 1234.5 -> "1,234.50" (negativos con signo).
+// 1234.5 -> "1234.50" (negativos con signo). #108: sin separador de miles,
+// con formato_numero_dsft (js_comun_dsft.js).
 function formato_monto_balance(valor)
     {
-    var numero = parseFloat(valor);
-    if(isNaN(numero))
-        numero = 0;
-    return numero.toLocaleString("en-US", {minimumFractionDigits: 2, maximumFractionDigits: 2});
+    return formato_numero_dsft(valor, 2);
     }
 
 // Una factura que no cuadra, en palabras (sin HTML: se escapa al dibujarla).
@@ -5833,7 +5927,7 @@ function grilla_cerrar(grabar)
         if(!precio.vacio && precio.error == "" && $.trim(String(texto)) != edicion.original)
             {
             valor    = precio.texto;
-            mostrado = precio.valor.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+            mostrado = formato_numero_dsft(precio.valor, 2);
             }
         }
     else if(grabar && edicion.campo == "CM")
