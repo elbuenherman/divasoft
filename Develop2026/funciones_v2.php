@@ -24802,8 +24802,24 @@ function tipos_caja_sin_full_dsft($json)
         if(!is_array($caja))
             continue;
         $tipo = (isset($caja["TIPO_CAJA"]) && is_scalar($caja["TIPO_CAJA"]) && !is_bool($caja["TIPO_CAJA"])) ? strtr(trim((string)$caja["TIPO_CAJA"]), "abcdefghijklmnopqrstuvwxyz", "ABCDEFGHIJKLMNOPQRSTUVWXYZ") : "";
+        // #110 (A1): una caja que ya quedo HB porque su tipo se tomo del texto
+        // del PDF ("2 HJ" = 2 cajas HB) y cuya linea conserva la alerta del
+        // modelo sobre el tipo HJ: esa alerta ya esta resuelta y pasa a
+        // OBSERVACIONES, igual que cuando la caja llega como HJ.
+        $hj_del_texto = false;
+        if($tipo == "HB" && isset($caja["CONTENIDO"]) && is_array($caja["CONTENIDO"]))
+            {
+            $claves_hj = array_keys($caja["CONTENIDO"]);
+            for($l=1; $l<=count($claves_hj); $l++)
+                {
+                $linea_hj = $caja["CONTENIDO"][$claves_hj[$l-1]];
+                if(is_array($linea_hj) && isset($linea_hj["TIPO_CAJA_RENGLON"]) && $linea_hj["TIPO_CAJA_RENGLON"] === "HB" && isset($linea_hj["ALERTA"]) && is_string($linea_hj["ALERTA"])
+                   && preg_match('/(?<![A-Za-z])HJ(?![A-Za-z])/', $linea_hj["ALERTA"]) == 1 && preg_match('/tipo|caja|est[aá]ndar|equivalen/i', $linea_hj["ALERTA"]) == 1)
+                    $hj_del_texto = true;
+                }
+            }
         // HJ = HB.
-        if($tipo == "HJ")
+        if($tipo == "HJ" || $hj_del_texto)
             {
             $caja["TIPO_CAJA"] = "HB";
             $respuesta["HJ"]++;
@@ -24909,8 +24925,9 @@ function tipos_caja_sin_full_dsft($json)
 //      1.50", el desglose por tipo, la tabla de tipos, el pie de LA
 //      CONCHITA... Solo si dan un unico valor.
 //   2. Si no hay ninguno: "TOTAL FULL BOXES | 1" (FLORIGENE) y "TOT.BOX |
-//      16.50" o "TOTAL BOXES 16.50" cuando el numero trae 1 o 2 decimales (sin
-//      decimales es una cantidad de piezas, no de fulles).
+//      16.50" o "TOTAL BOXES 16.50" cuando el numero trae decimales: 1 o 2, y
+//      desde el #110 tambien 3 o 4 con punto ("0.5000"). Sin decimales es una
+//      cantidad de piezas, no de fulles.
 // Devuelve el numero, o null si la factura no lo imprime (o imprime varios
 // distintos y no se puede saber cual es).
 function fulles_impresos_factura_dsft($texto)
@@ -24935,9 +24952,13 @@ function fulles_impresos_factura_dsft($texto)
             $renglon = preg_replace('/[ \t]+/', ' ', $renglones[$i-1]);
             $partes  = array();
             $valor   = null;
-            if(preg_match('/(?<![A-Z])TOT(?:AL)?\.?\s*FULL\s*BOX(?:ES)?\s*[:=]?\s*([0-9]+(?:[.,][0-9]{1,3})?)(?![0-9.,])/', $renglon, $partes) == 1)
+            // #110 (A3): tambien con 3 y 4 decimales ("TOTAL BOXES | 0.5000" de
+            // MYSTICFLOWERS = 0.5 fulles), solo con punto decimal (con coma,
+            // "1,250" puede ser un millar). Sin decimales sigue siendo una
+            // cantidad de piezas, no de fulles.
+            if(preg_match('/(?<![A-Z])TOT(?:AL)?\.?\s*FULL\s*BOX(?:ES)?\s*[:=]?\s*([0-9]+(?:[.,][0-9]{1,3}|\.[0-9]{4})?)(?![0-9.,])/', $renglon, $partes) == 1)
                 $valor = (float)str_replace(",", ".", $partes[1]);
-            else if(preg_match('/(?<![A-Z])TOT(?:AL)?\.?\s*BOX(?:ES)?\s*[:=]?\s*([0-9]+[.,][0-9]{1,2})(?![0-9.,])/', $renglon, $partes) == 1)
+            else if(preg_match('/(?<![A-Z])TOT(?:AL)?\.?\s*BOX(?:ES)?\s*[:=]?\s*([0-9]+(?:[.,][0-9]{1,2}|\.[0-9]{3,4}))(?![0-9.,])/', $renglon, $partes) == 1)
                 $valor = (float)str_replace(",", ".", $partes[1]);
             if($valor !== null && $valor > 0 && $valor < 10000)
                 $hallados[(string)round($valor, 3)] = round($valor, 3);
@@ -25001,6 +25022,82 @@ function fulles_de_la_factura_dsft($json, $texto)
     $respuesta["JSON"]   = $json;
     $respuesta["AHORA"]  = $impreso;
     $respuesta["CAMBIO"] = ($impreso === null) ? ($antes !== null && $antes > 0) : ($antes === null || round(abs($antes - $impreso), 6) >= 0.001);
+    return $respuesta;
+    }
+
+// #110 (A1): los renglones del PDF dicen cuantas cajas valen ("2 HJ") pero la
+// factura no imprime ningun total de piezas ni de fulles para comprobarlo. Si
+// esa cantidad no es la de la lectura, la primera linea queda con la alerta
+// "Revisar cajas: ..." y la lectura no cambia. $cajas_renglones: la suma de
+// las cajas que dicen los renglones. Devuelve JSON, ALERTA y TEXTOS.
+function alerta_cajas_sin_pie_dsft($json, $cajas_renglones)
+    {
+    $respuesta = array("JSON" => $json, "ALERTA" => "", "TEXTOS" => array());
+    if(!is_array($json) || !isset($json["CAJAS"]) || !is_array($json["CAJAS"]) || (int)$cajas_renglones <= 0)
+        return $respuesta;
+    $lineas = lineas_planas_json_dsft($json);
+    if(count($lineas) == 0)
+        return $respuesta;
+    $cajas_json  = array_values($json["CAJAS"]);
+    $total_cajas = count($cajas_json);
+    $suma_cajas  = 0;
+    for($i=1; $i<=$total_cajas; $i++)
+        {
+        $caja = $cajas_json[$i-1];
+        if(!is_array($caja) || !isset($caja["CONTENIDO"]) || !is_array($caja["CONTENIDO"]) || count($caja["CONTENIDO"]) == 0)
+            continue;
+        $suma_cajas += (isset($caja["CAJAS_RANGO"]) && is_numeric($caja["CAJAS_RANGO"]) && !is_bool($caja["CAJAS_RANGO"]) && (int)$caja["CAJAS_RANGO"] >= 2) ? (int)$caja["CAJAS_RANGO"] : 1;
+        }
+    if($suma_cajas == (int)$cajas_renglones)
+        return $respuesta;
+    $respuesta["ALERTA"] = "Revisar cajas: los renglones del PDF dicen ".cantidad_control_dsft((int)$cajas_renglones)." y las líneas suman ".cantidad_control_dsft($suma_cajas)."; la factura no imprime el total de piezas para comprobarlo.";
+    $clave_caja  = $lineas[0]["CAJA"];
+    $clave_linea = $lineas[0]["LINEA"];
+    $previa      = (isset($json["CAJAS"][$clave_caja]["CONTENIDO"][$clave_linea]["ALERTA"]) && is_string($json["CAJAS"][$clave_caja]["CONTENIDO"][$clave_linea]["ALERTA"])) ? trim($json["CAJAS"][$clave_caja]["CONTENIDO"][$clave_linea]["ALERTA"]) : "";
+    $respuesta["JSON"]["CAJAS"][$clave_caja]["CONTENIDO"][$clave_linea]["ALERTA"] = ($previa == "" || $previa === "null") ? $respuesta["ALERTA"] : $previa." | ".$respuesta["ALERTA"];
+    $respuesta["TEXTOS"][] = "cajas sin total impreso: ".$respuesta["ALERTA"];
+    return $respuesta;
+    }
+
+// #110 (A2): GYPSOPHILA COMO PRODUCTO. Una linea que es_gypsophila_dsft
+// reconoce por su VARIEDAD o su DESCRIPCION, pero cuyo PRODUCTO vino vacio o
+// como OTRO (caso PYGANFLOR 003001000038049: "Gypsophila Xlence" con producto
+// OTRO), queda con el producto GYPSO: el que el lector le pide al modelo para
+// la gypsophila y con el que el sistema encuentra el tipo de producto
+// GYPSOPHILA (tipo_sugerido_factura_dsft). Si la variedad empieza con la
+// palabra del producto ("Gypsophila Xlence"), queda sin ella ("Xlence"), como
+// en las demas lineas (separa_producto_del_nombre_dsft). Las lineas que ya
+// traen su producto no se tocan. Devuelve JSON, LINEAS y TEXTOS.
+function producto_gypsophila_dsft($json)
+    {
+    $respuesta = array("JSON" => $json, "LINEAS" => 0, "TEXTOS" => array());
+    if(!is_array($json) || !isset($json["CAJAS"]) || !is_array($json["CAJAS"]))
+        return $respuesta;
+    $lineas = lineas_planas_json_dsft($json);
+    $total  = count($lineas);
+    for($i=1; $i<=$total; $i++)
+        {
+        $clave_caja  = $lineas[$i-1]["CAJA"];
+        $clave_linea = $lineas[$i-1]["LINEA"];
+        $linea       = $json["CAJAS"][$clave_caja]["CONTENIDO"][$clave_linea];
+        if(!is_array($linea) || !es_gypsophila_dsft($linea))
+            continue;
+        $producto = (isset($linea["PRODUCTO"]) && is_scalar($linea["PRODUCTO"]) && !is_bool($linea["PRODUCTO"])) ? strtr(trim((string)$linea["PRODUCTO"]), "abcdefghijklmnopqrstuvwxyz", "ABCDEFGHIJKLMNOPQRSTUVWXYZ") : "";
+        if($producto != "" && $producto != "OTRO" && $producto != "OTHER" && $producto != "NULL")
+            continue;
+        $variedad = (isset($linea["VARIEDAD"]) && is_scalar($linea["VARIEDAD"]) && !is_bool($linea["VARIEDAD"])) ? (string)$linea["VARIEDAD"] : "";
+        $antes    = $variedad;
+        $separado = separa_producto_del_nombre_dsft($variedad);
+        if($separado["PRODUCTO"] == "GYPSO" && trim($separado["VARIEDAD"]) != "")
+            $variedad = $separado["VARIEDAD"];
+        $linea["PRODUCTO"] = "GYPSO";
+        if($variedad !== $antes)
+            $linea["VARIEDAD"] = $variedad;
+        $json["CAJAS"][$clave_caja]["CONTENIDO"][$clave_linea] = $linea;
+        $respuesta["LINEAS"]++;
+        $respuesta["TEXTOS"][] = "línea ".$i." (".$antes."): es gypsophila y venía con el producto ".(($producto == "") ? "vacío" : $producto)."; queda con el producto GYPSO".(($variedad !== $antes) ? " y la variedad \"".$variedad."\"" : "");
+        }
+    $respuesta["JSON"] = $json;
     return $respuesta;
     }
 
@@ -25070,6 +25167,15 @@ function aplica_reglas_sin_rejilla_dsft($json, $texto_pdf)
         $respuesta["JSON"] = $pie["JSON"];
         if($respuesta["ALERTA_CAJAS"] == "" && $pie["ALERTA"] != "")
             $respuesta["ALERTA_CAJAS"] = (string)$pie["ALERTA"];
+        // #110 (A1): renglones "2 HJ" sin total de piezas impreso: la lectura
+        // queda como vino y la factura se lleva su alerta, sin inventar cajas.
+        if($respuesta["ALERTA_CAJAS"] == "" && isset($del_texto["SIN_PIE_HJ"]))
+            {
+            $sin_pie = alerta_cajas_sin_pie_dsft($respuesta["JSON"], (int)$del_texto["SIN_PIE_HJ"]);
+            $respuesta["JSON"]         = $sin_pie["JSON"];
+            $respuesta["ALERTA_CAJAS"] = (string)$sin_pie["ALERTA"];
+            $pie["TEXTOS"]             = array_merge($pie["TEXTOS"], $sin_pie["TEXTOS"]);
+            }
         $respuesta["TEXTO_CAJAS"]  = (int)$del_texto["LINEAS"];
         $respuesta["TALLOS_CAJA"]  = (int)$del_texto["TALLOS"];
         $respuesta["POR_CAJA"]     = (int)$del_texto["POR_CAJA"] + (int)$seguridad["LINEAS"];
@@ -25092,6 +25198,12 @@ function aplica_reglas_sin_rejilla_dsft($json, $texto_pdf)
         $respuesta["FULL_HB"]  = (int)$sin_full["FULL"];
         $respuesta["HJ_HB"]    = (int)$sin_full["HJ"];
         $respuesta["TEXTOS"]   = array_merge($respuesta["TEXTOS"], $sin_full["TEXTOS"]);
+        // #110 (A2): al final de todo, para que las demas reglas vean la linea
+        // como vino: la gypsophila reconocida por su nombre queda con su producto.
+        $gypso_producto = producto_gypsophila_dsft($respuesta["JSON"]);
+        $respuesta["JSON"]           = $gypso_producto["JSON"];
+        $respuesta["PRODUCTO_GYPSO"] = (int)$gypso_producto["LINEAS"];
+        $respuesta["TEXTOS"]         = array_merge($respuesta["TEXTOS"], $gypso_producto["TEXTOS"]);
         // #094 complemento 2: lineas cuya cantidad de cajas salio de la columna
         // BOXES del PDF, y lineas a las que se les quito el PACK de LARGO o GRADO.
         $respuesta["BOXES"] = isset($cajas["BOXES"]) ? (int)$cajas["BOXES"] : 0;
@@ -30132,11 +30244,18 @@ function caja_de_renglon_dsft($renglon, $preferencia)
         $tipo     = "";
         // #104 (B4): tambien "2QBx30" (2 cajas QB de 30 tallos cada una), de
         // AMERICAN FLOWERS MEDELLIN: la cantidad va delante del tipo.
+        // #110 (A1): y "2 HJ" (2 cajas HJ = HB), de PYGANFLOR: la cantidad y el
+        // tipo en la misma celda, bajo el encabezado "PcsBox / Box Type".
         if(preg_match('/^([0-9]{1,2})\s*([HQFE])B?$/', $celda, $partes) == 1 || preg_match('/^([0-9]{1,2})\s*X\s*([HQFE])B[A-Z]{0,4}$/', $celda, $partes) == 1
-           || preg_match('/^([0-9]{1,2})\s*([HQFE])B\s*X\s*[0-9]{1,4}$/', $celda, $partes) == 1)
+           || preg_match('/^([0-9]{1,2})\s*([HQFE])B\s*X\s*[0-9]{1,4}$/', $celda, $partes) == 1
+           || preg_match('/^([0-9]{1,2})\s*(H)J$/', $celda, $partes) == 1)
             {
             $cantidad = (int)$partes[1];
             $tipo     = $partes[2]."B";
+            // #110 (A1): la forma "2 HJ" queda marcada, para su alerta propia
+            // cuando la factura no imprime el total de piezas.
+            if(preg_match('/^[0-9]{1,2}\s*HJ$/', $celda) == 1 && $cantidad >= 1 && $cantidad <= 60)
+                return array("CAJAS" => $cantidad, "TIPO" => $tipo, "FORMA_HJ" => 1);
             }
         else if(preg_match('/^(FB|HB|QB|EB|OB|HJ)$/', $celda) == 1)
             {
@@ -30547,10 +30666,27 @@ function cajas_del_texto_dsft($json, $texto_pdf)
                 break;
                 }
             $motivo = (count($impresas["CAJAS"]) == 0 && count($impresas["FULLS"]) == 0) ? "el PDF no imprime el total de cajas ni de fulles para comprobarlas" : "las ".$suma_cajas." cajas de los renglones no son las del pie del PDF";
+            // #110 (A1): renglones "2 HJ" (cantidad + tipo en una celda) en una
+            // factura que no imprime ningun total para comprobarlos: se anota
+            // cuantas cajas dicen, para dejar la alerta "Revisar cajas".
+            if(count($impresas["CAJAS"]) == 0 && count($impresas["FULLS"]) == 0 && !isset($respuesta["SIN_PIE_HJ"]))
+                {
+                $con_forma_hj = 0;
+                for($i=1; $i<=$total; $i++)
+                    {
+                    $caja = $filas_p[$pares_p["PARES"][$i-1]["FILA"]-1]["CAJA"];
+                    if(is_array($caja) && isset($caja["FORMA_HJ"]))
+                        $con_forma_hj++;
+                    }
+                if($con_forma_hj > 0)
+                    $respuesta["SIN_PIE_HJ"] = $suma_cajas;
+                }
             }
         }
     if($hay && !$tomadas)
         $respuesta["TEXTOS"][] = "cajas del texto del PDF: no se toman (".$motivo.")";
+    if($tomadas && isset($respuesta["SIN_PIE_HJ"]))
+        unset($respuesta["SIN_PIE_HJ"]);
     $emparejadas = (count($pares) == $total);
     // POR_CAJA: solo con las cajas tomadas, y solo si la suma pasa a ser la impresa.
     $multiplica = false;
@@ -34260,4 +34396,382 @@ function cajas_packing_cambiaron_dsft($packing, $guia)
     if((int)$packing["TOTALCAJAS"] != (int)$guia["CAJAS"])
         return true;
     return (isset($guia["FULLS"]) && $guia["FULLS"] !== null && isset($packing["TOTALFULL"]) && $packing["TOTALFULL"] !== null && abs((float)$packing["TOTALFULL"] - (float)$guia["FULLS"]) >= 0.001);
+    }
+
+// ============================================================================
+// #110 (parte B): SEGURIDAD DE LAS FUNCIONES DEL SERVIDOR (funciones_ajax.php).
+// Hasta aqui funciones_ajax.php pedia sesion y despachaba cualquier funcion por
+// su nombre: quien tenia sesion podia llamar a mano funciones de consolas para
+// las que no tiene permiso. Ahora, antes de despachar, se comprueba que el
+// usuario tenga UNO de los permisos de las hojas que usan esa funcion (tabla
+// de permisos_funciones_dsft.php).
+// PARAMETRO GENERAL 14, VALOR1:
+//   0 = apagado: no comprueba nada (como antes).
+//   1 = solo registra: deja pasar todo y anota la llamada sin permiso.
+//   2 = bloquea: responde 403 "No tiene permiso para esta accion."
+// Si el parametro no existe o no se puede leer, vale 0.
+// Las llamadas sin permiso quedan en la trazabilidad con el tipo de evento 23,
+// una vez por usuario, funcion, dia y resultado (PASO o BLOQUEADA).
+// PARA VOLVER ATRAS, sin subir nada:
+//     UPDATE parametros_generales SET VALOR1 = '0' WHERE CODIGO = 14;
+// (o desde Configuracion, bloque SEGURIDAD DE FUNCIONES).
+// ============================================================================
+
+// El modo de la seguridad de funciones (0, 1 o 2). Una consulta por pedido.
+function modo_seguridad_funciones_dsft()
+    {
+    global $link;
+    static $modo = null;
+    if($modo !== null)
+        return $modo;
+    $modo = 0;
+    mysqli_report(MYSQLI_REPORT_OFF);
+    try
+        {
+        $resultado = @mysqli_query($link, "SELECT VALOR1 AS VALOR1 FROM parametros_generales WHERE CODIGO = 14");
+        if($resultado && mysqli_num_rows($resultado) == 1)
+            {
+            $fila  = mysqli_fetch_assoc($resultado);
+            $valor = trim((string)$fila["VALOR1"]);
+            if($valor === "1")
+                $modo = 1;
+            if($valor === "2")
+                $modo = 2;
+            }
+        }
+    catch(Exception $error)
+        {
+        $modo = 0;
+        }
+    catch(Throwable $error)
+        {
+        $modo = 0;
+        }
+    return $modo;
+    }
+
+// Los permisos de un usuario, leidos UNA sola vez por pedido (una consulta):
+// array("OK" => se pudieron leer, "CODIGOS" => array(codigo => 1), "HOJAS" =>
+// array(nombre de archivo => 1)). HOJAS son las hojas que su permiso le deja
+// abrir (permiso.valor_sin_establecer_permiso).
+function permisos_usuario_pedido_dsft($codigo_usuario)
+    {
+    global $link;
+    static $memoria = array();
+    $codigo_usuario = (int)$codigo_usuario;
+    if(isset($memoria[$codigo_usuario]))
+        return $memoria[$codigo_usuario];
+    $respuesta = array("OK" => false, "CODIGOS" => array(), "HOJAS" => array());
+    mysqli_report(MYSQLI_REPORT_OFF);
+    try
+        {
+        $sql = "SELECT
+            up.codigo_permiso AS CODIGOPERMISO,
+            p.valor_sin_establecer_permiso AS HOJA
+            FROM usuario_permiso up
+            LEFT JOIN permiso p ON p.codigo_permiso = up.codigo_permiso
+            WHERE up.codigo_usuario = ".$codigo_usuario;
+        $resultado = @mysqli_query($link, $sql);
+        if($resultado)
+            {
+            $respuesta["OK"] = true;
+            $total = mysqli_num_rows($resultado);
+            for($i=1; $i<=$total; $i++)
+                {
+                $fila = mysqli_fetch_assoc($resultado);
+                $respuesta["CODIGOS"][(int)$fila["CODIGOPERMISO"]] = 1;
+                $hoja = trim((string)$fila["HOJA"]);
+                if($hoja != "")
+                    $respuesta["HOJAS"][$hoja] = 1;
+                }
+            }
+        else
+            error_log("permisos_usuario_pedido_dsft: ".mysqli_error($link));
+        }
+    catch(Exception $error)
+        {
+        error_log("permisos_usuario_pedido_dsft: ".$error->getMessage());
+        }
+    catch(Throwable $error)
+        {
+        error_log("permisos_usuario_pedido_dsft: ".$error->getMessage());
+        }
+    $memoria[$codigo_usuario] = $respuesta;
+    return $respuesta;
+    }
+
+// Si un usuario puede llamar a una funcion del despachador. Devuelve
+// array("PERMITIDA", "EN_TABLA", "PERMISOS" (codigos que la autorizan), "HOJAS"
+// (hojas que la usan), "FALTA" (texto para la persona)). Si no se pudo leer la
+// tabla o los permisos, la deja pasar (no se rompe nada por un fallo de la
+// comprobacion) y lo anota en el registro de errores.
+function comprueba_permiso_funcion_dsft($funcion, $codigo_usuario)
+    {
+    $respuesta = array("PERMITIDA" => true, "EN_TABLA" => false, "PERMISOS" => array(), "HOJAS" => array(), "FALTA" => "");
+    if(!function_exists("tabla_permisos_funciones_dsft"))
+        {
+        error_log("comprueba_permiso_funcion_dsft: falta permisos_funciones_dsft.php");
+        return $respuesta;
+        }
+    $tabla   = tabla_permisos_funciones_dsft();
+    $funcion = (string)$funcion;
+    // Lo que no esta en la tabla (o esta sin hojas ni permisos): solo el 66.
+    $entrada = array("PERMISOS" => array(1 => 66), "HOJAS" => array());
+    if(is_array($tabla) && isset($tabla[$funcion]) && is_array($tabla[$funcion]))
+        {
+        $respuesta["EN_TABLA"] = true;
+        $permisos_tabla = (isset($tabla[$funcion]["PERMISOS"]) && is_array($tabla[$funcion]["PERMISOS"])) ? array_values($tabla[$funcion]["PERMISOS"]) : array();
+        $hojas_tabla    = (isset($tabla[$funcion]["HOJAS"]) && is_array($tabla[$funcion]["HOJAS"])) ? array_values($tabla[$funcion]["HOJAS"]) : array();
+        if(count($permisos_tabla) > 0 || count($hojas_tabla) > 0)
+            $entrada = array("PERMISOS" => $permisos_tabla, "HOJAS" => $hojas_tabla);
+        }
+    $permisos = array_values($entrada["PERMISOS"]);
+    $hojas    = array_values($entrada["HOJAS"]);
+    $respuesta["PERMISOS"] = $permisos;
+    $respuesta["HOJAS"]    = $hojas;
+    $total_permisos = count($permisos);
+    $total_hojas    = count($hojas);
+    for($i=1; $i<=$total_permisos; $i++)
+        {
+        if($permisos[$i-1] === "*")
+            return $respuesta;
+        }
+    $del_usuario = permisos_usuario_pedido_dsft($codigo_usuario);
+    if(!$del_usuario["OK"])
+        return $respuesta;
+    for($i=1; $i<=$total_permisos; $i++)
+        {
+        if(isset($del_usuario["CODIGOS"][(int)$permisos[$i-1]]))
+            return $respuesta;
+        }
+    for($i=1; $i<=$total_hojas; $i++)
+        {
+        if(isset($del_usuario["HOJAS"][(string)$hojas[$i-1]]))
+            return $respuesta;
+        }
+    $respuesta["PERMITIDA"] = false;
+    $partes = array();
+    if($total_permisos > 0)
+        $partes[] = (($total_permisos == 1) ? "el permiso " : "uno de los permisos ").implode(", ", $permisos);
+    if($total_hojas > 0)
+        $partes[] = "el permiso de ".implode(" o ", $hojas);
+    $respuesta["FALTA"] = "le falta ".implode(", o ", $partes).($respuesta["EN_TABLA"] ? "" : " (la función no está en la tabla de permisos)");
+    return $respuesta;
+    }
+
+// Anota una llamada sin permiso (tipo de evento 23), una vez por usuario,
+// funcion, dia y resultado. $modo: 1 = se dejo pasar, 2 = se bloqueo. Nunca
+// lanza un error hacia quien la llama.
+function registra_llamada_sin_permiso_dsft($funcion, $comprobacion, $modo)
+    {
+    global $link;
+    mysqli_report(MYSQLI_REPORT_OFF);
+    try
+        {
+        $codigo_usuario = usuario_traza_dsft();
+        $nombre = (preg_match('/^[A-Za-z0-9_]{1,64}$/', (string)$funcion) == 1) ? (string)$funcion : "(nombre de función inválido)";
+        $accion = ((int)$modo == 2) ? "BLOQUEADA" : "PASO";
+        $sql = "SELECT COUNT(*) AS TOTAL
+            FROM evento_web
+            WHERE CODIGOTIPOEVENTO = 23
+              AND CODIGOAWUSUARIO = ".(int)$codigo_usuario."
+              AND CAMPOC1EVENTOWEB = '".$accion."'
+              AND CAMPOC2EVENTOWEB = '".mysqli_real_escape_string($link, $nombre)."'
+              AND FECHAEVENTO >= '".date("Y-m-d")." 00:00:00'";
+        $resultado = @mysqli_query($link, $sql);
+        if(!$resultado)
+            return 0;
+        $fila = mysqli_fetch_assoc($resultado);
+        if((int)$fila["TOTAL"] > 0)
+            return 0;
+        $hojas   = (isset($comprobacion["HOJAS"]) && is_array($comprobacion["HOJAS"])) ? implode(", ", $comprobacion["HOJAS"]) : "";
+        $detalle = "HOJAS: [".(($hojas == "") ? "ninguna" : $hojas)."] FALTA: [".(isset($comprobacion["FALTA"]) ? (string)$comprobacion["FALTA"] : "")."] RESULTADO: [".(((int)$modo == 2) ? "bloqueada (403)" : "se dejó pasar (solo registra)")."]";
+        evento_dsft(23, $accion, "FUNCION", $nombre, $detalle, 0, array("CLASE" => "SEGURIDAD"));
+        return 1;
+        }
+    catch(Exception $error)
+        {
+        error_log("registra_llamada_sin_permiso_dsft: ".$error->getMessage());
+        }
+    catch(Throwable $error)
+        {
+        error_log("registra_llamada_sin_permiso_dsft: ".$error->getMessage());
+        }
+    return 0;
+    }
+
+// LA COMPROBACION CENTRAL. La llama funciones_ajax.php antes de despachar. Con
+// el modo 0 no hace nada; con el 1 anota y deja pasar; con el 2 anota,
+// responde 403 con "No tiene permiso para esta accion." y corta.
+function exige_permiso_funcion_dsft($funcion)
+    {
+    $funcion = is_scalar($funcion) ? trim((string)$funcion) : "";
+    if($funcion == "")
+        return true;
+    $modo = modo_seguridad_funciones_dsft();
+    if($modo == 0)
+        return true;
+    $comprobacion = comprueba_permiso_funcion_dsft($funcion, usuario_traza_dsft());
+    if($comprobacion["PERMITIDA"])
+        return true;
+    registra_llamada_sin_permiso_dsft($funcion, $comprobacion, $modo);
+    if($modo == 1)
+        return true;
+    if(!headers_sent())
+        {
+        http_response_code(403);
+        header("Content-Type: text/plain; charset=UTF-8");
+        }
+    echo "No tiene permiso para esta acción.";
+    exit;
+    }
+
+// BLOQUE "SEGURIDAD DE FUNCIONES" de la consola de Configuracion: el estado
+// del parametro 14 (tres opciones con su explicacion) y las llamadas sin
+// permiso de los ultimos 30 dias. Devuelve el HTML o "ERROR: ...".
+function seguridad_funciones_configuracion_dsft()
+    {
+    global $link;
+    if(acceso_configuracion_dsft() <= 0)
+        return "ERROR: Su sesión terminó o no tiene permiso para esta consola";
+    mysqli_report(MYSQLI_REPORT_OFF);
+    $existe = 0;
+    $modo   = 0;
+    $resultado = mysqli_query($link, "SELECT VALOR1 AS VALOR1 FROM parametros_generales WHERE CODIGO = 14");
+    if(!$resultado)
+        return "ERROR: No se pudo leer la tabla de parámetros";
+    if(mysqli_num_rows($resultado) == 1)
+        {
+        $existe = 1;
+        $fila   = mysqli_fetch_assoc($resultado);
+        $valor  = trim((string)$fila["VALOR1"]);
+        if($valor === "1" || $valor === "2")
+            $modo = (int)$valor;
+        }
+    $titulos = array(0 => "APAGADO", 1 => "SOLO REGISTRA", 2 => "BLOQUEA");
+    $explica = array(
+        0 => "No comprueba permisos por función: cualquier usuario con sesión puede llamar cualquier función (como antes del #110).",
+        1 => "Deja pasar todo, pero anota aquí abajo cada llamada que un usuario hace a una función para la que no tiene permiso. Sirve para revisar antes de bloquear.",
+        2 => "Una función solo responde a quien tiene el permiso de una de las consolas que la usan. Al resto le responde \"No tiene permiso para esta acción.\" y lo anota."
+        );
+    $html  = '<div id="id_datos_seguridad" data-existe="'.$existe.'" data-modo="'.$modo.'">';
+    if($existe == 0)
+        $html .= '<div class="nota_bloque" style="color: #88010e;"><strong>El parámetro 14 no existe en la tabla de parámetros:</strong> la seguridad de funciones está apagada y no se puede cambiar desde aquí hasta crearlo.</div>';
+    $html .= '<table class="grid_configuracion" id="id_tabla_seguridad"><colgroup><col style="width: 130px;" /><col /><col style="width: 90px;" /></colgroup>';
+    $html .= '<thead><tr><th>ESTADO</th><th>QUÉ HACE</th><th>ELEGIR</th></tr></thead><tbody>';
+    for($i=1; $i<=3; $i++)
+        {
+        $opcion = $i - 1;
+        $actual = ($opcion == $modo);
+        $html .= '<tr class="fila_seguridad" data-modo="'.$opcion.'" data-titulo="'.$titulos[$opcion].'">';
+        $html .= '<td class="td_centro">'.($actual ? '<span class="estado_encendido"><strong>'.$opcion.' = '.$titulos[$opcion].'</strong></span>' : '<span class="texto_apagado">'.$opcion.' = '.$titulos[$opcion].'</span>').'</td>';
+        $html .= '<td class="td_descripcion">'.escapar_html_dsft($explica[$opcion]).'</td>';
+        if($actual)
+            $html .= '<td class="td_centro"><strong>ACTUAL</strong></td>';
+        else if($existe == 1)
+            $html .= '<td class="td_centro"><a class="control_seguridad" id="id_seguridad_'.$opcion.'" href="javascript: pide_cambio_seguridad('.$opcion.');" title="Pasar a '.$titulos[$opcion].'">ELEGIR</a></td>';
+        else
+            $html .= '<td></td>';
+        $html .= '</tr>';
+        }
+    $html .= '</tbody></table>';
+    // Las llamadas sin permiso de los ultimos 30 dias (la fecha de corte sale
+    // de PHP, que esta en la hora de Ecuador).
+    $desde = date("Y-m-d", strtotime("-30 days"))." 00:00:00";
+    $sql = "SELECT
+        CODIGO AS CODIGO,
+        FECHAEVENTO AS FECHAEVENTO,
+        CODIGOAWUSUARIO AS CODIGOUSUARIO,
+        CAMPOC1EVENTOWEB AS RESULTADO,
+        CAMPOC2EVENTOWEB AS FUNCION,
+        OBSERVACION2 AS DETALLE
+        FROM evento_web
+        WHERE CODIGOTIPOEVENTO = 23
+          AND FECHAEVENTO >= '".$desde."'
+        ORDER BY CODIGO DESC
+        LIMIT 500";
+    $resultado = mysqli_query($link, $sql);
+    $html .= '<div class="nota_bloque" style="margin-top: 10px;"><strong>Llamadas sin permiso de los últimos 30 días</strong> (una por usuario, función, día y resultado):</div>';
+    if(!$resultado)
+        {
+        $html .= '<div class="nota_bloque" style="color: #88010e;">No se pudo leer la trazabilidad.</div></div>';
+        return $html;
+        }
+    $total = mysqli_num_rows($resultado);
+    if($total == 0)
+        {
+        $html .= '<div id="id_sin_llamadas_seguridad" class="nota_bloque" style="color: #2e7d32;"><strong>Ninguna.</strong> La lista está limpia.</div></div>';
+        return $html;
+        }
+    $eventos  = array();
+    $usuarios = array();
+    for($i=1; $i<=$total; $i++)
+        {
+        $eventos[$i] = mysqli_fetch_assoc($resultado);
+        $usuarios[(int)$eventos[$i]["CODIGOUSUARIO"]] = "";
+        }
+    $resultado_usuarios = mysqli_query($link, "SELECT codigo_usuario AS CODIGO, username_usuario AS USUARIO FROM usuario WHERE codigo_usuario IN (".implode(", ", array_keys($usuarios)).")");
+    if($resultado_usuarios)
+        {
+        $total_usuarios = mysqli_num_rows($resultado_usuarios);
+        for($i=1; $i<=$total_usuarios; $i++)
+            {
+            $fila = mysqli_fetch_assoc($resultado_usuarios);
+            $usuarios[(int)$fila["CODIGO"]] = utf8_valido_dsft((string)$fila["USUARIO"]);
+            }
+        }
+    // Anchos fijos y texto que se parte: los nombres de funcion y de consola
+    // son largos y sin espacios, y si no se montan sobre la columna de al lado.
+    $parte = 'overflow-wrap: anywhere; word-break: break-word; white-space: normal; font-size: 11px;';
+    $html .= '<div style="max-height: 320px; overflow-y: auto;"><table class="grid_configuracion" id="id_tabla_llamadas_seguridad" style="table-layout: fixed; width: 100%;">';
+    $html .= '<colgroup><col style="width: 15%;" /><col style="width: 13%;" /><col style="width: 21%;" /><col style="width: 18%;" /><col style="width: 21%;" /><col style="width: 12%;" /></colgroup>';
+    $html .= '<thead><tr><th>FECHA</th><th>USUARIO</th><th>FUNCIÓN</th><th>CONSOLA</th><th>QUÉ LE FALTA</th><th>RESULTADO</th></tr></thead><tbody>';
+    for($i=1; $i<=$total; $i++)
+        {
+        $evento  = $eventos[$i];
+        $detalle = utf8_valido_dsft((string)$evento["DETALLE"]);
+        $partes  = array();
+        $hojas   = (preg_match('/HOJAS: \[(.*?)\] FALTA:/s', $detalle, $partes) == 1) ? $partes[1] : "";
+        $falta   = (preg_match('/FALTA: \[(.*?)\] RESULTADO:/s', $detalle, $partes) == 1) ? $partes[1] : $detalle;
+        $usuario = (isset($usuarios[(int)$evento["CODIGOUSUARIO"]]) && $usuarios[(int)$evento["CODIGOUSUARIO"]] != "") ? $usuarios[(int)$evento["CODIGOUSUARIO"]] : "(usuario ".(int)$evento["CODIGOUSUARIO"].")";
+        $html .= '<tr class="fila_llamada_seguridad"><td class="td_centro" style="'.$parte.'">'.escapar_html_dsft(substr((string)$evento["FECHAEVENTO"], 0, 16)).'</td>';
+        $html .= '<td style="'.$parte.'">'.escapar_html_dsft($usuario).'</td>';
+        $html .= '<td style="'.$parte.'"><strong>'.escapar_html_dsft(utf8_valido_dsft((string)$evento["FUNCION"])).'</strong></td>';
+        $html .= '<td style="'.$parte.'">'.escapar_html_dsft($hojas).'</td>';
+        $html .= '<td style="'.$parte.'">'.escapar_html_dsft($falta).'</td>';
+        $html .= '<td class="td_centro" style="'.$parte.'">'.(((string)$evento["RESULTADO"] == "BLOQUEADA") ? '<span style="color: #88010e;"><strong>BLOQUEADA</strong></span>' : 'PASÓ').'</td></tr>';
+        }
+    $html .= '</tbody></table></div>';
+    $html .= '<div style="text-align: right; font-size: 11px; color: #666; padding: 4px;">Total: '.$total.' llamadas'.(($total == 500) ? ' (se muestran las últimas 500)' : '').'</div>';
+    $html .= '</div>';
+    return $html;
+    }
+
+// Cambia el modo de la seguridad de funciones (parametro 14: 0, 1 o 2) y lo
+// deja en la trazabilidad (tipo 20, como los interruptores) con el valor de
+// antes y el de ahora. Solo por POST y con el permiso 66.
+function cambiar_seguridad_funciones_dsft($modo)
+    {
+    global $link;
+    if(acceso_configuracion_dsft() <= 0)
+        return "ERROR: Su sesión terminó o no tiene permiso para esta consola";
+    $modo = trim((string)$modo);
+    if($modo !== "0" && $modo !== "1" && $modo !== "2")
+        return "ERROR: La seguridad de funciones solo puede quedar en 0, 1 o 2";
+    mysqli_report(MYSQLI_REPORT_OFF);
+    $resultado = mysqli_query($link, "SELECT VALOR1 AS VALOR1 FROM parametros_generales WHERE CODIGO = 14");
+    if(!$resultado)
+        return "ERROR: No se pudo leer la tabla de parámetros";
+    if(mysqli_num_rows($resultado) != 1)
+        return "ERROR: El parámetro 14 no existe en la tabla de parámetros";
+    $fila  = mysqli_fetch_assoc($resultado);
+    $antes = trim((string)$fila["VALOR1"]);
+    if($antes === $modo)
+        return "OK: sin cambios";
+    if(!mysqli_query($link, "UPDATE parametros_generales SET VALOR1 = '".$modo."' WHERE CODIGO = 14"))
+        return "ERROR: No se pudo grabar el parámetro";
+    $titulos = array("0" => "APAGADO", "1" => "SOLO REGISTRA", "2" => "BLOQUEA");
+    evento_dsft(20, "MOD", "SEGURIDAD DE FUNCIONES", "14 - SEGURIDAD DE FUNCIONES DEL SERVIDOR",
+        "VALOR1: [".$antes."] -> [".$modo."] (".$titulos[$modo].")", 14, array("CLASE" => "SEGURIDAD"));
+    return "OK: ".$titulos[$modo];
     }

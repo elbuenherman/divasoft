@@ -35,7 +35,7 @@ $titulo_hoja    = "DIVASOFT";
 <link href="css/select2.min.css" rel="stylesheet" />
 <script src="js/select2.min.js"></script>
 <!-- JS compartido: aviso breve y selector de guias (asignar y transferir). -->
-<script src="js_comun_dsft.js?v=20270101"></script>
+<script src="js_comun_dsft.js?v=20270103"></script>
 <style>
 body.metro {
     background-color: #edededff !important;

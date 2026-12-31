@@ -38,7 +38,7 @@ consulta_permisos($_SESSION['s_codigo'], $permiso);
 <?php include("css_v4.php"); ?>
 <title><?php echo $titulo_hoja;?> - Configuración</title>
 <!-- Funciones comunes (avisos y confirmaciones siempre encima). -->
-<script src="js_comun_dsft.js?v=20270102"></script>
+<script src="js_comun_dsft.js?v=20270103"></script>
 <style>
 body.metro {
     background-color: #edededff !important;
@@ -345,6 +345,7 @@ $(document).ready(function()
     carga_interruptores();
     carga_parametros();
     carga_resumen_adjuntos();
+    carga_seguridad_funciones();
     });
 
 // Carga un bloque (HTML del servidor) en su lugar
@@ -381,6 +382,49 @@ function carga_parametros()
 function carga_resumen_adjuntos()
     {
     carga_bloque("resumen_adjuntos_configuracion_dsft", "id_resumen_adjuntos", actualiza_boton_mover);
+    }
+
+// ===== #110 (parte B): SEGURIDAD DE FUNCIONES (parametro 14) =====
+function carga_seguridad_funciones()
+    {
+    carga_bloque("seguridad_funciones_configuracion_dsft", "id_seguridad_funciones", null);
+    }
+
+function pide_cambio_seguridad(modo)
+    {
+    var fila = $("#id_tabla_seguridad tr.fila_seguridad[data-modo='" + modo + "']");
+    if(fila.length == 0 || $("#id_datos_seguridad").attr("data-existe") != "1")
+        return;
+    var html = "¿Pasar la seguridad de funciones a <strong>" + modo + " = " + escapar_html_dsft(fila.attr("data-titulo")) + "</strong>?";
+    html += '<div style="margin-top: 8px; padding: 6px 10px; background-color: #f7f7f7; border-left: 3px solid #88010e; font-size: 12px; line-height: 1.4;">' + escapar_html_dsft($.trim(fila.find(".td_descripcion").text())) + '</div>';
+    html += '<div style="margin-top: 8px; font-size: 11px; color: #777777;">Vale desde el próximo pedido de cada pantalla. Queda anotado en la trazabilidad.</div>';
+    pide_confirmacion("Seguridad de funciones", html, function()
+        {
+        cambia_seguridad(modo);
+        });
+    }
+
+function cambia_seguridad(modo)
+    {
+    $("#id_espera").show();
+    var obj_ajax = $.post("funciones_ajax.php?funcion=cambiar_seguridad_funciones_dsft", {modo: modo});
+    obj_ajax.done(function(data, status)
+        {
+        $("#id_espera").hide();
+        data = String(data);
+        if(data.substring(0, 2) == "OK")
+            {
+            aviso_breve("Seguridad de funciones: " + escapar_html_dsft(data.replace("OK: ", "")), null);
+            carga_seguridad_funciones();
+            }
+        else
+            messageBox(escapar_html_dsft(data.replace("ERROR: ", "")));
+        });
+    obj_ajax.fail(function(jqxhr)
+        {
+        $("#id_espera").hide();
+        messageBox((jqxhr && jqxhr.status == 403) ? "No tiene permiso para esta acción." : "No se pudo cambiar la seguridad de funciones");
+        });
     }
 
 // ===== INTERRUPTORES =====
@@ -719,6 +763,16 @@ function cierra_mover_adjuntos(texto)
                 <div class="contenido_bloque">
                     <div class="nota_bloque">Encienden o apagan partes del lector de facturas. Cada cambio pide confirmación y queda en la trazabilidad.</div>
                     <div id="id_lista_interruptores"><div style="text-align:center; padding:20px; color:#999;"><em>Cargando...</em></div></div>
+                </div>
+            </div>
+
+            <!-- ===== #110 (parte B): SEGURIDAD DE FUNCIONES ===== -->
+            <div id="id_bloque_seguridad" class="aida bloque_configuracion">
+                <div class="ribbed-crimson" style="height: 2px;"></div>
+                <span><center><strong><i class="icon-locked fg-darkRed"></i> SEGURIDAD DE FUNCIONES</strong></center></span>
+                <div class="contenido_bloque">
+                    <div class="nota_bloque">Cada función del servidor exige el permiso de una de las consolas que la usan (parámetro 14). Empieza solo registrando: cuando la lista de abajo esté limpia, se puede pasar a BLOQUEA. El cambio pide confirmación y queda en la trazabilidad.</div>
+                    <div id="id_seguridad_funciones"><div style="text-align:center; padding:20px; color:#999;"><em>Cargando...</em></div></div>
                 </div>
             </div>
 

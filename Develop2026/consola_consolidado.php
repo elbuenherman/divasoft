@@ -132,7 +132,7 @@ if($res_tipos_js)
 <link href="css/select2.min.css" rel="stylesheet" />
 <script src="js/select2.min.js"></script>
 <!-- JS compartido con otras consolas: aviso breve y selector de guias. -->
-<script src="js_comun_dsft.js?v=20270102"></script>
+<script src="js_comun_dsft.js?v=20270103"></script>
 <style>
 body.metro {
     background-color: #edededff !important;

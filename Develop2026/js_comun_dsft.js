@@ -978,3 +978,201 @@ function formato_numero_dsft(valor, decimales) {
     // El mismo redondeo que tenian las consolas (toLocaleString), sin agrupar.
     return numero.toLocaleString("en-US", { minimumFractionDigits: decimales, maximumFractionDigits: decimales, useGrouping: false });
 }
+
+// =====================================================================
+// #110 (parte C): TECLAS EN LOS DIALOGOS DE CONFIRMACION Y DE AVISO
+// =====================================================================
+// Un solo manejador de teclado para todas las consolas, que mira el dialogo
+// de jQuery UI que esta ENCIMA y a la vista (con dos abiertos responde solo
+// el de arriba):
+//   - Dialogo con los botones SI y NO (solo ese par; "SI", "Si" o con tilde):
+//     la tecla S hace lo mismo que el clic en SI y la N que el clic en NO,
+//     mayuscula o minuscula, sin Ctrl, Alt ni Cmd. Enter NO confirma (un Enter
+//     de mas no confirma algo sin querer). Escape cierra como siempre.
+//   - Dialogo con UN solo boton (ACEPTAR, CERRAR, OK...): Enter hace lo mismo
+//     que el clic en ese boton, este donde este el foco: en el boton, en el
+//     cuerpo del dialogo o en la pagina de atras (antes solo funcionaba si el
+//     foco habia quedado justo en el boton).
+// No interviene cuando el cursor esta en un campo para escribir (input,
+// textarea, select: ahi S, N y Enter hacen lo de siempre), cuando el foco esta
+// en otro control del contenido del dialogo (un boton o un enlace propio: Enter
+// lo acciona a el), con una lista de Select2 o un calendario desplegados, ni
+// cuando no hay ningun dialogo abierto (la grilla, el buscador y los Select2 de
+// la pagina no cambian).
+// En el boton queda subrayada la letra y un title ("Tecla S", "Tecla N",
+// "Tecla Enter").
+
+// El dialogo de jQuery UI que esta encima de los demas (o null).
+function dialogo_de_arriba_dsft() {
+    var arriba = null;
+    var mayor = -1;
+    $(".ui-dialog:visible").each(function() {
+        var z = parseInt($(this).css("z-index"), 10);
+        if (isNaN(z)) {
+            z = 0;
+        }
+        if (z >= mayor) {
+            mayor = z;
+            arriba = $(this);
+        }
+    });
+    return arriba;
+}
+
+// El rotulo de un boton, en mayusculas y sin tilde ("Sí" -> "SI").
+function rotulo_boton_dsft(boton) {
+    return $.trim($(boton).text()).toUpperCase().replace(/\u00cd/g, "I");
+}
+
+// Los botones de la barra de botones de un dialogo que se pueden pulsar.
+function botones_dialogo_dsft(dialogo) {
+    return dialogo.find(".ui-dialog-buttonpane button:visible").filter(function() {
+        return !this.disabled;
+    });
+}
+
+// Que clase de dialogo es por sus botones: {clase: "SINO", si, no},
+// {clase: "UNO", boton} o {clase: ""}.
+function clase_dialogo_dsft(dialogo) {
+    var botones = botones_dialogo_dsft(dialogo);
+    if (botones.length == 1) {
+        return {clase: "UNO", boton: botones.eq(0)};
+    }
+    if (botones.length == 2) {
+        var primero = rotulo_boton_dsft(botones[0]);
+        var segundo = rotulo_boton_dsft(botones[1]);
+        if (primero == "SI" && segundo == "NO") {
+            return {clase: "SINO", si: botones.eq(0), no: botones.eq(1)};
+        }
+        if (primero == "NO" && segundo == "SI") {
+            return {clase: "SINO", si: botones.eq(1), no: botones.eq(0)};
+        }
+    }
+    return {clase: ""};
+}
+
+// Si el elemento es un campo para escribir o elegir.
+function es_campo_de_texto_dsft(elemento) {
+    if (!elemento || !elemento.tagName) {
+        return false;
+    }
+    var nombre = elemento.tagName.toUpperCase();
+    if (nombre == "TEXTAREA" || nombre == "SELECT" || elemento.isContentEditable) {
+        return true;
+    }
+    if (nombre != "INPUT") {
+        return false;
+    }
+    var tipo = String(elemento.type || "text").toLowerCase();
+    return (tipo != "checkbox" && tipo != "radio" && tipo != "button" && tipo != "submit" && tipo != "reset" && tipo != "image" && tipo != "file");
+}
+
+// Subraya la letra y pone el title de la tecla en un boton (una sola vez).
+function marca_tecla_boton_dsft(boton, letras, titulo) {
+    boton = $(boton);
+    if (boton.attr("data-tecla-dsft") == titulo) {
+        return;
+    }
+    boton.attr("data-tecla-dsft", titulo);
+    if (!boton.attr("title")) {
+        boton.attr("title", titulo);
+    }
+    if (letras <= 0) {
+        return;
+    }
+    var destino = boton.find(".ui-button-text").length > 0 ? boton.find(".ui-button-text").first() : boton;
+    if (destino.children().length > 0) {
+        return;
+    }
+    var texto = destino.text();
+    var inicio = texto.search(/\S/);
+    if (inicio < 0) {
+        return;
+    }
+    destino.html(escapar_html_dsft(texto.substring(0, inicio)) + "<u>" + escapar_html_dsft(texto.substring(inicio, inicio + letras)) + "</u>" + escapar_html_dsft(texto.substring(inicio + letras)));
+}
+
+// Deja a la vista, en los botones del dialogo de arriba, la tecla de cada uno.
+function marca_teclas_dialogo_dsft(dialogo) {
+    if (!dialogo || dialogo.length == 0) {
+        return;
+    }
+    var clase = clase_dialogo_dsft(dialogo);
+    if (clase.clase == "SINO") {
+        marca_tecla_boton_dsft(clase.si, 1, "Tecla S");
+        marca_tecla_boton_dsft(clase.no, 1, "Tecla N");
+    }
+    if (clase.clase == "UNO") {
+        marca_tecla_boton_dsft(clase.boton, 0, "Tecla Enter");
+    }
+}
+
+function tecla_dialogo_dsft(evento) {
+    if (evento.defaultPrevented || evento.ctrlKey || evento.altKey || evento.metaKey || evento.isComposing) {
+        return;
+    }
+    var tecla = String(evento.key || "");
+    var letra = (tecla.length == 1) ? tecla.toUpperCase() : "";
+    var es_enter = (tecla == "Enter");
+    if (!es_enter && letra != "S" && letra != "N") {
+        return;
+    }
+    if (typeof $ != "function") {
+        return;
+    }
+    var dialogo = dialogo_de_arriba_dsft();
+    if (!dialogo) {
+        return;
+    }
+    // Con una lista de Select2 o un calendario desplegados, las teclas son de ellos.
+    if ($(".select2-container--open").length > 0 || $(".flatpickr-calendar.open").length > 0) {
+        return;
+    }
+    var clase = clase_dialogo_dsft(dialogo);
+    if (clase.clase == "") {
+        return;
+    }
+    var objetivo = evento.target;
+    // En un campo para escribir, las teclas escriben (y Enter hace lo suyo).
+    if (es_campo_de_texto_dsft(objetivo)) {
+        return;
+    }
+    // El foco en otro control del contenido del dialogo (un boton o un enlace
+    // propio): Enter es de ese control.
+    var en_contenido = (objetivo && $(objetivo).closest(".ui-dialog-content").length > 0 && $(objetivo).closest(".ui-dialog")[0] === dialogo[0]);
+    var es_control = (objetivo && objetivo.tagName && /^(BUTTON|A)$/i.test(objetivo.tagName));
+    if (clase.clase == "SINO") {
+        evento.preventDefault();
+        evento.stopPropagation();
+        if (es_enter) {
+            return;
+        }
+        if (letra == "S") {
+            clase.si[0].click();
+        } else {
+            clase.no[0].click();
+        }
+        return;
+    }
+    if (clase.clase == "UNO" && es_enter) {
+        if (en_contenido && es_control) {
+            return;
+        }
+        evento.preventDefault();
+        evento.stopPropagation();
+        clase.boton[0].click();
+    }
+}
+
+if (!window.global_teclas_dialogo_dsft) {
+    window.global_teclas_dialogo_dsft = 1;
+    // En captura: antes que los manejadores de cada consola y que el del propio boton.
+    document.addEventListener("keydown", tecla_dialogo_dsft, true);
+    // Al abrirse un dialogo (y al recibir el foco) se marcan las teclas de sus botones.
+    $(document).on("dialogopen dialogfocus", function(evento) {
+        var contenido = $(evento.target);
+        if (contenido.hasClass("ui-dialog-content")) {
+            marca_teclas_dialogo_dsft(contenido.closest(".ui-dialog"));
+        }
+    });
+}

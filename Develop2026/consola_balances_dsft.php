@@ -55,7 +55,7 @@ $cuenta_inicial = (preg_match('/^[0-9]{1,9}$/', $cuenta_pedida) == 1) ? (int)$cu
 <!-- Select2 -->
 <link href="css/select2.min.css" rel="stylesheet" />
 <script src="js/select2.min.js"></script>
-<script src="js_comun_dsft.js?v=20270102"></script>
+<script src="js_comun_dsft.js?v=20270103"></script>
 <style>
 body.metro {
     background-color: #edededff !important;

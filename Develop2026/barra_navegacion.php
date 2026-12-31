@@ -372,6 +372,13 @@ function vigila_ajax_sesion_web()
     var enviar_original = XMLHttpRequest.prototype.send;
     var revisa_respuesta = function(peticion)
         {
+        // #110 (parte B): 403 del despachador ("No tiene permiso para esta accion."): se
+        // muestra el aviso y se quita el "cargando", para que la pantalla no quede colgada
+        if(peticion.readyState == 4 && peticion.status == 403)
+            {
+            muestra_aviso_permiso_web(peticion);
+            return;
+            }
         if(peticion.readyState != 4 || peticion.status != 401)
             return;
         var texto = "";
@@ -408,6 +415,71 @@ function vigila_ajax_sesion_web()
             revisa_respuesta(peticion);
         return resultado;
         };
+    }
+
+// #110 (parte B): una funcion del servidor respondio 403 porque el usuario no tiene el
+// permiso de ninguna de las consolas que la usan. Se quita el "cargando" (#id_espera tapa
+// toda la pantalla) y se muestra el texto que mando el servidor, con el messageBox de la
+// consola o, si no tiene, con un aviso propio. Una vez por pedido y, como mucho, cada 3
+// segundos (los sondeos de progreso no lo abren en bucle).
+var global_aviso_permiso_web_momento = 0;
+function muestra_aviso_permiso_web(peticion)
+    {
+    if(peticion.aviso_permiso_web == 1)
+        return;
+    peticion.aviso_permiso_web = 1;
+    var texto = "No tiene permiso para esta acción.";
+    try
+        {
+        var recibido = String(peticion.responseText);
+        if(recibido.indexOf("No tiene permiso") == 0 && recibido.length < 200)
+            texto = recibido;
+        }
+    catch(error)
+        {
+        texto = "No tiene permiso para esta acción.";
+        }
+    var ahora = new Date().getTime();
+    var repetido = (ahora - global_aviso_permiso_web_momento < 3000) ? 1 : 0;
+    global_aviso_permiso_web_momento = ahora;
+    // Despues de lo que haga la propia consola con el error
+    window.setTimeout(function()
+        {
+        var espera = document.getElementById("id_espera");
+        if(espera)
+            espera.style.display = "none";
+        if(repetido == 1)
+            return;
+        if(typeof messageBox == "function")
+            {
+            messageBox(texto);
+            return;
+            }
+        var anterior = document.getElementById("id_aviso_permiso_web");
+        if(anterior)
+            anterior.parentNode.removeChild(anterior);
+        var fondo = document.createElement("div");
+        fondo.id = "id_aviso_permiso_web";
+        fondo.style.cssText = "position: fixed; top: 0; left: 0; width: 100%; height: 100%; z-index: 2147482000; background-color: rgba(0, 0, 0, 0.45); display: flex; align-items: center; justify-content: center;";
+        var caja = document.createElement("div");
+        caja.style.cssText = "background-color: #ffffff; border-top: 4px solid #88010e; width: 380px; max-width: 90%; padding: 18px 22px; font-family: 'Segoe UI', Arial, Helvetica, sans-serif; font-size: 14px;";
+        var parrafo = document.createElement("div");
+        parrafo.style.cssText = "margin-bottom: 14px;";
+        parrafo.appendChild(document.createTextNode(texto));
+        var boton = document.createElement("button");
+        boton.type = "button";
+        boton.style.cssText = "background-color: #88010e; color: #ffffff; border: none; padding: 7px 20px; cursor: pointer; font-size: 13px;";
+        boton.appendChild(document.createTextNode("ACEPTAR"));
+        boton.onclick = function()
+            {
+            fondo.parentNode.removeChild(fondo);
+            };
+        caja.appendChild(parrafo);
+        caja.appendChild(boton);
+        fondo.appendChild(caja);
+        document.body.appendChild(fondo);
+        boton.focus();
+        }, 0);
     }
 
 function inicia_sesion_web()

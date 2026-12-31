@@ -82,7 +82,7 @@ $awb         = ($cab !== null) ? htmlspecialchars((string)$cab["AWB"], ENT_QUOTE
 <!-- Select2 -->
 <link href="css/select2.min.css" rel="stylesheet" />
 <script src="js/select2.min.js"></script>
-<script src="js_comun_dsft.js?v=20270101"></script>
+<script src="js_comun_dsft.js?v=20270103"></script>
 <style>
 body.metro {
     background-color: #edededff !important;

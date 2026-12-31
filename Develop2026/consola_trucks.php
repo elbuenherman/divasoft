@@ -23,7 +23,7 @@ $fecha_hora_hoy = date("Y-m-d H:i:s");
 <title><?php echo $titulo_hoja;?> - Trucks</title>
 <?php include("css_v4.php"); ?>
 <!-- #097: funciones comunes (avisos y confirmaciones siempre encima). -->
-<script src="js_comun_dsft.js?v=20270101"></script>
+<script src="js_comun_dsft.js?v=20270103"></script>
 <script language="javascript" src="controles_especiales.js"></script>
 <script type="text/javascript" src="js/jquery.mask.min.js"></script>
 <style>

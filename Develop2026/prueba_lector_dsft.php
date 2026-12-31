@@ -2,6 +2,13 @@
 // Sesion obligatoria (401 sin sesion). En CLI (el lote en segundo plano) no aplica.
 if(php_sapi_name() != "cli")
     require(__DIR__."/sesion_requerida_dsft.php");
+// #110 (parte B, B4): pagina de prueba. Ademas de la sesion exige el permiso
+// 66 (Configuracion); sin el responde 403. Por linea de comandos no aplica.
+if(php_sapi_name() != "cli")
+    {
+    $hoja_requerida_dsft = "consola_configuracion_dsft.php";
+    require(__DIR__."/permiso_requerido_dsft.php");
+    }
 
 // ============================================================================
 //  prueba_lector_dsft.php  (27 dic 2026)

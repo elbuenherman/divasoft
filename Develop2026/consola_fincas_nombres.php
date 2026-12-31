@@ -24,7 +24,7 @@ $titulo_hoja    = "DIVASOFT";
 <title><?php echo $titulo_hoja;?> - Nombres de fincas</title>
 <?php include("css_v4.php"); ?>
 <!-- JS compartido: escapar_html_dsft y la ayuda del boton "?". -->
-<script src="js_comun_dsft.js?v=20270101"></script>
+<script src="js_comun_dsft.js?v=20270103"></script>
 <style>
 body.metro {
     background-color: #edededff !important;

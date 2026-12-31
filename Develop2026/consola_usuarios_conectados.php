@@ -43,7 +43,7 @@ if((float)$parametros_sesion['HORASINACTIVIDAD'] > 0)
 <link href="css/select2.min.css" rel="stylesheet" />
 <script src="js/select2.min.js"></script>
 <!-- Funciones comunes (avisos y confirmaciones siempre encima). -->
-<script src="js_comun_dsft.js?v=20270101"></script>
+<script src="js_comun_dsft.js?v=20270103"></script>
 <style>
 body.metro {
     background-color: #edededff !important;

@@ -16,6 +16,20 @@ include("funciones.php");
 include("funciones_v2.php");    
 // ini_set('display_errors', 1);  
 // error_reporting(E_ALL); 
+// #110 (parte B): PERMISO POR FUNCION. Antes de despachar (tambien antes del
+// POST con archivo de aqui abajo) se comprueba que el usuario tenga uno de los
+// permisos de las consolas que usan la funcion pedida. La tabla esta en
+// permisos_funciones_dsft.php y la comprobacion en funciones_v2.php
+// (exige_permiso_funcion_dsft). Segun el parametro general 14: 0 = no
+// comprueba, 1 = solo registra, 2 = bloquea (403). Si falta el archivo de la
+// tabla o la funcion, no comprueba nada (queda como antes).
+// PARA APAGARLO RAPIDO, sin subir nada:
+//     UPDATE parametros_generales SET VALOR1 = '0' WHERE CODIGO = 14;
+if(is_file(__DIR__."/permisos_funciones_dsft.php"))
+    include_once(__DIR__."/permisos_funciones_dsft.php");
+if(function_exists("exige_permiso_funcion_dsft"))
+    exige_permiso_funcion_dsft((isset($_POST["funcion"]) && $_POST["funcion"] == "subir_archivo_factura_dsft") ? "subir_archivo_factura_dsft" : (isset($_REQUEST['funcion']) ? $_REQUEST['funcion'] : ""));
+
 // Dispatch POST con archivo: detectado antes del flujo normal porque
 // usa $_FILES en vez de los $parametroN tradicionales.
 if(isset($_POST["funcion"]) && $_POST["funcion"] == "subir_archivo_factura_dsft")
@@ -831,6 +845,11 @@ if($funcion == 'lista_parametros_configuracion_dsft')
     echo lista_parametros_configuracion_dsft();
 if($funcion == 'resumen_adjuntos_configuracion_dsft')
     echo resumen_adjuntos_configuracion_dsft();
+// #110 (parte B): bloque SEGURIDAD DE FUNCIONES de Configuracion (el cambio, solo por POST).
+if($funcion == 'seguridad_funciones_configuracion_dsft')
+    echo seguridad_funciones_configuracion_dsft();
+if($funcion == 'cambiar_seguridad_funciones_dsft')
+    echo cambiar_seguridad_funciones_dsft(isset($_POST['modo']) ? $_POST['modo'] : "");
 if($funcion == 'cambiar_interruptor_configuracion_dsft')
     echo cambiar_interruptor_configuracion_dsft(isset($_POST['codigo']) ? $_POST['codigo'] : 0, isset($_POST['encender']) ? $_POST['encender'] : "");
 if($funcion == 'grabar_parametro_configuracion_dsft')
