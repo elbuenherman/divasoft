@@ -13,6 +13,8 @@ $usuario_web = $_SESSION['s_codigo'];
    
 $fecha_hoy      = date("Y-m-d");
 $fecha_hora_hoy = date("Y-m-d H:i:s");
+// #109 (1): el rango de fechas de los inactivos arranca en la ultima semana.
+$fecha_hace_semana = date("Y-m-d", strtotime("-7 days"));
 // Titulo de la pestana: css_v4.php lo define recien despues del <title>.
 $titulo_hoja    = "DIVASOFT";
 
@@ -160,7 +162,7 @@ textarea, input[type="text"] {
     border-collapse: collapse; 
     font-size: 12px;
     table-layout: fixed;
-    }
+    } 
 .grid_consolidados thead {
     background-color: rgb(154, 22, 22);
     color: white;  
@@ -729,7 +731,10 @@ function pide_cambiar_estado_consolidado(enlace)
         {
         modal: true,
         width: 420,
-        title: activo ? "Inactivar consolidado" : "Activar consolidado",
+        // #109: sin titulo propio. Este dialogo es el de todas las
+        // confirmaciones de la consola y el titulo que se le ponia en el #108
+        // ("Inactivar consolidado") quedaba puesto en las siguientes.
+        title: "Confirmar",
         dialogClass: 'myTitleClass',
         open: function() { poner_dialogo_encima_dsft(this); },
         buttons:
@@ -740,7 +745,7 @@ function pide_cambiar_estado_consolidado(enlace)
                 click: function()
                     {
                     $(this).dialog("close");
-                    cambiar_estado_consolidado(codigo, activo ? 0 : 1);
+                    cambiar_estado_consolidado(codigo, activo ? 0 : 1, enlace);
                     }
                 },
                 {
@@ -752,7 +757,7 @@ function pide_cambiar_estado_consolidado(enlace)
         });
     }
 
-function cambiar_estado_consolidado(codigo, activo)
+function cambiar_estado_consolidado(codigo, activo, enlace)
     {
     $("#id_espera").show();
     var obj_ajax = $.post("funciones_ajax.php?funcion=cambiar_estado_consolidado_dsft", {codigo: codigo, activo: activo});
@@ -777,6 +782,14 @@ function cambiar_estado_consolidado(codigo, activo)
         $("#id_grupo_consolidado_" + codigo).toggleClass("consolidado_inactivo", parseInt(datos.ESTADO) != 1);
         if(parseInt($("#id_codigo_consolidado").val(), 10) == codigo)
             $("#id_estado_consolidado").prop("checked", parseInt(datos.ESTADO) == 1);
+        // #109 (1): aviso breve y listado al dia: con la casilla "Mostrar
+        // inactivos" apagada (o fuera del rango) la fila del que se inactivo
+        // sale del listado, y el pie y los iconos de agregar facturas quedan
+        // como corresponde. Si es el consolidado abierto, sigue abierto abajo.
+        if(parseInt(datos.ESTADO) != 1 && global_consolidado_enlace == codigo)
+            global_consolidado_enlace = 0;
+        aviso_breve("Consolidado " + codigo + ((parseInt(datos.ESTADO) == 1) ? " activado" : " inactivado"), (enlace && $(enlace).closest("body").length > 0) ? enlace : null);
+        actualiza_listado();
         });
     obj_ajax.fail(function()
         {
@@ -6763,6 +6776,19 @@ function ordenar_por(campo)
     actualiza_listado();
     }
 
+// #109 (1): el consolidado que llego por un enlace directo (?codigo=N): su
+// fila sale en el listado aunque este inactivo y la casilla este apagada. Se
+// olvida si la persona lo inactiva con el clic (0 = ninguno).
+var global_consolidado_enlace = 0;
+
+// #109 (1): vacia el rango de fechas de los inactivos y recarga el listado.
+function vaciar_rango_filtro_consolidado()
+    {
+    if(flatpickr_rango_filtro)
+        flatpickr_rango_filtro.clear();
+    actualiza_listado();
+    }
+
 // ===== Trae el listado y lo pega en el div =====
 function actualiza_listado(callback_post)
     {
@@ -6782,11 +6808,16 @@ function actualiza_listado(callback_post)
             }
         }
 
+    // #109 (1): los activos salen siempre; la casilla suma los inactivos del
+    // rango (sin rango, todos). El consolidado abierto por un enlace directo
+    // sale aunque este inactivo (global_consolidado_enlace).
     var url = "funciones_ajax.php?funcion=lista_consolidados_dsft"
         + "&parametro1=" + global_ordenamiento
         + "&parametro2=" + global_direccion
         + "&parametro3=" + fecha_desde
-        + "&parametro4=" + fecha_hasta;
+        + "&parametro4=" + fecha_hasta
+        + "&parametro5=" + ($("#id_mostrar_inactivos").is(":checked") ? 1 : 0)
+        + "&parametro6=" + global_consolidado_enlace;
     var obj_ajax = $.get(url, function(data, status){;});
     obj_ajax.success(function(data, status)
         {
@@ -7141,6 +7172,8 @@ $(document).ready(function()
         mode: "range",
         dateFormat: "Y-m-d",
         locale: "es",
+        // #109 (1): arranca en la ultima semana (solo filtra a los inactivos).
+        defaultDate: ["<?php echo $fecha_hace_semana; ?>", "<?php echo $fecha_hoy; ?>"],
         onChange: function(selectedDates, dateStr, instance)
             {
             if(selectedDates.length == 2)
@@ -7203,12 +7236,16 @@ $(document).ready(function()
         });
 
     boton_nuevo();
-    actualiza_listado();
-
     // Si viene ?codigo=N por URL, seleccionar ese consolidado automaticamente.
     // Esperar un momento para que actualiza_listado termine de renderizar.
     var params = new URLSearchParams(window.location.search);
     var codigo_param = params.get("codigo");
+    // #109 (1): se sabe antes de pedir el listado, para que su fila salga
+    // aunque el consolidado este inactivo.
+    if(codigo_param && parseInt(codigo_param) > 0)
+        global_consolidado_enlace = parseInt(codigo_param);
+    actualiza_listado();
+
     if(codigo_param && parseInt(codigo_param) > 0)
         {
         // &factura=<codigo>: al terminar de cargar el detalle se va a la
@@ -7246,12 +7283,17 @@ $(document).ready(function()
                     <button type="button" onclick="boton_actualizar();" title="Vuelve a cargar el listado y el consolidado abierto" style="background-color: #ffffff; color: #000000; border: 1px solid #c0c0c0; padding: 4px 12px; cursor: pointer; font-size: 12px; font-weight: bold; vertical-align: middle;">ACTUALIZAR</button>
                 </div>
                 <div style="float: right;">
-                    <i class="icon-calendar" style="color:#88010e; vertical-align:middle;" title="Filtrar por rango de fechas"></i>
+                    <!-- #109 (1): los activos salen siempre; la casilla suma los inactivos
+                         del rango de fechas (vacio = todos los inactivos). -->
+                    <label id="id_rotulo_mostrar_inactivos" style="display:inline-block; vertical-align:middle; margin:0 6px 0 0; font-size:11px; white-space:nowrap; cursor:pointer;" title="Suma al listado los consolidados inactivos del rango de fechas (con el rango vacío, todos los inactivos)">
+                        <input type="checkbox" id="id_mostrar_inactivos" style="vertical-align:middle; margin:0 2px 0 0;" onchange="actualiza_listado();" />Mostrar inactivos</label>
+                    <i class="icon-calendar" style="color:#88010e; vertical-align:middle;" title="Rango de fechas de los inactivos (los activos salen siempre)"></i>
                     <input type="text" id="id_rango_filtro_consolidado" autocomplete="off"
-                        style="width:170px; font-size:13px; display:inline-block; vertical-align:middle; margin-right:10px; padding:5px 6px; border:1px solid #c0c0c0; border-radius:2px; height:30px; box-sizing:border-box;"
-                        placeholder="Filtrar por fecha" readonly>
+                        style="width:168px; font-size:12px; display:inline-block; vertical-align:middle; margin-right:0; padding:5px 4px; border:1px solid #c0c0c0; border-radius:2px; height:30px; box-sizing:border-box;"
+                        placeholder="Filtrar por fecha" title="Rango de fechas de los inactivos (los activos salen siempre)" readonly>
+                    <a id="id_vaciar_rango_filtro" onclick="vaciar_rango_filtro_consolidado();" style="cursor:pointer; color:#88010e; vertical-align:middle; margin-right:8px; text-decoration:none;" title="Vaciar el rango: con la casilla marcada salen todos los inactivos"><i class="icon-cancel-2" style="font-size:11px;"></i></a>
                     <i class="icon-search" style="color: #88010e; vertical-align: middle;"></i>
-                    <input type="text" id="id_busqueda_consolidado" autocomplete="off" class="input_pequeno" style="width: 200px; display: inline-block; vertical-align: middle;" placeholder="Buscar..." onkeyup="filtrar_listado_local_consolidado();" />
+                    <input type="text" id="id_busqueda_consolidado" autocomplete="off" class="input_pequeno" style="width: 150px; display: inline-block; vertical-align: middle;" placeholder="Buscar..." onkeyup="filtrar_listado_local_consolidado();" />
                 </div>
             </div>
 
@@ -7437,7 +7479,8 @@ $(document).ready(function()
         <div class="ayuda_titulo">Barra de arriba</div>
         <ul>
             <li><strong>ACTUALIZAR:</strong> vuelve a cargar el listado y el consolidado abierto.</li>
-            <li><strong>Filtrar por fecha:</strong> muestra solo los consolidados de ese rango de fechas.</li>
+            <li><strong>Mostrar inactivos:</strong> los consolidados activos salen siempre. Con la casilla marcada se suman los inactivos del rango de fechas.</li>
+            <li><strong>Rango de fechas:</strong> solo filtra a los inactivos; arranca en la última semana. Con la <strong>x</strong> se vacía: salen todos los inactivos.</li>
             <li><strong>Buscar:</strong> filtra al instante las filas que contienen el texto (código, fecha, guía, marca, cliente…).</li>
         </ul>
 

@@ -116,7 +116,7 @@ if($funcion == 'elimina_usuario')
 
 	
 	
-// CIUDAD   
+// CIUDAD    
 // funcion devuelve_ciudad por codigo
 if($funcion == 'devuelve_ciudad')
 	echo array2xml(devuelve_ciudad_por_codigo($parametro1));
@@ -503,7 +503,7 @@ if($funcion == 'cambia_truck_marcacion_dsft')
 
 // CONSOLIDADOS (consola nueva _dsft)
 if($funcion == 'lista_consolidados_dsft')
-    echo lista_consolidados_dsft($parametro1, $parametro2, $parametro3, $parametro4);
+    echo lista_consolidados_dsft($parametro1, $parametro2, $parametro3, $parametro4, isset($parametro5) ? $parametro5 : 0, isset($parametro6) ? $parametro6 : 0);
 // Las 4 celdas de pendientes (P, F, E, G) de un consolidado, en JSON (refresco
 // sin recargar el listado).
 if($funcion == 'render_pendientes_consolidado_dsft')

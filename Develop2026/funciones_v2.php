@@ -4588,12 +4588,18 @@ function _ind_orden_consolidado($campo, $orden_valido, $direccion_valida)
     }
 
 // Lista el grid de consolidados (HTML completo: thead + tbody + total).
-function lista_consolidados_dsft($campo_orden = "FECHACONSOLIDADO", $direccion_orden = "DESC", $fecha_desde = "", $fecha_hasta = "")
+// #109 (1): los ACTIVOS salen siempre, tengan la fecha que tengan. Los
+// INACTIVOS solo con $mostrar_inactivos = 1, y entonces los que caen en el
+// rango de fechas (sin rango valido, todos). $codigo_incluido: un consolidado
+// que sale de todos modos aunque este inactivo (el que se abrio por un enlace
+// directo). El pie cuenta lo que se ve y, si hay, los inactivos ocultos.
+function lista_consolidados_dsft($campo_orden = "FECHACONSOLIDADO", $direccion_orden = "DESC", $fecha_desde = "", $fecha_hasta = "", $mostrar_inactivos = 0, $codigo_incluido = 0)
     {
     global $link;
     mysqli_report(MYSQLI_REPORT_OFF);
 
-    // Filtro por rango de FECHACONSOLIDADO si ambas fechas son validas (Y-m-d).
+    // Rango de FECHACONSOLIDADO si ambas fechas son validas (Y-m-d): desde el
+    // #109 solo filtra a los inactivos.
     $valida_desde = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)$fecha_desde);
     $valida_hasta = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)$fecha_hasta);
     $where_fechas = "";
@@ -4632,6 +4638,10 @@ function lista_consolidados_dsft($campo_orden = "FECHACONSOLIDADO", $direccion_o
         );
     $columna_order_by = $map_orden[$orden_valido];
 
+    // #109 (1): que inactivos se suman a los activos.
+    $condicion_inactivos = ((int)$mostrar_inactivos == 1) ? " OR (c.ESTADO <> 1".$where_fechas.")" : "";
+    $condicion_incluido  = ((int)$codigo_incluido > 0) ? " OR c.CODIGO = ".(int)$codigo_incluido : "";
+
     // Se elimino el LEFT JOIN con proveedor (ya no se muestra NOMBREAGENCIA en el grid).
     $sql = "SELECT c.CODIGO          AS CODIGO,
         c.FECHACONSOLIDADO       AS FECHACONSOLIDADO,
@@ -4651,7 +4661,8 @@ function lista_consolidados_dsft($campo_orden = "FECHACONSOLIDADO", $direccion_o
         FROM consolidado c
         LEFT JOIN marcacion m  ON c.CODIGOMARCACION = m.CODIGO
         LEFT JOIN cliente   cl ON c.CODIGOCLIENTE   = cl.CODIGO
-        WHERE c.ESTADO >= 0".$where_fechas."
+        WHERE c.ESTADO >= 0
+          AND (c.ESTADO = 1".$condicion_inactivos.$condicion_incluido.")
         ORDER BY ".$columna_order_by." ".$direccion_valida;
     $resultado = mysqli_query($link, $sql);
     // Sin el texto de MySQL: puede traer nombres de la base.
@@ -4756,8 +4767,18 @@ function lista_consolidados_dsft($campo_orden = "FECHACONSOLIDADO", $direccion_o
                 .$celdas_pendientes[$letra]["HTML"].'</td>';
             }
         $html .= '<td class="td_opc">';
-        $html .= '<a onclick="dialog_crear_factura_manual('.$codigo.');" style="cursor:pointer; color:#2e7d32; margin-right:4px;" title="Crear factura manual"><i class="icon-clipboard-2"></i></a>';
-        $html .= '<a onclick="dialog_subir_archivo('.$codigo.');" style="cursor:pointer; color:#88010e; margin-right:4px;" title="Subir archivo y procesar con IA"><i class="icon-upload"></i></a>';
+        // #109 (2): a un consolidado inactivo no se le agregan facturas: los dos
+        // iconos quedan grises y sin accion (el servidor tambien lo rechaza).
+        if($estado_n == 1)
+            {
+            $html .= '<a onclick="dialog_crear_factura_manual('.$codigo.');" style="cursor:pointer; color:#2e7d32; margin-right:4px;" title="Crear factura manual"><i class="icon-clipboard-2"></i></a>';
+            $html .= '<a onclick="dialog_subir_archivo('.$codigo.');" style="cursor:pointer; color:#88010e; margin-right:4px;" title="Subir archivo y procesar con IA"><i class="icon-upload"></i></a>';
+            }
+        else
+            {
+            $html .= '<a class="agregar_factura_apagado" style="cursor:not-allowed; color:#bdbdbd; margin-right:4px;" title="El consolidado está inactivo: actívelo para agregarle facturas"><i class="icon-clipboard-2"></i></a>';
+            $html .= '<a class="agregar_factura_apagado" style="cursor:not-allowed; color:#bdbdbd; margin-right:4px;" title="El consolidado está inactivo: actívelo para agregarle facturas"><i class="icon-upload"></i></a>';
+            }
         $html .= '<a onclick="toggle_menu_formato(this, '.$codigo.');" style="cursor:pointer; color:#2e7d32; margin-right:4px; position:relative;" title="Generar consolidado"><i class="icon-puzzle"></i></a>';
         // #098: marca roja si el invoice no coincide con las facturas de finca.
         if(isset($con_diferencia[$codigo]))
@@ -4796,7 +4817,27 @@ function lista_consolidados_dsft($campo_orden = "FECHACONSOLIDADO", $direccion_o
         }
 
     $html .= '</tbody></table>';
-    $html .= '<div style="text-align: right; font-size: 11px; color: #666; padding: 5px;">Total: '.$numero.' registros</div>';
+    // #109 (1): el pie cuenta lo que se ve y avisa cuantos inactivos no salen
+    // (por la casilla apagada o por el rango de fechas).
+    $inactivos_vistos = 0;
+    for($i=1; $i<=$numero; $i++)
+        {
+        if((int)$arreglo[$i-1]['ESTADO'] != 1)
+            $inactivos_vistos++;
+        }
+    $inactivos_ocultos   = 0;
+    $resultado_inactivos = mysqli_query($link, "SELECT COUNT(*) AS INACTIVOS FROM consolidado WHERE ESTADO >= 0 AND ESTADO <> 1");
+    if($resultado_inactivos && mysqli_num_rows($resultado_inactivos) > 0)
+        {
+        $fila_inactivos    = mysqli_fetch_assoc($resultado_inactivos);
+        $inactivos_ocultos = (int)$fila_inactivos["INACTIVOS"] - $inactivos_vistos;
+        if($inactivos_ocultos < 0)
+            $inactivos_ocultos = 0;
+        }
+    $texto_ocultos = "";
+    if($inactivos_ocultos > 0)
+        $texto_ocultos = " (".$inactivos_ocultos.(($inactivos_ocultos == 1) ? " inactivo oculto" : " inactivos ocultos").")";
+    $html .= '<div id="id_pie_listado_consolidados" data-registros="'.$numero.'" data-ocultos="'.$inactivos_ocultos.'" style="text-align: right; font-size: 11px; color: #666; padding: 5px;">Total: '.$numero.' registros'.$texto_ocultos.'</div>';
     return $html;
     }
 
@@ -9649,6 +9690,9 @@ function crear_factura_manual_base_dsft($codigo_consolidado, $codigo_finca, $nom
     $codigo_finca       = (int)$codigo_finca;
     if($codigo_consolidado <= 0)
         return "Consolidado invalido";
+    // #109 (2): a un consolidado inactivo no se le crean facturas.
+    if(consolidado_inactivo_dsft($codigo_consolidado) == 1)
+        return "El consolidado ".$codigo_consolidado." está inactivo";
 
     $nombre_finca = mysqli_real_escape_string($link, strtoupper(trim((string)$nombre_finca)));
     $nfac         = mysqli_real_escape_string($link, strtoupper(trim((string)$nfac)));
@@ -9680,6 +9724,10 @@ function subir_archivo_factura_dsft()
     global $link;
     mysqli_report(MYSQLI_REPORT_OFF);
     $codigo_consolidado = (int)$_POST["codigo_consolidado"];
+    // #109 (2): a un consolidado inactivo no se le suben archivos. Se rechaza
+    // antes de guardar nada: ni el adjunto ni la lectura con la IA.
+    if(consolidado_inactivo_dsft($codigo_consolidado) == 1)
+        return "El consolidado ".$codigo_consolidado." está inactivo";
 
     if(!isset($_FILES["archivo"]) || $_FILES["archivo"]["error"] != 0)
         return "Error al recibir el archivo";
@@ -32232,7 +32280,7 @@ function lista_usuarios_conectados_dsft($filtro)
                 $clave_estado = "VENCIDA";
                 $texto_estado = "VENCIDA";
                 $detalle_estado = "Cerrada el ".escapar_html_dsft($sesiones[$i]['FECHABAJA']).": ".escapar_html_dsft($sesiones[$i]['MOTIVOBAJA']);
-                }
+                } 
             }
 
         // La sesion de quien mira: por la fila guardada en su sesion o por la huella de su identificador

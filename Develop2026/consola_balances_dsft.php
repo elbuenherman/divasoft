@@ -1,7 +1,7 @@
 <?php
 include("variables_globales.php");
 include("funciones.php");
-include("valida_sesion.php");   
+include("valida_sesion.php");    
 // CHEQUEO PERMISOS: como las hojas de siempre. Sin el permiso de esta hoja
 // (55) vuelve a home.php. El permiso 56 deja ingresar y anular AJUSTE y SALDO
 // INICIAL: aqui solo decide que opciones se ven; el servidor lo vuelve a
@@ -599,14 +599,15 @@ function clase_saldo_claro(claro)
     return (claro.CLASE == "AFAVOR") ? "saldo_a_favor" : "saldo_debe";
     }
 
-// #097: un saldo de la columna SALDO: sin signo y con su palabra corta en
-// gris ("400.00 a favor", "1200.00 debe"); azul si es a favor. En el title,
-// la frase completa.
+// #097: un saldo de la columna SALDO: sin signo menos y con su palabra corta
+// en gris ("$400.00 a favor", "$1200.00 debe"); azul si es a favor. En el
+// title, la frase completa. #109 (3): con el signo $ delante, como el resto de
+// los montos de la pantalla (formato_monto).
 function html_saldo_claro(claro)
     {
     if(!claro)
         return "";
-    var monto = formato_numero_dsft(claro.MONTO, 2);
+    var monto = formato_monto(claro.MONTO);
     return '<span title="' + escapar_html_dsft(claro.TEXTO) + '"><strong' + (claro.CLASE == "AFAVOR" ? ' class="monto_a_favor"' : '') + '>' + monto + '</strong>'
         + (claro.CORTA != "" ? '<span class="palabra_saldo">' + escapar_html_dsft(claro.CORTA) + '</span>' : '') + '</span>';
     }
