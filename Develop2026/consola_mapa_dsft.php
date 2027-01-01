@@ -15,6 +15,10 @@ include("valida_sesion.php");
 // Bezier con los dos puntos de control a media distancia, reparto vertical de
 // las tarjetas, resalte con el mouse, history.pushState y textos escapados.
 // PARA VOLVER ATRAS: borrar este archivo y restaurar los demas desde respaldos_111.
+// #112: una sola tarjeta por finca. La factura con la finca sin confirmar se
+// agrupa en la tarjeta de la finca que el sistema le propone; la tarjeta queda
+// normal con el indicador "N sin confirmar" y su linea sigue naranja punteada.
+// PARA VOLVER ATRAS (#112): restaurar este archivo desde respaldos_112.
 verifica_permisos_url("consola_mapa_dsft.php", $_SESSION['s_codigo']);
 // CHEQUEO PERMISOS
 $permiso[] = NULL;
@@ -266,6 +270,20 @@ body.metro.fondo_inicio_mapa {
     line-height: 16px;
     text-align: center;
     }
+/* #112: la finca que el sistema propone para facturas que la tienen sin
+   confirmar: la tarjeta queda normal y lleva este indicador. */
+.contenedor_relaciones .sin_confirmar_mapa {
+    display: inline-block;
+    box-sizing: border-box;
+    padding: 0 6px;
+    border-radius: 8px;
+    background: #fff4e5;
+    border: 1px dashed #d88a1f;
+    color: #8a4b00;
+    font-size: 10px;
+    line-height: 13px;
+    vertical-align: 1px;
+    }
 .contenedor_relaciones .etiqueta_mapa {
     display: inline-block;
     margin-left: 6px;
@@ -481,6 +499,7 @@ body.metro.fondo_inicio_mapa {
 .contenedor_relaciones .volver_mapa,
 .contenedor_relaciones .marcada_columna_mapa,
 .contenedor_relaciones .falta_factura_mapa,
+.contenedor_relaciones .sin_confirmar_mapa,
 .contenedor_relaciones .chip_rojo,
 .contenedor_relaciones .chip_naranja,
 .contenedor_relaciones .chip_gris,
@@ -1198,9 +1217,12 @@ function pintar_columnas_mapa()
                     var nombre = claves_a[a-1] + "|" + claves_b[b-1];
                     if(!pares[nombre])
                         {
-                        pares[nombre] = {A: izquierda.POR_CLAVE[claves_a[a-1]], B: derecha.POR_CLAVE[claves_b[b-1]], FACTURAS: {}, CAJAS: 0, VOLARON: 0};
+                        pares[nombre] = {A: izquierda.POR_CLAVE[claves_a[a-1]], B: derecha.POR_CLAVE[claves_b[b-1]], FACTURAS: {}, CAJAS: 0, VOLARON: 0, SINCONFIRMAR: 0};
                         orden_pares.push(nombre);
                         }
+                    // #112: la factura tiene sin confirmar la finca de esta union.
+                    if(factura.SINCONFIRMAR && (factura.SINCONFIRMAR[claves_a[a-1]] || factura.SINCONFIRMAR[claves_b[b-1]]))
+                        pares[nombre].SINCONFIRMAR = 1;
                     pares[nombre].FACTURAS[factura.CODIGO] = 1;
                     if(parseInt(factura.NOVOLO) != 1)
                         {
@@ -1219,8 +1241,9 @@ function pintar_columnas_mapa()
                 continue;
             var d = curva_mapa(izquierda.X + izquierda.ANCHO, par.A.Y + MAPA_ALTO_TARJETA / 2, derecha.X, par.B.Y + MAPA_ALTO_TARJETA / 2);
             var grosor = con_facturas ? 1.6 : Math.round((1.6 + 4.4 * par.CAJAS / mayor) * 10) / 10;
-            // Naranja punteada: la linea que llega a algo que falta.
-            var falta = (parseInt(par.B.ELEMENTO.NARANJA) == 1 && par.B.ELEMENTO.COLUMNA != "FACTURAS") || (parseInt(par.A.ELEMENTO.NARANJA) == 1 && par.A.ELEMENTO.COLUMNA != "FACTURAS");
+            // Naranja punteada: la linea que llega a algo que falta, y la que une
+            // una finca con una factura que la tiene sin confirmar (#112).
+            var falta = (parseInt(par.B.ELEMENTO.NARANJA) == 1 && par.B.ELEMENTO.COLUMNA != "FACTURAS") || (parseInt(par.A.ELEMENTO.NARANJA) == 1 && par.A.ELEMENTO.COLUMNA != "FACTURAS") || par.SINCONFIRMAR == 1;
             var estilo = 'class="linea_mapa linea_normal_mapa" stroke="' + ((derecha.DEF.CLAVE == "FACTURAS" ? izquierda.DEF.COLOR : derecha.DEF.COLOR) == "T" ? "#a9c9cb" : "#dcbcbc") + '" stroke-width="' + grosor + '"';
             if(falta)
                 estilo = 'class="linea_mapa linea_naranja_mapa" stroke="#d88a1f" stroke-width="' + Math.min(3, Math.max(1.6, grosor)) + '" stroke-dasharray="4 4"';
@@ -1264,9 +1287,21 @@ function pintar_columnas_mapa()
                 }
             else
                 {
-                subtexto = plural_mapa(tarjeta.NUMERO, "factura", "facturas") + ' · ' + plural_mapa(tarjeta.CAJAS, "caja", "cajas") + ' · '
-                    + (elemento.SUFIJO != "" ? escapar_html_dsft(elemento.SUFIJO) : monto_mapa(tarjeta.VALOR / 100));
+                // #112: cuantas de sus facturas la tienen sin confirmar (solo
+                // pasa en la tarjeta de una finca propuesta por el sistema).
+                var sin_confirmar = [];
+                for(var k=1; k<=tarjeta.FACTURAS.length; k++)
+                    {
+                    if(tarjeta.FACTURAS[k-1].SINCONFIRMAR && tarjeta.FACTURAS[k-1].SINCONFIRMAR[tarjeta.CLAVE])
+                        sin_confirmar.push(tarjeta.FACTURAS[k-1].NUMERO);
+                    }
+                var tercero = (elemento.SUFIJO != "" ? escapar_html_dsft(elemento.SUFIJO) : monto_mapa(tarjeta.VALOR / 100));
+                if(sin_confirmar.length > 0)
+                    tercero = '<span class="sin_confirmar_mapa">' + sin_confirmar.length + ' sin confirmar</span>';
+                subtexto = plural_mapa(tarjeta.NUMERO, "factura", "facturas") + ' · <span class="cajas_tarjeta_mapa">' + plural_mapa(tarjeta.CAJAS, "caja", "cajas") + ' · </span>' + tercero;
                 titulo += (elemento.SUFIJO != "" ? " · " + elemento.SUFIJO : "") + "\n" + plural_mapa(tarjeta.NUMERO, "factura", "facturas") + " · " + plural_mapa(tarjeta.CAJAS, "caja", "cajas") + " · " + monto_mapa(tarjeta.VALOR / 100);
+                if(sin_confirmar.length > 0)
+                    titulo += "\nSin confirmar: " + (sin_confirmar.length == 1 ? "factura " : "facturas ") + sin_confirmar.join(", ");
                 }
             if(con_mental)
                 titulo += "\nClic: abre su mapa mental";
@@ -1287,6 +1322,17 @@ function pintar_columnas_mapa()
     nodo_lienzo.style.width = ancho + "px";
     nodo_lienzo.style.height = alto + "px";
     nodo_lienzo.innerHTML = '<svg aria-hidden="true" width="' + ancho + '" height="' + alto + '" viewBox="0 0 ' + ancho + ' ' + alto + '">' + html_lineas + '</svg>' + html_nodos;
+    // #112: si el indicador "N sin confirmar" no entra entero en su renglon
+    // (numeros largos), se le quitan las cajas, que siguen en el title. Solo
+    // se mide cuando hay algun indicador.
+    var indicadores = nodo_lienzo.getElementsByClassName("sin_confirmar_mapa");
+    for(var i=1; i<=indicadores.length; i++)
+        {
+        var renglon = indicadores[i-1].parentNode;
+        var cajas_renglon = renglon.getElementsByClassName("cajas_tarjeta_mapa");
+        if(cajas_renglon.length == 1 && renglon.scrollWidth > renglon.clientWidth)
+            cajas_renglon[0].style.display = "none";
+        }
     // Indice de lo pintado, para el resalte.
     var nodos_tarjetas = nodo_lienzo.getElementsByClassName("tarjeta_mapa");
     for(var i=1; i<=nodos_tarjetas.length; i++)
@@ -1383,7 +1429,8 @@ function html_punta_mapa(punta, rama, x, y, lado)
         abrir = '<a class="abrir_punta_mapa" href="' + escapar_html_dsft(punta.URL) + '" target="_blank" title="Abrir su pantalla en otra pestaña">'
             + icono_mapa("ABRIR", naranja ? "#8a4b00" : (rama.COLOR == "T" ? "#155a60" : "#9a1616"), 14) + '</a>';
     return '<div class="' + clases + '" data-rama="' + escapar_html_dsft(rama.CLAVE) + '" title="' + escapar_html_dsft(titulo) + '" style="left: ' + x + 'px; top: ' + y + 'px;">'
-        + '<span class="texto_tarjeta_mapa">' + nombre + '<span class="linea_texto_mapa subtexto_mapa">' + escapar_html_dsft(punta.DETALLE) + '</span></span>' + abrir + '</div>';
+        + '<span class="texto_tarjeta_mapa">' + nombre + '<span class="linea_texto_mapa subtexto_mapa">' + escapar_html_dsft(punta.DETALLE)
+        + (punta.AVISO ? (punta.DETALLE != "" ? ' · ' : '') + '<span class="sin_confirmar_mapa">' + escapar_html_dsft(punta.AVISO) + '</span>' : '') + '</span></span>' + abrir + '</div>';
     }
 
 function pintar_mental_mapa()

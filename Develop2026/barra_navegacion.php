@@ -142,14 +142,14 @@ if(isset($permiso[67]) && strpos((string)$permiso[67], "disabled") === false)
                     </ul>
 <?php
 // #111: la caja del buscador (solo con el permiso 67). Su estilo y su codigo
-// estan al final de este archivo.
+// estan al final de este archivo. #112: una pildora pequena a la derecha, que
+// se ensancha al escribir; el texto largo de antes queda en el title.
 if(isset($permiso[67]) && strpos((string)$permiso[67], "disabled") === false)
     {
 ?>
-                    <div id="id_buscador_barra" title="Buscar en todo el sistema">
-                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#88010e" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-4-4"></path></svg>
-                        <input type="text" id="id_texto_buscador_barra" maxlength="60" autocomplete="off" spellcheck="false" aria-label="Buscar factura, guía, finca, cliente, marcación" placeholder="Buscar factura, guía, finca, cliente, marcación…" />
-                        <span class="ayuda_buscador_barra">Esc para cerrar</span>
+                    <div id="id_buscador_barra" title="Buscar factura, guía, finca, cliente, marcación…">
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-4-4"></path></svg>
+                        <input type="text" id="id_texto_buscador_barra" maxlength="60" autocomplete="off" spellcheck="false" aria-label="Buscar factura, guía, finca, cliente, marcación" placeholder="BUSCAR..." />
                     </div>
 <?php
     }
@@ -555,6 +555,15 @@ if(typeof window.global_sesion_web_iniciada == "undefined")
 // mueve los menus ni el nombre del usuario, y se encoge (o se esconde) si no
 // entra entre ellos. Lo usa tambien el cuadro grande de consola_mapa_dsft.php
 // (crea_buscador_mapa). Busca con funciones_ajax.php?funcion=buscar_mapa_dsft.
+// #112: la caja es una pildora pequena (130 x 26, gris oscuro, "BUSCAR...")
+// pegada a la derecha, antes del nombre del usuario. Con el enfoque pasa a
+// blanco y se ensancha hacia la izquierda (150 ms) hasta lo que necesita la
+// lista (hasta 520 px, o lo que quepa sin tocar los menus); sin el enfoque y
+// sin texto vuelve a ser pequena; con texto se queda ancha hasta que se borra
+// o se cierra con Escape (que en la barra tambien borra lo escrito). La lista
+// se alinea con su borde derecho. Cada resultado que no coincide el mismo
+// trae su MOTIVO ("de STANDARD FLOWERS"), que va en gris despues de los datos.
+// PARA VOLVER ATRAS (#112): restaurar este archivo desde respaldos_112.
 // PARA APAGARLO RAPIDO: comentar la llamada inicia_buscador_barra(); del final.
 // =====================================================================
 if(isset($permiso[67]) && strpos((string)$permiso[67], "disabled") === false)
@@ -562,11 +571,13 @@ if(isset($permiso[67]) && strpos((string)$permiso[67], "disabled") === false)
 ?>
 <style>
     nav.navigation-bar.con_buscador_dsft {position: relative;}
-    #id_buscador_barra {position: absolute; top: 7px; left: 0; width: 460px; height: 30px; box-sizing: border-box; background-color: #ffffff; border: 2px solid #ffffff; border-radius: 4px; display: none; align-items: center; gap: 8px; padding: 0 8px; z-index: 5;}
-    #id_buscador_barra.activo_buscador_mapa {border-color: #c9a227;}
+    #id_buscador_barra {position: absolute; top: 9px; right: 0; width: 130px; height: 26px; box-sizing: border-box; background-color: #4a4a4a; border: 1px solid #8a8a8a; border-radius: 13px; color: #c8c8c8; display: none; align-items: center; gap: 7px; padding: 0 10px; z-index: 5; cursor: text; transition: width .15s ease, background-color .15s ease, border-color .15s ease, color .15s ease;}
+    #id_buscador_barra.abierta_buscador_barra {background-color: #ffffff; border-color: #ffffff; color: #555555;}
     #id_buscador_barra svg {flex: none;}
-    #id_buscador_barra .ayuda_buscador_barra {flex: none; display: none; color: #6b6b6b; font-size: 11px; font-family: 'Segoe UI', 'Open Sans', Verdana, Arial, Helvetica, sans-serif; white-space: nowrap;}
-    #id_buscador_barra.activo_buscador_mapa .ayuda_buscador_barra {display: inline;}
+    .metro #id_buscador_barra input[type="text"].entrada_buscador_mapa, #id_buscador_barra input[type="text"].entrada_buscador_mapa {height: 20px; line-height: 20px; color: #ffffff;}
+    .metro #id_buscador_barra.abierta_buscador_barra input[type="text"].entrada_buscador_mapa, #id_buscador_barra.abierta_buscador_barra input[type="text"].entrada_buscador_mapa {color: #222222;}
+    #id_buscador_barra input.entrada_buscador_mapa::placeholder {color: #ffffff; font-size: 12px; letter-spacing: .04em; opacity: 1;}
+    #id_buscador_barra.abierta_buscador_barra input.entrada_buscador_mapa::placeholder {color: #8a8a8a;}
     .metro input[type="text"].entrada_buscador_mapa, input[type="text"].entrada_buscador_mapa {flex: 1; min-width: 0; width: auto; height: 22px; min-height: 0; margin: 0; padding: 0; border: none; outline: none; box-shadow: none; background: transparent; color: #222222; font-size: 13px; line-height: 22px; text-transform: none; font-family: 'Segoe UI', 'Open Sans', Verdana, Arial, Helvetica, sans-serif;}
     .metro input[type="text"].entrada_buscador_mapa:focus {border: none; outline: none; box-shadow: none;}
     input.entrada_buscador_mapa::placeholder {color: #6b6b6b; font-size: 12px; opacity: 1;}
@@ -584,6 +595,7 @@ if(isset($permiso[67]) && strpos((string)$permiso[67], "disabled") === false)
     .panel_buscador_mapa .texto_fila_buscador_mapa {min-width: 0; overflow-wrap: anywhere;}
     .panel_buscador_mapa .detalle_buscador_mapa {font-size: 11px; color: #5f5f5f;}
     .panel_buscador_mapa div.detalle_buscador_mapa {line-height: 15px;}
+    .panel_buscador_mapa .motivo_buscador_mapa {font-size: 11px; color: #7d7d7d; font-style: italic;}
     .panel_buscador_mapa .ver_buscador_mapa {flex: none; font-size: 11px; color: #88010e; visibility: hidden; white-space: nowrap;}
     .panel_buscador_mapa .marcada_buscador_mapa .ver_buscador_mapa {visibility: visible;}
     .panel_buscador_mapa .etiqueta_buscador_mapa {display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 8px; background-color: #f2f2f2; border: 1px solid #cfcfcf; color: #5f5f5f; font-size: 10px; line-height: 14px; vertical-align: 1px;}
@@ -643,7 +655,9 @@ function coloca_panel_buscador_mapa(buscador)
     var caja = buscador.caja.getBoundingClientRect();
     var ancho_ventana = document.documentElement.clientWidth;
     var ancho = Math.min(Math.max(caja.width, 520), ancho_ventana - 16);
-    var izquierda = caja.left + (caja.width - ancho) / 2;
+    // En la barra (#112) la lista se alinea con el borde derecho de la caja;
+    // en el cuadro grande de la consola del mapa va centrada.
+    var izquierda = (buscador.alineacion == "DERECHA") ? caja.right - ancho : caja.left + (caja.width - ancho) / 2;
     izquierda = Math.max(8, Math.min(izquierda, ancho_ventana - ancho - 8));
     buscador.panel.style.width = ancho + "px";
     buscador.panel.style.left = Math.round(izquierda + window.pageXOffset) + "px";
@@ -708,11 +722,23 @@ function pinta_buscador_mapa(buscador, datos)
                 titulo += resalta_buscador_mapa(fila.TITULO, texto);
                 if(fila.ETIQUETA != "")
                     titulo += '<span class="etiqueta_buscador_mapa">' + escapa_buscador_mapa(fila.ETIQUETA) + '</span>';
+                // #112: por que salio (cuando cuelga de una finca, una marca,
+                // un cliente o un truck), en gris y despues de los datos.
+                var motivo = (fila.MOTIVO !== undefined && fila.MOTIVO !== null && fila.MOTIVO != "") ? String(fila.MOTIVO) : "";
                 var detalle = "";
-                if(fila.DETALLE != "" && grupo.TIPO == "FACTURA")
-                    detalle = '<div class="detalle_buscador_mapa">' + escapa_buscador_mapa(fila.DETALLE) + '</div>';
-                else if(fila.DETALLE != "")
-                    detalle = ' <span class="detalle_buscador_mapa">&middot; ' + escapa_buscador_mapa(fila.DETALLE) + '</span>';
+                if(grupo.TIPO == "FACTURA")
+                    {
+                    if(fila.DETALLE != "" || motivo != "")
+                        detalle = '<div class="detalle_buscador_mapa">' + escapa_buscador_mapa(fila.DETALLE)
+                            + (motivo != "" ? '<span class="motivo_buscador_mapa">' + (fila.DETALLE != "" ? ' &middot; ' : '') + escapa_buscador_mapa(motivo) + '</span>' : '') + '</div>';
+                    }
+                else
+                    {
+                    if(fila.DETALLE != "")
+                        detalle = ' <span class="detalle_buscador_mapa">&middot; ' + escapa_buscador_mapa(fila.DETALLE) + '</span>';
+                    if(motivo != "")
+                        detalle += ' <span class="motivo_buscador_mapa">&middot; ' + escapa_buscador_mapa(motivo) + '</span>';
+                    }
                 html += '<div class="fila_buscador_mapa" data-indice="' + (buscador.filas.length - 1) + '"><div class="texto_fila_buscador_mapa">' + titulo + detalle + '</div><span class="ver_buscador_mapa">Ver mapa &rarr;</span></div>';
                 }
             if(buscador.tipo == "" && parseInt(grupo.TOTAL) > grupo.FILAS.length)
@@ -920,9 +946,12 @@ function crea_buscador_mapa(entrada, caja)
     return buscador;
     }
 
-// La caja de la barra entra entre el menu y el nombre del usuario: centrada
-// si hay lugar, mas angosta si no, y escondida si quedan menos de 150 px.
-// Sirve tambien con la barra angosta de Metro (el menu plegado en un boton).
+// La caja de la barra va pegada a la derecha, antes del nombre del usuario
+// (#112): pequena (130 px) sin el enfoque y sin texto; ancha (hasta 520 px, o
+// lo que quepa hasta los menus) con el enfoque o con algo escrito. Crece hacia
+// la izquierda: se fija su borde derecho y cambia el ancho. Se esconde si
+// quedan menos de 150 px. Sirve tambien con la barra angosta de Metro (el
+// menu plegado en un boton).
 function acomoda_buscador_barra()
     {
     var caja = document.getElementById("id_buscador_barra");
@@ -960,20 +989,22 @@ function acomoda_buscador_barra()
         else
             izquierda = Math.max(izquierda, lugar.right);
         }
-    var activo = caja.classList.contains("activo_buscador_mapa");
+    var entrada = document.getElementById("id_texto_buscador_barra");
+    var abierta = (caja.classList.contains("activo_buscador_mapa") || (entrada && entrada.value != "")) ? true : false;
+    if(abierta)
+        caja.classList.add("abierta_buscador_barra");
+    else
+        caja.classList.remove("abierta_buscador_barra");
     var espacio = derecha - izquierda - 24;
     if(espacio < 150)
         {
         caja.style.display = "none";
         return;
         }
-    var ancho = Math.min(activo ? 520 : 460, espacio);
-    var centro = marco.left + marco.width / 2;
-    var inicio = Math.max(izquierda + 12, Math.min(centro - ancho / 2, derecha - 12 - ancho));
+    var ancho = Math.min(abierta ? 520 : 130, espacio);
     caja.style.width = Math.round(ancho) + "px";
-    caja.style.left = Math.round(inicio - marco.left) + "px";
+    caja.style.right = Math.round(marco.right - derecha + 12) + "px";
     caja.style.display = "flex";
-    var entrada = document.getElementById("id_texto_buscador_barra");
     if(entrada && entrada.buscador_mapa && entrada.buscador_mapa.panel.style.display != "none")
         coloca_panel_buscador_mapa(entrada.buscador_mapa);
     }
@@ -984,7 +1015,21 @@ function inicia_buscador_barra()
     var entrada = document.getElementById("id_texto_buscador_barra");
     if(!caja || !entrada || entrada.buscador_mapa)
         return;
-    crea_buscador_mapa(entrada, caja);
+    var buscador = crea_buscador_mapa(entrada, caja);
+    buscador.alineacion = "DERECHA";
+    // Escape en la barra (#112): ademas de cerrar la lista, borra lo escrito
+    // para que la caja vuelva a su tamano pequeno.
+    entrada.addEventListener("keydown", function(evento)
+        {
+        if(evento.key == "Escape" || evento.keyCode == 27)
+            {
+            entrada.value = "";
+            buscador.pedido++;
+            buscador.texto = "";
+            acomoda_buscador_barra();
+            }
+        });
+    entrada.addEventListener("input", acomoda_buscador_barra);
     caja.addEventListener("mousedown", function(evento)
         {
         if(evento.target != entrada)
