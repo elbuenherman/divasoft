@@ -126,9 +126,34 @@ consulta_permisos($_SESSION['s_codigo'],$permiso);
                                         <li <?php echo $permiso[13];?>><a href="consola_ciudad.php">Ciudades</a></li>                                        
                                     </ul>
                                 </li>
+<?php
+// #111: Mapa de relaciones (consola_mapa_dsft.php). Solo se ve con el permiso
+// 67 (el mismo de la hoja y del buscador de la barra). Sin ese permiso, o si
+// el 67 no existe en la tabla, no sale.
+if(isset($permiso[67]) && strpos((string)$permiso[67], "disabled") === false)
+    {
+?>
+                                <li><a href="consola_mapa_dsft.php">Mapa de relaciones</a></li>
+<?php
+    }
+?>
                             </ul>
                         </li>
                     </ul>
+<?php
+// #111: la caja del buscador (solo con el permiso 67). Su estilo y su codigo
+// estan al final de este archivo.
+if(isset($permiso[67]) && strpos((string)$permiso[67], "disabled") === false)
+    {
+?>
+                    <div id="id_buscador_barra" title="Buscar en todo el sistema">
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#88010e" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-4-4"></path></svg>
+                        <input type="text" id="id_texto_buscador_barra" maxlength="60" autocomplete="off" spellcheck="false" aria-label="Buscar factura, guía, finca, cliente, marcación" placeholder="Buscar factura, guía, finca, cliente, marcación…" />
+                        <span class="ayuda_buscador_barra">Esc para cerrar</span>
+                    </div>
+<?php
+    }
+?>
                     <div class="no-tablet-portrait">
                         <div class="element place-right">
                             <a class="dropdown-toggle" href="#">
@@ -519,4 +544,465 @@ if(typeof window.global_sesion_web_iniciada == "undefined")
     }
 </script>
 <?php
+?>
+<?php
+// =====================================================================
+// #111: BUSCADOR DE LA BARRA. Solo para quien tiene el permiso 67 (hoja
+// consola_mapa_dsft.php); sin ese permiso, o si el 67 no existe en la tabla,
+// no sale nada de este bloque. JavaScript simple (sin jQuery), como el de las
+// sesiones web: sirve igual con css.php y con css_v4.php y no prende el
+// reloj de espera. La caja va con posicion absoluta dentro de la barra: no
+// mueve los menus ni el nombre del usuario, y se encoge (o se esconde) si no
+// entra entre ellos. Lo usa tambien el cuadro grande de consola_mapa_dsft.php
+// (crea_buscador_mapa). Busca con funciones_ajax.php?funcion=buscar_mapa_dsft.
+// PARA APAGARLO RAPIDO: comentar la llamada inicia_buscador_barra(); del final.
+// =====================================================================
+if(isset($permiso[67]) && strpos((string)$permiso[67], "disabled") === false)
+    {
+?>
+<style>
+    nav.navigation-bar.con_buscador_dsft {position: relative;}
+    #id_buscador_barra {position: absolute; top: 7px; left: 0; width: 460px; height: 30px; box-sizing: border-box; background-color: #ffffff; border: 2px solid #ffffff; border-radius: 4px; display: none; align-items: center; gap: 8px; padding: 0 8px; z-index: 5;}
+    #id_buscador_barra.activo_buscador_mapa {border-color: #c9a227;}
+    #id_buscador_barra svg {flex: none;}
+    #id_buscador_barra .ayuda_buscador_barra {flex: none; display: none; color: #6b6b6b; font-size: 11px; font-family: 'Segoe UI', 'Open Sans', Verdana, Arial, Helvetica, sans-serif; white-space: nowrap;}
+    #id_buscador_barra.activo_buscador_mapa .ayuda_buscador_barra {display: inline;}
+    .metro input[type="text"].entrada_buscador_mapa, input[type="text"].entrada_buscador_mapa {flex: 1; min-width: 0; width: auto; height: 22px; min-height: 0; margin: 0; padding: 0; border: none; outline: none; box-shadow: none; background: transparent; color: #222222; font-size: 13px; line-height: 22px; text-transform: none; font-family: 'Segoe UI', 'Open Sans', Verdana, Arial, Helvetica, sans-serif;}
+    .metro input[type="text"].entrada_buscador_mapa:focus {border: none; outline: none; box-shadow: none;}
+    input.entrada_buscador_mapa::placeholder {color: #6b6b6b; font-size: 12px; opacity: 1;}
+    .panel_buscador_mapa {position: absolute; z-index: 2147482000; box-sizing: border-box; background-color: #ffffff; border: 1px solid #cfcfcf; border-top: 3px solid #9a1616; border-radius: 0 0 6px 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, .22); overflow-y: auto; color: #222222; font-size: 13px; line-height: 18px; text-align: left;}
+    /* La fuente va en cada elemento: metro-bootstrap fija la suya en los div y los span */
+    .panel_buscador_mapa div, .panel_buscador_mapa span {font-family: 'Segoe UI', 'Open Sans', Verdana, Arial, Helvetica, sans-serif; font-weight: normal;}
+    .panel_buscador_mapa strong, .panel_buscador_mapa .titulo_grupo_buscador_mapa, .panel_buscador_mapa .ver_buscador_mapa, .panel_buscador_mapa .etiqueta_buscador_mapa {font-family: 'Segoe UI Semibold_', 'Open Sans Bold', 'Segoe UI', Verdana, Arial, Helvetica, sans-serif; font-weight: bold;}
+    .panel_buscador_mapa .cabecera_buscador_mapa {padding: 8px 14px; font-size: 11px; color: #5f5f5f; border-bottom: 1px solid #eeeeee; display: flex; justify-content: space-between; gap: 12px;}
+    .panel_buscador_mapa .cabecera_buscador_mapa strong {color: #222222;}
+    .panel_buscador_mapa .titulo_grupo_buscador_mapa {padding: 8px 14px 2px; font-size: 10px; letter-spacing: .08em; color: #9a1616; border-top: 1px solid #eeeeee;}
+    .panel_buscador_mapa .titulo_grupo_buscador_mapa.primero_buscador_mapa {border-top: none; padding-top: 6px;}
+    .panel_buscador_mapa .titulo_grupo_buscador_mapa.color_t_buscador_mapa {color: #155a60;}
+    .panel_buscador_mapa .fila_buscador_mapa {padding: 6px 14px 6px 14px; border-left: 3px solid transparent; display: flex; justify-content: space-between; align-items: center; gap: 10px; cursor: pointer;}
+    .panel_buscador_mapa .fila_buscador_mapa.marcada_buscador_mapa {background-color: #fdf1f1; border-left-color: #9a1616;}
+    .panel_buscador_mapa .texto_fila_buscador_mapa {min-width: 0; overflow-wrap: anywhere;}
+    .panel_buscador_mapa .detalle_buscador_mapa {font-size: 11px; color: #5f5f5f;}
+    .panel_buscador_mapa div.detalle_buscador_mapa {line-height: 15px;}
+    .panel_buscador_mapa .ver_buscador_mapa {flex: none; font-size: 11px; color: #88010e; visibility: hidden; white-space: nowrap;}
+    .panel_buscador_mapa .marcada_buscador_mapa .ver_buscador_mapa {visibility: visible;}
+    .panel_buscador_mapa .etiqueta_buscador_mapa {display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 8px; background-color: #f2f2f2; border: 1px solid #cfcfcf; color: #5f5f5f; font-size: 10px; line-height: 14px; vertical-align: 1px;}
+    .panel_buscador_mapa .mas_buscador_mapa {font-size: 11px; color: #88010e;}
+    .panel_buscador_mapa .vacio_buscador_mapa {padding: 14px; font-size: 12px; color: #5f5f5f;}
+    .panel_buscador_mapa .pie_buscador_mapa {padding: 8px 14px; font-size: 11px; color: #5f5f5f; background-color: #f7f7f7; border-top: 1px solid #eeeeee; border-radius: 0 0 6px 6px;}
+</style>
+<script type="text/javascript">
+// Mayusculas y sin tildes.
+function normaliza_buscador_mapa(texto)
+    {
+    return String((texto === null || texto === undefined) ? "" : texto).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase();
+    }
+
+function escapa_buscador_mapa(texto)
+    {
+    return String((texto === null || texto === undefined) ? "" : texto).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+    }
+
+// El texto, escapado, con lo que coincide en negrita. La comparacion no mira
+// tildes, mayusculas ni los guiones, puntos y espacios (14543434215 marca
+// 145-4343 4215).
+function resalta_buscador_mapa(texto, buscado)
+    {
+    texto = String((texto === null || texto === undefined) ? "" : texto);
+    var clave = normaliza_buscador_mapa(buscado).replace(/[\-\s\.]/g, "");
+    if(clave == "")
+        return escapa_buscador_mapa(texto);
+    var letras = "";
+    var posiciones = [];
+    for(var i=1; i<=texto.length; i++)
+        {
+        var letra = normaliza_buscador_mapa(texto.charAt(i-1));
+        if(letra == "" || /[\-\s\.]/.test(letra))
+            continue;
+        for(var k=1; k<=letra.length; k++)
+            {
+            letras += letra.charAt(k-1);
+            posiciones.push(i - 1);
+            }
+        }
+    var inicio = letras.indexOf(clave);
+    if(inicio < 0)
+        return escapa_buscador_mapa(texto);
+    var desde = posiciones[inicio];
+    var hasta = posiciones[inicio + clave.length - 1] + 1;
+    return escapa_buscador_mapa(texto.substring(0, desde)) + "<strong>" + escapa_buscador_mapa(texto.substring(desde, hasta)) + "</strong>" + escapa_buscador_mapa(texto.substring(hasta));
+    }
+
+function cierra_buscador_mapa(buscador)
+    {
+    buscador.panel.style.display = "none";
+    }
+
+function coloca_panel_buscador_mapa(buscador)
+    {
+    var caja = buscador.caja.getBoundingClientRect();
+    var ancho_ventana = document.documentElement.clientWidth;
+    var ancho = Math.min(Math.max(caja.width, 520), ancho_ventana - 16);
+    var izquierda = caja.left + (caja.width - ancho) / 2;
+    izquierda = Math.max(8, Math.min(izquierda, ancho_ventana - ancho - 8));
+    buscador.panel.style.width = ancho + "px";
+    buscador.panel.style.left = Math.round(izquierda + window.pageXOffset) + "px";
+    buscador.panel.style.top = Math.round(caja.bottom + window.pageYOffset + 4) + "px";
+    buscador.panel.style.maxHeight = Math.max(160, window.innerHeight - caja.bottom - 16) + "px";
+    }
+
+function marca_fila_buscador_mapa(buscador, indice, con_scroll)
+    {
+    var filas = buscador.panel.querySelectorAll(".fila_buscador_mapa");
+    if(filas.length == 0)
+        {
+        buscador.marcada = -1;
+        return;
+        }
+    if(indice < 0)
+        indice = filas.length - 1;
+    if(indice >= filas.length)
+        indice = 0;
+    for(var i=1; i<=filas.length; i++)
+        {
+        if(i - 1 == indice)
+            filas[i-1].classList.add("marcada_buscador_mapa");
+        else
+            filas[i-1].classList.remove("marcada_buscador_mapa");
+        }
+    buscador.marcada = indice;
+    if(con_scroll && filas[indice].scrollIntoView)
+        filas[indice].scrollIntoView({block: "nearest"});
+    }
+
+function pinta_buscador_mapa(buscador, datos)
+    {
+    var texto = buscador.texto;
+    var html = "";
+    buscador.filas = [];
+    if(datos.ERROR)
+        html = '<div class="vacio_buscador_mapa">' + escapa_buscador_mapa(datos.ERROR) + '</div>';
+    else
+        {
+        var cuantos = (parseInt(datos.MAS) == 1 ? "Más de " : "") + parseInt(datos.TOTAL) + (parseInt(datos.TOTAL) == 1 ? " resultado" : " resultados");
+        html += '<div class="cabecera_buscador_mapa"><span>' + cuantos + ' para <strong>' + escapa_buscador_mapa(texto) + '</strong></span><span>&uarr; &darr; para moverse &middot; Enter para abrir</span></div>';
+        if(buscador.tipo != "")
+            {
+            buscador.filas.push({ACCION: "TODOS"});
+            html += '<div class="fila_buscador_mapa mas_buscador_mapa" data-indice="' + (buscador.filas.length - 1) + '"><span>&larr; Todos los tipos</span></div>';
+            }
+        var grupos = datos.GRUPOS || [];
+        for(var g=1; g<=grupos.length; g++)
+            {
+            var grupo = grupos[g-1];
+            html += '<div class="titulo_grupo_buscador_mapa' + (g == 1 ? " primero_buscador_mapa" : "") + (grupo.COLOR == "T" ? " color_t_buscador_mapa" : "") + '">' + escapa_buscador_mapa(grupo.TITULO) + '</div>';
+            for(var f=1; f<=grupo.FILAS.length; f++)
+                {
+                var fila = grupo.FILAS[f-1];
+                buscador.filas.push({TIPO: grupo.TIPO, CODIGO: parseInt(fila.CODIGO), LINEA: parseInt(fila.LINEA)});
+                var titulo = "";
+                if(fila.FIJO != "")
+                    titulo += "<strong>" + escapa_buscador_mapa(fila.FIJO) + "</strong>";
+                if(fila.FIJO != "" && fila.TITULO != "")
+                    titulo += " &middot; ";
+                titulo += resalta_buscador_mapa(fila.TITULO, texto);
+                if(fila.ETIQUETA != "")
+                    titulo += '<span class="etiqueta_buscador_mapa">' + escapa_buscador_mapa(fila.ETIQUETA) + '</span>';
+                var detalle = "";
+                if(fila.DETALLE != "" && grupo.TIPO == "FACTURA")
+                    detalle = '<div class="detalle_buscador_mapa">' + escapa_buscador_mapa(fila.DETALLE) + '</div>';
+                else if(fila.DETALLE != "")
+                    detalle = ' <span class="detalle_buscador_mapa">&middot; ' + escapa_buscador_mapa(fila.DETALLE) + '</span>';
+                html += '<div class="fila_buscador_mapa" data-indice="' + (buscador.filas.length - 1) + '"><div class="texto_fila_buscador_mapa">' + titulo + detalle + '</div><span class="ver_buscador_mapa">Ver mapa &rarr;</span></div>';
+                }
+            if(buscador.tipo == "" && parseInt(grupo.TOTAL) > grupo.FILAS.length)
+                {
+                buscador.filas.push({ACCION: "VER", TIPO: grupo.TIPO});
+                html += '<div class="fila_buscador_mapa mas_buscador_mapa" data-indice="' + (buscador.filas.length - 1) + '"><span>' + (parseInt(grupo.MAS) == 1 ? "ver los primeros " : "ver los ") + parseInt(grupo.TOTAL) + '</span></div>';
+                }
+            if(buscador.tipo != "" && parseInt(grupo.MAS) == 1)
+                html += '<div class="vacio_buscador_mapa">Hay más: escriba algo más para acercarse.</div>';
+            }
+        if(grupos.length == 0)
+            html += '<div class="vacio_buscador_mapa">Sin resultados para <strong>' + escapa_buscador_mapa(texto) + '</strong>.</div>';
+        html += '<div class="pie_buscador_mapa">También busca por número de <strong>guía</strong>, <strong>DAE</strong>, <strong>invoice</strong>, <strong>cliente</strong> y <strong>destino</strong>.</div>';
+        }
+    buscador.panel.innerHTML = html;
+    buscador.panel.scrollTop = 0;
+    buscador.panel.style.display = "block";
+    coloca_panel_buscador_mapa(buscador);
+    // Marcado al entrar: el primer resultado (no "Todos los tipos").
+    var primero = -1;
+    for(var i=1; i<=buscador.filas.length; i++)
+        {
+        if(!buscador.filas[i-1].ACCION)
+            {
+            primero = i - 1;
+            break;
+            }
+        }
+    if(primero < 0 && buscador.filas.length > 0)
+        primero = 0;
+    buscador.marcada = -1;
+    if(primero >= 0)
+        marca_fila_buscador_mapa(buscador, primero, false);
+    }
+
+function pide_buscador_mapa(buscador)
+    {
+    var texto = buscador.entrada.value.replace(/\s+/g, " ").trim();
+    if(texto.length < 2)
+        {
+        cierra_buscador_mapa(buscador);
+        return;
+        }
+    buscador.pedido++;
+    var numero = buscador.pedido;
+    if(buscador.peticion)
+        {
+        try { buscador.peticion.abort(); } catch(error) {}
+        }
+    var peticion = new XMLHttpRequest();
+    buscador.peticion = peticion;
+    peticion.open("GET", "funciones_ajax.php?funcion=buscar_mapa_dsft&texto=" + encodeURIComponent(texto) + "&tipo=" + encodeURIComponent(buscador.tipo), true);
+    peticion.timeout = 20000;
+    peticion.onreadystatechange = function()
+        {
+        if(peticion.readyState != 4 || numero != buscador.pedido)
+            return;
+        buscador.peticion = null;
+        // Sin sesion (401) o sin permiso (403): el aviso lo pone la barra.
+        if(peticion.status == 401 || peticion.status == 403 || peticion.status == 0)
+            return;
+        var datos = null;
+        try
+            {
+            datos = JSON.parse(peticion.responseText);
+            }
+        catch(error)
+            {
+            datos = {ERROR: "No se pudo buscar"};
+            }
+        buscador.texto = texto;
+        buscador.ultimo_ms = (datos && datos.MS !== undefined) ? parseInt(datos.MS) : -1;
+        pinta_buscador_mapa(buscador, datos);
+        };
+    peticion.send(null);
+    }
+
+// Abre el resultado: su mapa (o "ver los N" / "todos los tipos").
+function abre_buscador_mapa(buscador, indice)
+    {
+    var fila = buscador.filas[indice];
+    if(!fila)
+        return;
+    if(fila.ACCION == "VER" || fila.ACCION == "TODOS")
+        {
+        buscador.tipo = (fila.ACCION == "VER") ? fila.TIPO : "";
+        pide_buscador_mapa(buscador);
+        return;
+        }
+    var url = "consola_mapa_dsft.php?tipo=" + encodeURIComponent(fila.TIPO) + "&codigo=" + parseInt(fila.CODIGO) + (parseInt(fila.LINEA) > 0 ? "&linea=" + parseInt(fila.LINEA) : "");
+    cierra_buscador_mapa(buscador);
+    buscador.entrada.blur();
+    // En la consola del mapa no se recarga la pagina (pushState).
+    if(typeof window.ir_a_url_mapa_dsft == "function")
+        window.ir_a_url_mapa_dsft(url);
+    else
+        window.location.href = url;
+    }
+
+function tecla_buscador_mapa(buscador, evento)
+    {
+    var abierto = (buscador.panel.style.display != "none");
+    if(evento.key == "Escape" || evento.keyCode == 27)
+        {
+        cierra_buscador_mapa(buscador);
+        buscador.entrada.blur();
+        evento.preventDefault();
+        return;
+        }
+    if(evento.key == "ArrowDown" || evento.keyCode == 40)
+        {
+        if(abierto)
+            marca_fila_buscador_mapa(buscador, buscador.marcada + 1, true);
+        evento.preventDefault();
+        return;
+        }
+    if(evento.key == "ArrowUp" || evento.keyCode == 38)
+        {
+        if(abierto)
+            marca_fila_buscador_mapa(buscador, buscador.marcada - 1, true);
+        evento.preventDefault();
+        return;
+        }
+    if(evento.key == "Enter" || evento.keyCode == 13)
+        {
+        evento.preventDefault();
+        if(abierto && buscador.marcada >= 0)
+            abre_buscador_mapa(buscador, buscador.marcada);
+        }
+    }
+
+// Convierte un <input> en buscador: desde 2 letras, 250 ms entre teclas.
+// caja: el elemento bajo el que se despliega la lista (la caja que lo rodea).
+function crea_buscador_mapa(entrada, caja)
+    {
+    if(!entrada || entrada.buscador_mapa)
+        return entrada ? entrada.buscador_mapa : null;
+    var panel = document.createElement("div");
+    panel.className = "panel_buscador_mapa";
+    panel.style.display = "none";
+    document.body.appendChild(panel);
+    var buscador = {entrada: entrada, caja: caja || entrada, panel: panel, espera: null, pedido: 0, peticion: null, texto: "", tipo: "", filas: [], marcada: -1, ultimo_ms: -1};
+    entrada.buscador_mapa = buscador;
+    entrada.classList.add("entrada_buscador_mapa");
+    entrada.addEventListener("input", function()
+        {
+        clearTimeout(buscador.espera);
+        buscador.tipo = "";
+        if(entrada.value.replace(/\s+/g, " ").trim().length < 2)
+            {
+            buscador.pedido++;
+            cierra_buscador_mapa(buscador);
+            return;
+            }
+        buscador.espera = setTimeout(function() { pide_buscador_mapa(buscador); }, 250);
+        });
+    entrada.addEventListener("keydown", function(evento)
+        {
+        tecla_buscador_mapa(buscador, evento);
+        });
+    entrada.addEventListener("focus", function()
+        {
+        buscador.caja.classList.add("activo_buscador_mapa");
+        if(panel.innerHTML != "" && entrada.value.replace(/\s+/g, " ").trim() == buscador.texto && buscador.texto.length >= 2)
+            {
+            panel.style.display = "block";
+            coloca_panel_buscador_mapa(buscador);
+            }
+        });
+    entrada.addEventListener("blur", function()
+        {
+        buscador.caja.classList.remove("activo_buscador_mapa");
+        });
+    // El clic en la lista no le quita el foco al cuadro.
+    panel.addEventListener("mousedown", function(evento)
+        {
+        evento.preventDefault();
+        });
+    panel.addEventListener("mouseover", function(evento)
+        {
+        var fila = evento.target.closest ? evento.target.closest(".fila_buscador_mapa") : null;
+        if(fila)
+            marca_fila_buscador_mapa(buscador, parseInt(fila.getAttribute("data-indice")), false);
+        });
+    panel.addEventListener("click", function(evento)
+        {
+        var fila = evento.target.closest ? evento.target.closest(".fila_buscador_mapa") : null;
+        if(fila)
+            abre_buscador_mapa(buscador, parseInt(fila.getAttribute("data-indice")));
+        });
+    // Clic fuera: cierra.
+    document.addEventListener("mousedown", function(evento)
+        {
+        if(panel.style.display == "none")
+            return;
+        if(panel.contains(evento.target) || buscador.caja.contains(evento.target))
+            return;
+        cierra_buscador_mapa(buscador);
+        });
+    window.addEventListener("resize", function()
+        {
+        if(panel.style.display != "none")
+            coloca_panel_buscador_mapa(buscador);
+        });
+    return buscador;
+    }
+
+// La caja de la barra entra entre el menu y el nombre del usuario: centrada
+// si hay lugar, mas angosta si no, y escondida si quedan menos de 150 px.
+// Sirve tambien con la barra angosta de Metro (el menu plegado en un boton).
+function acomoda_buscador_barra()
+    {
+    var caja = document.getElementById("id_buscador_barra");
+    if(!caja)
+        return;
+    var barra = caja.closest ? caja.closest("nav") : null;
+    if(!barra)
+        return;
+    barra.classList.add("con_buscador_dsft");
+    var marco = barra.getBoundingClientRect();
+    var izquierda = marco.left;
+    var derecha = marco.right;
+    var elementos = barra.querySelectorAll(".navigation-bar-content > .element, .navigation-bar-content > .element-divider, .navigation-bar-content > .element-menu > li, .navigation-bar-content > .pull-menu, .navigation-bar-content .place-right");
+    for(var i=1; i<=elementos.length; i++)
+        {
+        var elemento = elementos[i-1];
+        if(elemento == caja || caja.contains(elemento))
+            continue;
+        var lugar = elemento.getBoundingClientRect();
+        if(lugar.width == 0 || lugar.height == 0 || lugar.top > marco.top + 40)
+            continue;
+        // En pantallas angostas Metro estira el enlace de inicio a todo el
+        // ancho: lo que ocupa es su texto, no la caja entera.
+        if(lugar.width > marco.width * 0.6 && document.createRange)
+            {
+            var rango = document.createRange();
+            rango.selectNodeContents(elemento);
+            var contenido = rango.getBoundingClientRect();
+            if(contenido.width > 0)
+                lugar = contenido;
+            }
+        // Lo que esta a la derecha del centro de la barra limita por la derecha.
+        if(lugar.left + lugar.width / 2 > marco.left + marco.width / 2)
+            derecha = Math.min(derecha, lugar.left);
+        else
+            izquierda = Math.max(izquierda, lugar.right);
+        }
+    var activo = caja.classList.contains("activo_buscador_mapa");
+    var espacio = derecha - izquierda - 24;
+    if(espacio < 150)
+        {
+        caja.style.display = "none";
+        return;
+        }
+    var ancho = Math.min(activo ? 520 : 460, espacio);
+    var centro = marco.left + marco.width / 2;
+    var inicio = Math.max(izquierda + 12, Math.min(centro - ancho / 2, derecha - 12 - ancho));
+    caja.style.width = Math.round(ancho) + "px";
+    caja.style.left = Math.round(inicio - marco.left) + "px";
+    caja.style.display = "flex";
+    var entrada = document.getElementById("id_texto_buscador_barra");
+    if(entrada && entrada.buscador_mapa && entrada.buscador_mapa.panel.style.display != "none")
+        coloca_panel_buscador_mapa(entrada.buscador_mapa);
+    }
+
+function inicia_buscador_barra()
+    {
+    var caja = document.getElementById("id_buscador_barra");
+    var entrada = document.getElementById("id_texto_buscador_barra");
+    if(!caja || !entrada || entrada.buscador_mapa)
+        return;
+    crea_buscador_mapa(entrada, caja);
+    caja.addEventListener("mousedown", function(evento)
+        {
+        if(evento.target != entrada)
+            {
+            evento.preventDefault();
+            entrada.focus();
+            }
+        });
+    entrada.addEventListener("focus", acomoda_buscador_barra);
+    entrada.addEventListener("blur", acomoda_buscador_barra);
+    window.addEventListener("resize", acomoda_buscador_barra);
+    acomoda_buscador_barra();
+    // Otra vez cuando terminan de cargar las letras y el menu.
+    setTimeout(acomoda_buscador_barra, 300);
+    setTimeout(acomoda_buscador_barra, 1500);
+    }
+inicia_buscador_barra();
+</script>
+<?php
+    }
 ?>

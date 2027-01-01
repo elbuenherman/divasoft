@@ -4698,6 +4698,16 @@ function lista_consolidados_dsft($campo_orden = "FECHACONSOLIDADO", $direccion_o
     // PACKING POR GUIA) y ese espacio volvio a FECHA. OPC queda con 9 iconos
     // (el de balance, #083): para que entren, OPC paso de 25% a 26% (GUIA de
     // 17% a 16%) y los iconos van con 2px de margen en vez de 3px.
+    // #111: el icono "Mapa del consolidado" (al final de OPC) solo sale para
+    // quien tiene el permiso 67 (hoja consola_mapa_dsft.php). Una consulta
+    // para todo el listado. Con el, OPC lleva 10 iconos y no entraban (el
+    // navegador cambiaba el ultimo por "..."): para esas personas OPC pasa de
+    // 27% a 29% y GUIA y CLIENTE ceden 1% cada una (14% y 11%). Sin el permiso
+    // el listado queda exactamente como estaba.
+    $con_mapa      = (isset($_SESSION) && isset($_SESSION['s_codigo']) && usuario_tiene_permiso_hoja_dsft("consola_mapa_dsft.php", (int)$_SESSION['s_codigo']));
+    $ancho_guia    = $con_mapa ? 14 : 15;
+    $ancho_cliente = $con_mapa ? 11 : 12;
+    $ancho_opc     = $con_mapa ? 29 : 27;
     $html  = '<table class="grid_consolidados">';
     $html .= '<thead><tr>';
     $html .= '<th style="width: 5%; cursor: pointer;" onclick="ordenar_por(\'CODIGO\')">COD'.$ind_codigo.'</th>';
@@ -4705,15 +4715,15 @@ function lista_consolidados_dsft($campo_orden = "FECHACONSOLIDADO", $direccion_o
     // #103 (punto 8): el listado cede ancho al panel de datos (728 px en vez de
     // 760): GUIA baja de 16% a 15% y OPC sube de 26% a 27%, para que sus
     // iconos sigan entrando (en pixeles OPC no crece: 188 contra 189).
-    $html .= '<th style="width: 15%; cursor: pointer;" onclick="ordenar_por(\'GUIA\')">GUIA'.$ind_guia.'</th>';
+    $html .= '<th style="width: '.$ancho_guia.'%; cursor: pointer;" onclick="ordenar_por(\'GUIA\')">GUIA'.$ind_guia.'</th>';
     $html .= '<th style="width: 11%; cursor: pointer;" onclick="ordenar_por(\'NOMBREMARCACION\')">MARCA'.$ind_marca.'</th>';
-    $html .= '<th style="width: 12%; cursor: pointer;" onclick="ordenar_por(\'NOMBRECLIENTE\')">CLIENTE'.$ind_cliente.'</th>';
+    $html .= '<th style="width: '.$ancho_cliente.'%; cursor: pointer;" onclick="ordenar_por(\'NOMBRECLIENTE\')">CLIENTE'.$ind_cliente.'</th>';
     $html .= '<th style="width: 5%; cursor: pointer;" onclick="ordenar_por(\'ESTADO\')">EST'.$ind_estado.'</th>';
     $html .= '<th class="th_pend" style="width: 3.75%;" title="Facturas con líneas sin tipo de producto o sin medida">P</th>';
     $html .= '<th class="th_pend" style="width: 3.75%;" title="Facturas sin finca confirmada">F</th>';
     $html .= '<th class="th_pend" style="width: 3.75%;" title="Cajas sin entregar a la carguera">E</th>';
     $html .= '<th class="th_pend" style="width: 3.75%;" title="Cajas sin guía">G</th>';
-    $html .= '<th style="width: 27%;">OPC</th>';
+    $html .= '<th style="width: '.$ancho_opc.'%;">OPC</th>';
     $html .= '</tr></thead>';
     $html .= '<tbody>';
 
@@ -4812,6 +4822,10 @@ function lista_consolidados_dsft($campo_orden = "FECHACONSOLIDADO", $direccion_o
         // que el clic en la fila.
         $html .= '<a class="icono_confirmar_todo_consolidado" data-consolidado="'.$codigo.'" onclick="abrir_confirmar_todo_consolidado('.$codigo.');" style="cursor:pointer; color:#88010e; margin-right:4px;" title="Confirmar todo: producto, finca, guía y entrega de todas las facturas"><i class="icon-thumbs-up"></i></a>';
         $html .= '<a href="javascript: muestra_trazabilidad_consolidado('.$codigo.');" title="Trazabilidad"><i class="icon-accessibility fg-teal"></i></a>';
+        // #111: mapa del consolidado, en pestana nueva (va al final: los demas
+        // iconos no se mueven).
+        if($con_mapa)
+            $html .= '<a class="icono_mapa_consolidado" href="consola_mapa_dsft.php?tipo=CONSOLIDADO&amp;codigo='.$codigo.'" target="_blank" style="color:#88010e;" title="Mapa del consolidado"><i class="icon-tree-view"></i></a>';
         $html .= '</td>';
         $html .= '</tr>';
         }
@@ -26595,7 +26609,10 @@ function diferencias_invoice_fincas_dsft($codigo_factura_cliente)
         $total_textos = count($textos);
         for($t=1; $t<=$total_textos; $t++)
             $detalle[] = $titulo.": ".$textos[$t-1];
-        $respuesta["GRUPOS"][] = array("NOMBRE" => $titulo, "FINCAS" => $grupo["FINCAS"], "INVOICE" => $grupo["INVOICE"], "TEXTOS" => $textos);
+        // #111: CODIGOS, los codigos de las facturas de finca del grupo (para que
+        // el mapa de relaciones sepa, con esta misma comparacion, que facturas
+        // incluye el invoice). Es una clave mas: nada de lo anterior cambia.
+        $respuesta["GRUPOS"][] = array("NOMBRE" => $titulo, "FINCAS" => $grupo["FINCAS"], "INVOICE" => $grupo["INVOICE"], "TEXTOS" => $textos, "CODIGOS" => array_keys($grupo["FACTURAS"]));
         }
     $respuesta["TOTALFINCAS"]["FULLES"]  = round($respuesta["TOTALFINCAS"]["FULLES"], 3);
     $respuesta["TOTALFINCAS"]["VALOR"]   = round($respuesta["TOTALFINCAS"]["VALOR"], 2);
@@ -34774,4 +34791,3237 @@ function cambiar_seguridad_funciones_dsft($modo)
     evento_dsft(20, "MOD", "SEGURIDAD DE FUNCIONES", "14 - SEGURIDAD DE FUNCIONES DEL SERVIDOR",
         "VALOR1: [".$antes."] -> [".$modo."] (".$titulos[$modo].")", 14, array("CLASE" => "SEGURIDAD"));
     return "OK: ".$titulos[$modo];
+    }
+
+
+// ============================================================================
+// #111: BUSCADOR DE LA BARRA Y MAPA DE RELACIONES (consola_mapa_dsft.php)
+// Todo es de SOLO LECTURA: ninguna funcion de este bloque graba nada.
+// - buscar_mapa_dsft: el buscador de la barra (una consulta preparada por
+//   tipo, con LIMIT; nunca recorre archivo_correo).
+// - datos_mapa_dsft: los datos de un mapa en UNA llamada (mapa en columnas de
+//   un consolidado o de una guia, o mapa mental de cualquier tipo).
+// - rama_mapa_dsft: el "+ N mas" de una rama del mapa mental (de 20 en 20).
+// Las tres exigen el permiso 67 (hoja consola_mapa_dsft.php) dentro de la
+// funcion, ademas de la tabla de permisos_funciones_dsft.php.
+// Lo que le falta a una factura (naranja) sale de las mismas funciones que usa
+// Consolidados: pendientes_por_factura_dsft (finca, entrega, guia de las
+// cajas), facturas_balance_dsft (en el balance, con cambios, lineas sin
+// producto, NO VOLO) y diferencias_invoice_fincas_dsft (esta en el consolidado
+// y no en el invoice).
+// PARA VOLVER ATRAS: restaurar funciones_v2.php desde respaldos_111.
+// ============================================================================
+
+// Los tipos del mapa: titulo del mapa mental, titulo del grupo en el buscador,
+// color (R rojo del sistema, T verde azulado) y la hoja cuyo permiso deja ver
+// ese tipo ("cada persona ve solo los tipos de las pantallas para las que
+// tiene permiso").
+function tipos_mapa_dsft()
+    {
+    return array(
+        "FACTURA"     => array("TITULO" => "FACTURA DE FINCA", "GRUPO" => "FACTURAS DE FINCA", "COLOR" => "R", "HOJA" => "consola_consolidado.php"),
+        "CONSOLIDADO" => array("TITULO" => "CONSOLIDADO", "GRUPO" => "CONSOLIDADOS", "COLOR" => "R", "HOJA" => "consola_consolidado.php"),
+        "GUIA"        => array("TITULO" => "GUÍA (AWB)", "GRUPO" => "GUÍAS (AWB)", "COLOR" => "T", "HOJA" => "consola_consolidado.php"),
+        "DAE"         => array("TITULO" => "DAE", "GRUPO" => "DAE", "COLOR" => "T", "HOJA" => "consola_consolidado.php"),
+        "INVOICE"     => array("TITULO" => "INVOICE DEL CLIENTE", "GRUPO" => "INVOICES DEL CLIENTE", "COLOR" => "R", "HOJA" => "consola_consolidado.php"),
+        "FINCA"       => array("TITULO" => "FINCA", "GRUPO" => "FINCAS", "COLOR" => "R", "HOJA" => "consola_proveedores_dsft.php"),
+        "CLIENTE"     => array("TITULO" => "CLIENTE", "GRUPO" => "CLIENTES", "COLOR" => "R", "HOJA" => "consola_clientes_dsft.php"),
+        "MARCACION"   => array("TITULO" => "MARCACIÓN", "GRUPO" => "MARCACIONES", "COLOR" => "R", "HOJA" => "consola_marcaciones.php"),
+        "TRUCK"       => array("TITULO" => "TRUCK", "GRUPO" => "TRUCKS", "COLOR" => "T", "HOJA" => "consola_marcaciones.php"),
+        "DESTINO"     => array("TITULO" => "DESTINO", "GRUPO" => "DESTINOS", "COLOR" => "R", "HOJA" => "consola_consolidado.php"),
+        "PRODUCTO"    => array("TITULO" => "PRODUCTO", "GRUPO" => "PRODUCTOS Y VARIEDADES", "COLOR" => "T", "HOJA" => "consola_consolidado.php")
+        );
+    }
+
+// Que puede ver el usuario en el mapa: "MAPA" (el permiso 67, sin el nada
+// responde), cada tipo segun la hoja de su pantalla y "BALANCE" (saldos y
+// estado en el balance: la hoja de Balances). Una consulta (la de
+// permisos_usuario_pedido_dsft, que ademas la recuerda durante el pedido).
+function permisos_mapa_dsft($codigo_usuario)
+    {
+    $tipos    = tipos_mapa_dsft();
+    $claves   = array_keys($tipos);
+    $total    = count($claves);
+    $permisos = array("MAPA" => false, "BALANCE" => false);
+    for($i=1; $i<=$total; $i++)
+        $permisos[$claves[$i-1]] = false;
+    $datos = permisos_usuario_pedido_dsft($codigo_usuario);
+    if(!$datos["OK"])
+        return $permisos;
+    $permisos["MAPA"]    = isset($datos["HOJAS"]["consola_mapa_dsft.php"]);
+    $permisos["BALANCE"] = isset($datos["HOJAS"]["consola_balances_dsft.php"]);
+    for($i=1; $i<=$total; $i++)
+        $permisos[$claves[$i-1]] = isset($datos["HOJAS"][$tipos[$claves[$i-1]]["HOJA"]]);
+    return $permisos;
+    }
+
+// Filas de una consulta preparada (lista de arreglos, desde 0) o false si
+// falla. Todas las consultas de este bloque pasan por aca.
+function consulta_mapa_dsft($sql, $tipos, $valores, $origen)
+    {
+    mysqli_report(MYSQLI_REPORT_OFF);
+    $consulta = ejecutar_preparada_dsft($sql, $tipos, $valores, $origen);
+    if(!$consulta)
+        return false;
+    $filas = filas_preparada_dsft($consulta);
+    mysqli_stmt_close($consulta);
+    return $filas;
+    }
+
+// "1,2,3" con los enteros mayores a 0 de una lista ("0" si no hay ninguno).
+function lista_enteros_mapa_dsft($valores)
+    {
+    $lista = array();
+    $total = count($valores);
+    for($i=1; $i<=$total; $i++)
+        {
+        if((int)$valores[$i-1] > 0)
+            $lista[(int)$valores[$i-1]] = (int)$valores[$i-1];
+        }
+    if(count($lista) == 0)
+        return "0";
+    return implode(",", array_values($lista));
+    }
+
+// Una columna de texto para compararla sin tildes ni mayusculas, sea cual sea
+// el juego de caracteres de su tabla (hay tablas en latin1 y en utf8mb4).
+function sql_texto_mapa_dsft($columna)
+    {
+    return "CONVERT(".$columna." USING utf8mb4) COLLATE utf8mb4_general_ci";
+    }
+
+// Un numero de guia o de DAE sin guiones, espacios ni puntos (la columna, en SQL).
+function sql_sin_separadores_mapa_dsft($columna)
+    {
+    return "REPLACE(REPLACE(REPLACE(".$columna.", '-', ''), ' ', ''), '.', '')";
+    }
+
+// Lo mismo en PHP, en mayusculas.
+function sin_separadores_mapa_dsft($texto)
+    {
+    return strtoupper(preg_replace('/[\-\s\.]/', '', (string)$texto));
+    }
+
+// El patron de un LIKE "contiene", con los comodines del texto escapados.
+function patron_mapa_dsft($texto)
+    {
+    return "%".addcslashes((string)$texto, "\\%_")."%";
+    }
+
+// "1 factura" / "3 facturas".
+function plural_mapa_dsft($cantidad, $singular, $plural)
+    {
+    return (int)$cantidad." ".(((int)$cantidad == 1) ? $singular : $plural);
+    }
+
+// "$1250.50" (regla #108: sin separador de miles).
+function monto_mapa_dsft($valor)
+    {
+    $valor = round((float)$valor, 2);
+    return (($valor < 0) ? "-" : "")."$".numero_dsft(abs($valor), 2);
+    }
+
+// El saldo de una cuenta dicho en claro y en minusculas, con el mismo signo
+// que usa Balances (saldo_claro_balance_dsft): "le debemos $1197.00",
+// "a nuestro favor $50.00", "debe $300.00", "a su favor $20.00", "saldo $0.00".
+function texto_saldo_mapa_dsft($tipo_cuenta, $saldo)
+    {
+    $claro = saldo_claro_balance_dsft($tipo_cuenta, $saldo);
+    if($claro["CLASE"] == "ALDIA")
+        return "saldo $0.00";
+    if($tipo_cuenta == "CLIENTE")
+        return (($claro["CLASE"] == "DEBE") ? "debe " : "a su favor ")."$".numero_dsft($claro["MONTO"], 2);
+    return (($claro["CLASE"] == "DEBE") ? "le debemos " : "a nuestro favor ")."$".numero_dsft($claro["MONTO"], 2);
+    }
+
+// La fecha que el texto del buscador dice ("29.12.2026" o "2026-12-29"), como
+// aaaa-mm-dd, o "" si no es una fecha.
+function fecha_buscada_mapa_dsft($texto)
+    {
+    $texto = trim((string)$texto);
+    $anio  = 0;
+    $mes   = 0;
+    $dia   = 0;
+    if(preg_match('/^(\d{1,2})[\.\/](\d{1,2})[\.\/](\d{4})$/', $texto, $partes))
+        {
+        $dia  = (int)$partes[1];
+        $mes  = (int)$partes[2];
+        $anio = (int)$partes[3];
+        }
+    else if(preg_match('/^(\d{4})-(\d{1,2})-(\d{1,2})$/', $texto, $partes))
+        {
+        $anio = (int)$partes[1];
+        $mes  = (int)$partes[2];
+        $dia  = (int)$partes[3];
+        }
+    if($anio == 0 || !checkdate($mes, $dia, $anio))
+        return "";
+    return sprintf("%04d-%02d-%02d", $anio, $mes, $dia);
+    }
+
+// Un resultado del buscador. FIJO va siempre en negrita (el numero o el
+// codigo); en TITULO va en negrita lo que coincide (lo marca el navegador) y
+// DETALLE es el renglon gris. Todo es texto plano: lo escapa quien lo pinta.
+function fila_busqueda_mapa_dsft($codigo, $fijo, $titulo, $detalle, $etiqueta = "", $linea = 0)
+    {
+    return array(
+        "CODIGO"   => (int)$codigo,
+        "LINEA"    => (int)$linea,
+        "FIJO"     => utf8_valido_dsft(trim((string)$fijo)),
+        "TITULO"   => utf8_valido_dsft(trim((string)$titulo)),
+        "DETALLE"  => utf8_valido_dsft(trim((string)$detalle)),
+        "ETIQUETA" => (string)$etiqueta
+        );
+    }
+
+// Une con un punto medio los textos que no estan vacios.
+function une_mapa_dsft($partes)
+    {
+    $validas = array();
+    $total   = count($partes);
+    for($i=1; $i<=$total; $i++)
+        {
+        if(trim((string)$partes[$i-1]) != "")
+            $validas[] = trim((string)$partes[$i-1]);
+        }
+    return implode(" · ", $validas);
+    }
+
+// ----- Buscador: una funcion por tipo, cada una con UNA consulta -----
+
+// Facturas de finca: por numero (y por la marca leida de la factura, como en
+// la maqueta). Primero las que coinciden en el numero. Las cajas son las
+// fisicas (una caja de un rango vale por todas las suyas: sql_cajas_fisicas_dsft),
+// contadas solo en las facturas que salen.
+function busca_facturas_mapa_dsft($patron, $limite)
+    {
+    $numero   = sql_texto_mapa_dsft("ff.NUMEROFACTURA");
+    $marca    = sql_texto_mapa_dsft("ff.CLIENTEMARCACION");
+    $halladas = "SELECT
+                ff.CODIGO AS CODIGO,
+                (CASE WHEN ".$numero." LIKE ? THEN 0 ELSE 1 END) AS ORDEN
+                FROM factura_finca ff
+                WHERE ff.ESTADO >= 0
+                  AND (".$numero." LIKE ? OR ".$marca." LIKE ?)
+                ORDER BY ORDEN, ff.CODIGO DESC
+                LIMIT ".(int)$limite;
+    $sql = "SELECT
+        ff.CODIGO AS CODIGO,
+        ff.NUMEROFACTURA AS NUMEROFACTURA,
+        ff.FINCA AS FINCA,
+        p.nombre_proveedor AS NOMBREFINCA,
+        ff.CLIENTEMARCACION AS MARCA,
+        ff.FECHAFACTURACION AS FECHAFACTURACION,
+        ff.TOTAL AS TOTAL,
+        COALESCE(ff.CODIGOCONSOLIDADO, 0) AS CODIGOCONSOLIDADO,
+        ".sql_columna_no_volo_dsft("ff")." AS NOVOLO,
+        COALESCE(cj.PIEZAS, 0) AS PIEZAS
+        FROM (".$halladas.") h
+        INNER JOIN factura_finca ff ON ff.CODIGO = h.CODIGO
+        LEFT JOIN proveedor p ON p.codigo_proveedor = ff.CODIGOFINCA
+        LEFT JOIN (SELECT
+                       x.CODIGOFACTURAFINCA AS CODIGOFACTURAFINCA,
+                       SUM(".sql_cajas_fisicas_dsft("x").") AS PIEZAS
+                   FROM (SELECT
+                             pl.CODIGOFACTURAFINCA AS CODIGOFACTURAFINCA,
+                             pl.NUMEROCAJA AS NUMEROCAJA,
+                             CAST(SUBSTRING_INDEX(GROUP_CONCAT(COALESCE(pl.CAMPOE4, 0) ORDER BY pl.INDICELINEA, pl.CODIGO SEPARATOR ','), ',', 1) AS UNSIGNED) AS CAMPOE4
+                         FROM detalle_factura_finca pl
+                         WHERE pl.ESTADO >= 0
+                           AND pl.NUMEROCAJA > 0
+                           AND pl.CODIGOFACTURAFINCA IN (SELECT h2.CODIGO FROM (".$halladas.") h2)
+                         GROUP BY pl.CODIGOFACTURAFINCA, pl.NUMEROCAJA) x
+                   GROUP BY x.CODIGOFACTURAFINCA) cj ON cj.CODIGOFACTURAFINCA = ff.CODIGO
+        ORDER BY h.ORDEN, ff.CODIGO DESC";
+    $filas = consulta_mapa_dsft($sql, "ssssss", array($patron, $patron, $patron, $patron, $patron, $patron), "busca_facturas_mapa_dsft");
+    if($filas === false)
+        return false;
+    $resultados = array();
+    $total      = count($filas);
+    for($i=1; $i<=$total; $i++)
+        {
+        $fila  = $filas[$i-1];
+        $finca = (trim((string)$fila["NOMBREFINCA"]) != "") ? $fila["NOMBREFINCA"] : $fila["FINCA"];
+        $marca_texto = trim((string)$fila["MARCA"]);
+        $numero_texto = trim((string)$fila["NUMEROFACTURA"]);
+        $titulo  = une_mapa_dsft(array($finca, ($marca_texto != "") ? "marca ".$marca_texto : ""));
+        $detalle = une_mapa_dsft(array(
+            fecha_puntos_dsft($fila["FECHAFACTURACION"]),
+            plural_mapa_dsft($fila["PIEZAS"], "caja", "cajas"),
+            ($fila["TOTAL"] === null) ? "" : monto_mapa_dsft($fila["TOTAL"]),
+            ((int)$fila["CODIGOCONSOLIDADO"] > 0) ? "consolidado ".(int)$fila["CODIGOCONSOLIDADO"] : "sin consolidado"
+            ));
+        $resultados[] = fila_busqueda_mapa_dsft($fila["CODIGO"], ($numero_texto == "") ? "sin número" : $numero_texto, $titulo, $detalle, ((int)$fila["NOVOLO"] == 1) ? "NO VOLÓ" : "");
+        }
+    return $resultados;
+    }
+
+// Consolidados: por codigo, por fecha (dd.mm.aaaa o aaaa-mm-dd), por el nombre
+// de su marcacion o de su cliente y por la marca de sus facturas ("tiene 2
+// facturas de marca X", como en la maqueta). Los inactivos salen marcados.
+function busca_consolidados_mapa_dsft($texto, $patron, $limite)
+    {
+    $codigo = preg_match('/^\d{1,9}$/', $texto) ? (int)$texto : 0;
+    $fecha  = fecha_buscada_mapa_dsft($texto);
+    if($fecha == "")
+        $fecha = "1000-01-01";
+    $sql = "SELECT
+        c.CODIGO AS CODIGO,
+        c.FECHACONSOLIDADO AS FECHACONSOLIDADO,
+        c.ESTADO AS ESTADO,
+        m.NOMBREMARCACION AS NOMBREMARCACION,
+        cl.NOMBRECLIENTE AS NOMBRECLIENTE,
+        COALESCE(x.FACTURAS, 0) AS FACTURASMARCA,
+        x.MARCA AS MARCA
+        FROM consolidado c
+        LEFT JOIN marcacion m ON m.CODIGO = c.CODIGOMARCACION
+        LEFT JOIN cliente cl ON cl.CODIGO = c.CODIGOCLIENTE
+        LEFT JOIN (SELECT
+                       ff.CODIGOCONSOLIDADO AS CODIGOCONSOLIDADO,
+                       COUNT(*) AS FACTURAS,
+                       MIN(ff.CLIENTEMARCACION) AS MARCA
+                   FROM factura_finca ff
+                   WHERE ff.ESTADO >= 0
+                     AND ff.CODIGOCONSOLIDADO > 0
+                     AND ".sql_texto_mapa_dsft("ff.CLIENTEMARCACION")." LIKE ?
+                   GROUP BY ff.CODIGOCONSOLIDADO) x ON x.CODIGOCONSOLIDADO = c.CODIGO
+        WHERE c.ESTADO >= 0
+          AND (c.CODIGO = ?
+               OR c.FECHACONSOLIDADO = ?
+               OR ".sql_texto_mapa_dsft("m.NOMBREMARCACION")." LIKE ?
+               OR ".sql_texto_mapa_dsft("cl.NOMBRECLIENTE")." LIKE ?
+               OR x.FACTURAS > 0)
+        ORDER BY (c.CODIGO = ?) DESC, c.FECHACONSOLIDADO DESC, c.CODIGO DESC
+        LIMIT ".(int)$limite;
+    $filas = consulta_mapa_dsft($sql, "sisssi", array($patron, $codigo, $fecha, $patron, $patron, $codigo), "busca_consolidados_mapa_dsft");
+    if($filas === false)
+        return false;
+    $resultados = array();
+    $total      = count($filas);
+    for($i=1; $i<=$total; $i++)
+        {
+        $fila    = $filas[$i-1];
+        $titulo  = une_mapa_dsft(array(fecha_puntos_dsft($fila["FECHACONSOLIDADO"]), $fila["NOMBREMARCACION"]));
+        $detalle = ((int)$fila["FACTURASMARCA"] > 0)
+            ? "tiene ".plural_mapa_dsft($fila["FACTURASMARCA"], "factura", "facturas")." de marca ".trim((string)$fila["MARCA"])
+            : ((trim((string)$fila["NOMBRECLIENTE"]) != "") ? "cliente ".trim((string)$fila["NOMBRECLIENTE"]) : "");
+        $resultados[] = fila_busqueda_mapa_dsft($fila["CODIGO"], (int)$fila["CODIGO"], $titulo, $detalle, ((int)$fila["ESTADO"] == 0) ? "INACTIVO" : "");
+        }
+    return $resultados;
+    }
+
+// Guias (AWB): por numero, con o sin guiones y espacios.
+function busca_guias_mapa_dsft($texto, $limite)
+    {
+    $numero = sin_separadores_mapa_dsft($texto);
+    if(strlen($numero) < 2 || !preg_match('/^[0-9A-Z]+$/', $numero))
+        return array();
+    $sql = "SELECT
+        g.CODIGO AS CODIGO,
+        g.NUMEROGUIA AS NUMEROGUIA,
+        g.FECHAVUELO AS FECHAVUELO,
+        g.ESTADO AS ESTADO,
+        COUNT(DISTINCT gc.CODIGOCONSOLIDADO) AS CONSOLIDADOS,
+        MIN(gc.CODIGOCONSOLIDADO) AS CODIGOCONSOLIDADO
+        FROM guia g
+        LEFT JOIN guia_consolidado gc ON gc.CODIGOGUIA = g.CODIGO
+        WHERE g.ESTADO >= 0
+          AND ".sql_sin_separadores_mapa_dsft("g.NUMEROGUIA")." LIKE ?
+        GROUP BY g.CODIGO, g.NUMEROGUIA, g.FECHAVUELO, g.ESTADO
+        ORDER BY g.FECHAVUELO DESC, g.CODIGO DESC
+        LIMIT ".(int)$limite;
+    $filas = consulta_mapa_dsft($sql, "s", array(patron_mapa_dsft($numero)), "busca_guias_mapa_dsft");
+    if($filas === false)
+        return false;
+    $resultados = array();
+    $total      = count($filas);
+    for($i=1; $i<=$total; $i++)
+        {
+        $fila = $filas[$i-1];
+        $consolidados = "";
+        if((int)$fila["CONSOLIDADOS"] == 1)
+            $consolidados = "consolidado ".(int)$fila["CODIGOCONSOLIDADO"];
+        else if((int)$fila["CONSOLIDADOS"] > 1)
+            $consolidados = (int)$fila["CONSOLIDADOS"]." consolidados";
+        $vuelo = fecha_puntos_dsft($fila["FECHAVUELO"]);
+        $resultados[] = fila_busqueda_mapa_dsft($fila["CODIGO"], "", $fila["NUMEROGUIA"], une_mapa_dsft(array(($vuelo != "") ? "vuelo ".$vuelo : "", $consolidados)));
+        }
+    return $resultados;
+    }
+
+// DAE: no tiene tabla propia, es el texto DAE de las facturas de finca. Un
+// resultado por numero distinto (sin guiones ni espacios); su codigo en el
+// mapa es el de la primera factura que lo lleva.
+function busca_dae_mapa_dsft($texto, $limite)
+    {
+    $numero = sin_separadores_mapa_dsft($texto);
+    if(strlen($numero) < 2 || !preg_match('/^[0-9A-Z]+$/', $numero))
+        return array();
+    $limpio = sql_sin_separadores_mapa_dsft("UPPER(ff.DAE)");
+    $sql = "SELECT
+        MIN(ff.CODIGO) AS CODIGO,
+        MIN(ff.DAE) AS DAE,
+        COUNT(*) AS FACTURAS
+        FROM factura_finca ff
+        WHERE ff.ESTADO >= 0
+          AND ff.DAE IS NOT NULL
+          AND ff.DAE <> ''
+          AND ".$limpio." LIKE ?
+        GROUP BY ".$limpio."
+        ORDER BY MAX(ff.CODIGO) DESC
+        LIMIT ".(int)$limite;
+    $filas = consulta_mapa_dsft($sql, "s", array(patron_mapa_dsft($numero)), "busca_dae_mapa_dsft");
+    if($filas === false)
+        return false;
+    $resultados = array();
+    $total      = count($filas);
+    for($i=1; $i<=$total; $i++)
+        $resultados[] = fila_busqueda_mapa_dsft($filas[$i-1]["CODIGO"], "", $filas[$i-1]["DAE"], "en ".plural_mapa_dsft($filas[$i-1]["FACTURAS"], "factura", "facturas"));
+    return $resultados;
+    }
+
+// Invoices del cliente: por numero.
+function busca_invoices_mapa_dsft($patron, $limite)
+    {
+    $sql = "SELECT
+        fc.CODIGO AS CODIGO,
+        fc.NUMEROINVOICE AS NUMEROINVOICE,
+        fc.FECHAINVOICE AS FECHAINVOICE,
+        fc.NOMBREMARCACION AS NOMBREMARCACION,
+        fc.TOTALINVOICE AS TOTALINVOICE,
+        COALESCE(fc.CODIGOCONSOLIDADO, 0) AS CODIGOCONSOLIDADO
+        FROM factura_cliente fc
+        WHERE fc.ESTADO >= 0
+          AND ".sql_texto_mapa_dsft("fc.NUMEROINVOICE")." LIKE ?
+        ORDER BY fc.FECHAINVOICE DESC, fc.CODIGO DESC
+        LIMIT ".(int)$limite;
+    $filas = consulta_mapa_dsft($sql, "s", array($patron), "busca_invoices_mapa_dsft");
+    if($filas === false)
+        return false;
+    $resultados = array();
+    $total      = count($filas);
+    for($i=1; $i<=$total; $i++)
+        {
+        $fila    = $filas[$i-1];
+        $detalle = une_mapa_dsft(array(
+            fecha_puntos_dsft($fila["FECHAINVOICE"]),
+            ($fila["TOTALINVOICE"] === null) ? "" : monto_mapa_dsft($fila["TOTALINVOICE"]),
+            ((int)$fila["CODIGOCONSOLIDADO"] > 0) ? "consolidado ".(int)$fila["CODIGOCONSOLIDADO"] : ""
+            ));
+        $resultados[] = fila_busqueda_mapa_dsft($fila["CODIGO"], trim((string)$fila["NUMEROINVOICE"]), $fila["NOMBREMARCACION"], $detalle);
+        }
+    return $resultados;
+    }
+
+// Fincas (proveedores de tipo 1): por nombre o nombre comercial. Con cuantas
+// facturas tiene y, si la persona entra a Balances, su saldo.
+function busca_fincas_mapa_dsft($patron, $limite, $con_saldo)
+    {
+    $sql = "SELECT
+        p.codigo_proveedor AS CODIGO,
+        p.nombre_proveedor AS NOMBRE,
+        p.nombre_comercial_proveedor AS COMERCIAL,
+        COALESCE(f.FACTURAS, 0) AS FACTURAS,
+        COALESCE(b.SALDO, 0) AS SALDO
+        FROM proveedor p
+        LEFT JOIN (SELECT
+                       ff.CODIGOFINCA AS CODIGOFINCA,
+                       COUNT(*) AS FACTURAS
+                   FROM factura_finca ff
+                   WHERE ff.ESTADO >= 0
+                     AND ff.CODIGOFINCA > 0
+                   GROUP BY ff.CODIGOFINCA) f ON f.CODIGOFINCA = p.codigo_proveedor
+        LEFT JOIN (SELECT
+                       mb.CODIGOCUENTA AS CODIGOCUENTA,
+                       SUM(mb.CARGO) - SUM(mb.ABONO) AS SALDO
+                   FROM movimiento_balance mb
+                   WHERE mb.ESTADO = 1
+                     AND mb.TIPOCUENTA = 'FINCA'
+                   GROUP BY mb.CODIGOCUENTA) b ON b.CODIGOCUENTA = p.codigo_proveedor
+        WHERE p.codigo_tipo_proveedor = 1
+          AND (".sql_texto_mapa_dsft("p.nombre_proveedor")." LIKE ? OR ".sql_texto_mapa_dsft("p.nombre_comercial_proveedor")." LIKE ?)
+        ORDER BY p.nombre_proveedor, p.codigo_proveedor
+        LIMIT ".(int)$limite;
+    $filas = consulta_mapa_dsft($sql, "ss", array($patron, $patron), "busca_fincas_mapa_dsft");
+    if($filas === false)
+        return false;
+    $resultados = array();
+    $total      = count($filas);
+    for($i=1; $i<=$total; $i++)
+        {
+        $fila      = $filas[$i-1];
+        $comercial = trim((string)$fila["COMERCIAL"]);
+        $titulo    = trim((string)$fila["NOMBRE"]);
+        if($comercial != "" && mayusculas_dsft($comercial) != mayusculas_dsft($titulo))
+            $titulo .= " (".$comercial.")";
+        $detalle = une_mapa_dsft(array(plural_mapa_dsft($fila["FACTURAS"], "factura", "facturas"), $con_saldo ? texto_saldo_mapa_dsft("FINCA", $fila["SALDO"]) : ""));
+        $resultados[] = fila_busqueda_mapa_dsft($fila["CODIGO"], "", $titulo, $detalle);
+        }
+    return $resultados;
+    }
+
+// Clientes: por nombre o nombre corto.
+function busca_clientes_mapa_dsft($patron, $limite, $con_saldo)
+    {
+    $sql = "SELECT
+        cl.CODIGO AS CODIGO,
+        cl.NOMBRECLIENTE AS NOMBRE,
+        cl.NOMBRECORTO AS CORTO,
+        cl.ESTADO AS ESTADO,
+        pa.nombre_pais AS PAIS,
+        COALESCE(m.MARCACIONES, 0) AS MARCACIONES,
+        COALESCE(b.SALDO, 0) AS SALDO
+        FROM cliente cl
+        LEFT JOIN pais pa ON pa.codigo_pais = cl.CODIGOPAIS
+        LEFT JOIN (SELECT
+                       ma.CODIGOCLIENTE AS CODIGOCLIENTE,
+                       COUNT(*) AS MARCACIONES
+                   FROM marcacion ma
+                   WHERE ma.ESTADO >= 0
+                   GROUP BY ma.CODIGOCLIENTE) m ON m.CODIGOCLIENTE = cl.CODIGO
+        LEFT JOIN (SELECT
+                       mb.CODIGOCUENTA AS CODIGOCUENTA,
+                       SUM(mb.CARGO) - SUM(mb.ABONO) AS SALDO
+                   FROM movimiento_balance mb
+                   WHERE mb.ESTADO = 1
+                     AND mb.TIPOCUENTA = 'CLIENTE'
+                   GROUP BY mb.CODIGOCUENTA) b ON b.CODIGOCUENTA = cl.CODIGO
+        WHERE cl.ESTADO >= 0
+          AND (".sql_texto_mapa_dsft("cl.NOMBRECLIENTE")." LIKE ? OR ".sql_texto_mapa_dsft("cl.NOMBRECORTO")." LIKE ?)
+        ORDER BY cl.NOMBRECLIENTE, cl.CODIGO
+        LIMIT ".(int)$limite;
+    $filas = consulta_mapa_dsft($sql, "ss", array($patron, $patron), "busca_clientes_mapa_dsft");
+    if($filas === false)
+        return false;
+    $resultados = array();
+    $total      = count($filas);
+    for($i=1; $i<=$total; $i++)
+        {
+        $fila   = $filas[$i-1];
+        $corto  = trim((string)$fila["CORTO"]);
+        $titulo = trim((string)$fila["NOMBRE"]);
+        if($corto != "" && mayusculas_dsft($corto) != mayusculas_dsft($titulo))
+            $titulo .= " (".$corto.")";
+        $detalle = une_mapa_dsft(array($fila["PAIS"], plural_mapa_dsft($fila["MARCACIONES"], "marcación", "marcaciones"), $con_saldo ? texto_saldo_mapa_dsft("CLIENTE", $fila["SALDO"]) : ""));
+        $resultados[] = fila_busqueda_mapa_dsft($fila["CODIGO"], "", $titulo, $detalle, ((int)$fila["ESTADO"] == 0) ? "INACTIVO" : "");
+        }
+    return $resultados;
+    }
+
+// Marcaciones: por nombre.
+function busca_marcaciones_mapa_dsft($patron, $limite)
+    {
+    $sql = "SELECT
+        m.CODIGO AS CODIGO,
+        m.NOMBREMARCACION AS NOMBRE,
+        m.ESTADO AS ESTADO,
+        cl.NOMBRECLIENTE AS NOMBRECLIENTE,
+        t.NOMBRETRUCK AS NOMBRETRUCK
+        FROM marcacion m
+        LEFT JOIN cliente cl ON cl.CODIGO = m.CODIGOCLIENTE
+        LEFT JOIN truck t ON t.CODIGO = m.CODIGOTRUCK
+        WHERE m.ESTADO >= 0
+          AND ".sql_texto_mapa_dsft("m.NOMBREMARCACION")." LIKE ?
+        ORDER BY m.NOMBREMARCACION, m.CODIGO
+        LIMIT ".(int)$limite;
+    $filas = consulta_mapa_dsft($sql, "s", array($patron), "busca_marcaciones_mapa_dsft");
+    if($filas === false)
+        return false;
+    $resultados = array();
+    $total      = count($filas);
+    for($i=1; $i<=$total; $i++)
+        {
+        $fila    = $filas[$i-1];
+        $detalle = une_mapa_dsft(array(
+            (trim((string)$fila["NOMBRECLIENTE"]) != "") ? "cliente ".trim((string)$fila["NOMBRECLIENTE"]) : "sin cliente",
+            (trim((string)$fila["NOMBRETRUCK"]) != "") ? "truck ".trim((string)$fila["NOMBRETRUCK"]) : "sin truck"
+            ));
+        $resultados[] = fila_busqueda_mapa_dsft($fila["CODIGO"], "", $fila["NOMBRE"], $detalle, ((int)$fila["ESTADO"] == 0) ? "INACTIVA" : "");
+        }
+    return $resultados;
+    }
+
+// Trucks: por nombre.
+function busca_trucks_mapa_dsft($patron, $limite)
+    {
+    $sql = "SELECT
+        t.CODIGO AS CODIGO,
+        t.NOMBRETRUCK AS NOMBRE,
+        t.ESTADO AS ESTADO,
+        COALESCE(m.MARCACIONES, 0) AS MARCACIONES,
+        COALESCE(m.CLIENTES, 0) AS CLIENTES
+        FROM truck t
+        LEFT JOIN (SELECT
+                       ma.CODIGOTRUCK AS CODIGOTRUCK,
+                       COUNT(*) AS MARCACIONES,
+                       COUNT(DISTINCT ma.CODIGOCLIENTE) AS CLIENTES
+                   FROM marcacion ma
+                   WHERE ma.ESTADO >= 0
+                   GROUP BY ma.CODIGOTRUCK) m ON m.CODIGOTRUCK = t.CODIGO
+        WHERE t.ESTADO >= 0
+          AND ".sql_texto_mapa_dsft("t.NOMBRETRUCK")." LIKE ?
+        ORDER BY t.NOMBRETRUCK, t.CODIGO
+        LIMIT ".(int)$limite;
+    $filas = consulta_mapa_dsft($sql, "s", array($patron), "busca_trucks_mapa_dsft");
+    if($filas === false)
+        return false;
+    $resultados = array();
+    $total      = count($filas);
+    for($i=1; $i<=$total; $i++)
+        {
+        $fila    = $filas[$i-1];
+        $detalle = une_mapa_dsft(array(plural_mapa_dsft($fila["MARCACIONES"], "marcación", "marcaciones"), plural_mapa_dsft($fila["CLIENTES"], "cliente", "clientes")));
+        $resultados[] = fila_busqueda_mapa_dsft($fila["CODIGO"], "", $fila["NOMBRE"], $detalle, ((int)$fila["ESTADO"] == 0) ? "INACTIVO" : "");
+        }
+    return $resultados;
+    }
+
+// Destinos: el pais de los consolidados (consolidado.CODIGOPAIS) por su nombre,
+// o por la ciudad escrita en el consolidado (consolidado.DESTINO).
+function busca_destinos_mapa_dsft($patron, $limite)
+    {
+    $sql = "SELECT
+        pa.codigo_pais AS CODIGO,
+        pa.nombre_pais AS NOMBRE,
+        x.CONSOLIDADOS AS CONSOLIDADOS,
+        x.CIUDAD AS CIUDAD
+        FROM pais pa
+        INNER JOIN (SELECT
+                        c.CODIGOPAIS AS CODIGOPAIS,
+                        COUNT(*) AS CONSOLIDADOS,
+                        MAX(CASE WHEN ".sql_texto_mapa_dsft("c.DESTINO")." LIKE ? THEN c.DESTINO ELSE NULL END) AS CIUDAD
+                    FROM consolidado c
+                    WHERE c.ESTADO >= 0
+                      AND c.CODIGOPAIS > 0
+                    GROUP BY c.CODIGOPAIS) x ON x.CODIGOPAIS = pa.codigo_pais
+        WHERE ".sql_texto_mapa_dsft("pa.nombre_pais")." LIKE ?
+           OR x.CIUDAD IS NOT NULL
+        ORDER BY pa.nombre_pais, pa.codigo_pais
+        LIMIT ".(int)$limite;
+    $filas = consulta_mapa_dsft($sql, "ss", array($patron, $patron), "busca_destinos_mapa_dsft");
+    if($filas === false)
+        return false;
+    $resultados = array();
+    $total      = count($filas);
+    for($i=1; $i<=$total; $i++)
+        {
+        $fila   = $filas[$i-1];
+        $titulo = une_mapa_dsft(array($fila["NOMBRE"], $fila["CIUDAD"]));
+        $resultados[] = fila_busqueda_mapa_dsft($fila["CODIGO"], "", $titulo, plural_mapa_dsft($fila["CONSOLIDADOS"], "consolidado", "consolidados"));
+        }
+    return $resultados;
+    }
+
+// Productos (tipo_producto, por nombre) y variedades (el texto VARIEDAD de las
+// lineas vivas de facturas vivas), en una sola consulta. Una variedad no tiene
+// tabla: su mapa se abre con el codigo de su producto y el de una linea que
+// la lleva (LINEA). Las lineas van primero (STRAIGHT_JOIN): con un indice por
+// factura en las lineas, MySQL elegia empezar por las facturas y tardaba el
+// triple. Es la busqueda que mas cuesta (recorre las lineas): con un texto sin
+// letras (un numero de factura o de guia) no se hace.
+function busca_productos_mapa_dsft($texto, $patron, $limite)
+    {
+    if(!preg_match('/\pL/u', (string)$texto))
+        return array();
+    $sql = "(SELECT
+            'P' AS CLASE,
+            tp.CODIGO AS CODIGO,
+            0 AS LINEA,
+            tp.NOMBRE AS PRODUCTO,
+            '' AS VARIEDAD,
+            0 AS FACTURAS
+            FROM tipo_producto tp
+            WHERE tp.ESTADO >= 0
+              AND (".sql_texto_mapa_dsft("tp.NOMBRE")." LIKE ? OR ".sql_texto_mapa_dsft("tp.NOMBREINGLES")." LIKE ?)
+            ORDER BY tp.NOMBRE, tp.CODIGO
+            LIMIT ".(int)$limite.")
+        UNION ALL
+        (SELECT
+            'V' AS CLASE,
+            COALESCE(d.CODIGOTIPOPRODUCTO, 0) AS CODIGO,
+            MIN(d.CODIGO) AS LINEA,
+            MAX(COALESCE(tp.NOMBRE, d.PRODUCTO)) AS PRODUCTO,
+            MIN(d.VARIEDAD) AS VARIEDAD,
+            COUNT(DISTINCT d.CODIGOFACTURAFINCA) AS FACTURAS
+            FROM detalle_factura_finca d
+            STRAIGHT_JOIN factura_finca ff ON ff.CODIGO = d.CODIGOFACTURAFINCA AND ff.ESTADO >= 0
+            LEFT JOIN tipo_producto tp ON tp.CODIGO = d.CODIGOTIPOPRODUCTO
+            WHERE d.ESTADO >= 0
+              AND ".sql_texto_mapa_dsft("d.VARIEDAD")." LIKE ?
+            GROUP BY COALESCE(d.CODIGOTIPOPRODUCTO, 0), ".sql_texto_mapa_dsft("d.VARIEDAD")."
+            ORDER BY FACTURAS DESC, VARIEDAD
+            LIMIT ".(int)$limite.")";
+    $filas = consulta_mapa_dsft($sql, "sss", array($patron, $patron, $patron), "busca_productos_mapa_dsft");
+    if($filas === false)
+        return false;
+    $resultados = array();
+    $total      = count($filas);
+    for($i=1; $i<=$total; $i++)
+        {
+        $fila = $filas[$i-1];
+        if($fila["CLASE"] == "P")
+            $resultados[] = fila_busqueda_mapa_dsft($fila["CODIGO"], "", $fila["PRODUCTO"], "producto");
+        else
+            $resultados[] = fila_busqueda_mapa_dsft($fila["CODIGO"], "", une_mapa_dsft(array($fila["PRODUCTO"], $fila["VARIEDAD"])),
+                "en ".plural_mapa_dsft($fila["FACTURAS"], "factura", "facturas"), "", $fila["LINEA"]);
+        }
+    return $resultados;
+    }
+
+// AJAX: el buscador de la barra. $texto: lo escrito (desde 2 letras);
+// $solo_tipo: "" para todos los tipos (hasta 5 por tipo) o un tipo, para "ver
+// los N" (hasta 50 de ese tipo). Devuelve JSON {TEXTO, TOTAL, MAS, GRUPOS:
+// [{TIPO, TITULO, COLOR, TOTAL, MAS, FILAS: [{CODIGO, LINEA, FIJO, TITULO,
+// DETALLE, ETIQUETA}]}], MS} o {ERROR}. TOTAL de un grupo llega hasta 50: con
+// mas, MAS va en 1 ("mas de 50"). Sin el permiso 67 no busca nada.
+function buscar_mapa_dsft($texto, $solo_tipo, $codigo_usuario)
+    {
+    $inicio   = microtime(true);
+    $permisos = permisos_mapa_dsft($codigo_usuario);
+    if(!$permisos["MAPA"])
+        return json_encode(array("ERROR" => "No tiene permiso para usar el buscador"));
+    $texto = preg_replace('/\s+/u', ' ', trim(utf8_valido_dsft((string)$texto)));
+    if(largo_texto_dsft($texto) > 60)
+        $texto = (string)preg_replace('/^(.{60}).*$/us', '$1', $texto);
+    $respuesta = array("TEXTO" => $texto, "TOTAL" => 0, "MAS" => 0, "GRUPOS" => array(), "MS" => 0);
+    if(largo_texto_dsft($texto) < 2)
+        return json_encode($respuesta);
+
+    $tipos     = tipos_mapa_dsft();
+    $solo_tipo = strtoupper(trim((string)$solo_tipo));
+    if($solo_tipo != "" && !isset($tipos[$solo_tipo]))
+        $solo_tipo = "";
+    $tope     = 50;
+    $visibles = ($solo_tipo == "") ? 5 : $tope;
+    $limite   = $tope + 1;
+    $patron   = patron_mapa_dsft($texto);
+    $claves   = array_keys($tipos);
+    $total    = count($claves);
+    for($i=1; $i<=$total; $i++)
+        {
+        $tipo = $claves[$i-1];
+        if(!$permisos[$tipo] || ($solo_tipo != "" && $solo_tipo != $tipo))
+            continue;
+        $filas = array();
+        if($tipo == "FACTURA")
+            $filas = busca_facturas_mapa_dsft($patron, $limite);
+        if($tipo == "CONSOLIDADO")
+            $filas = busca_consolidados_mapa_dsft($texto, $patron, $limite);
+        if($tipo == "GUIA")
+            $filas = busca_guias_mapa_dsft($texto, $limite);
+        if($tipo == "DAE")
+            $filas = busca_dae_mapa_dsft($texto, $limite);
+        if($tipo == "INVOICE")
+            $filas = busca_invoices_mapa_dsft($patron, $limite);
+        if($tipo == "FINCA")
+            $filas = busca_fincas_mapa_dsft($patron, $limite, $permisos["BALANCE"]);
+        if($tipo == "CLIENTE")
+            $filas = busca_clientes_mapa_dsft($patron, $limite, $permisos["BALANCE"]);
+        if($tipo == "MARCACION")
+            $filas = busca_marcaciones_mapa_dsft($patron, $limite);
+        if($tipo == "TRUCK")
+            $filas = busca_trucks_mapa_dsft($patron, $limite);
+        if($tipo == "DESTINO")
+            $filas = busca_destinos_mapa_dsft($patron, $limite);
+        if($tipo == "PRODUCTO")
+            $filas = busca_productos_mapa_dsft($texto, $patron, $limite);
+        if($filas === false)
+            return json_encode(array("ERROR" => "No se pudo buscar"));
+        $hallados = count($filas);
+        if($hallados == 0)
+            continue;
+        $mas = ($hallados > $tope) ? 1 : 0;
+        if($mas == 1)
+            $hallados = $tope;
+        $respuesta["GRUPOS"][] = array(
+            "TIPO"   => $tipo,
+            "TITULO" => $tipos[$tipo]["GRUPO"],
+            "COLOR"  => $tipos[$tipo]["COLOR"],
+            "TOTAL"  => $hallados,
+            "MAS"    => $mas,
+            "FILAS"  => array_slice($filas, 0, min($visibles, $hallados))
+            );
+        $respuesta["TOTAL"] += $hallados;
+        if($mas == 1)
+            $respuesta["MAS"] = 1;
+        }
+    $respuesta["MS"] = (int)round((microtime(true) - $inicio) * 1000);
+    return json_encode($respuesta);
+    }
+
+// ----- Las facturas de un mapa, con todo lo que cada una conecta -----
+
+// Un texto libre (marca, finca leida, DAE...) como clave para agruparlo: en
+// mayusculas, sin tildes y con un solo espacio entre palabras.
+function clave_texto_mapa_dsft($texto)
+    {
+    $texto = normalizar_nombre_finca_dsft((string)$texto);
+    return strtr($texto, array('Á' => 'A', 'É' => 'E', 'Í' => 'I', 'Ó' => 'O', 'Ú' => 'U', 'Ü' => 'U'));
+    }
+
+// Anota un elemento (una tarjeta) del mapa y devuelve su clave. Con codigo, la
+// clave es COLUMNA-codigo; un texto sin codigo (una marca que no esta en el
+// catalogo, una finca sin confirmar) va como COLUMNA-Tn, uno por texto
+// distinto. $tipo: el tipo de mapa mental que abre ("" si no tiene).
+function elemento_mapa_dsft(&$elementos, &$textos, $columna, $tipo, $codigo, $nombre, $sufijo = "", $naranja = 0, $texto_libre = "")
+    {
+    if($texto_libre != "")
+        {
+        $indice = $columna."|".$texto_libre;
+        if(!isset($textos[$indice]))
+            $textos[$indice] = $columna."-T".(count($textos) + 1);
+        $clave = $textos[$indice];
+        }
+    else
+        $clave = $columna."-".(int)$codigo;
+    if(!isset($elementos[$clave]))
+        {
+        $elementos[$clave] = array(
+            "CLAVE"   => $clave,
+            "COLUMNA" => $columna,
+            "TIPO"    => $tipo,
+            "CODIGO"  => (int)$codigo,
+            "LINEA"   => 0,
+            "NOMBRE"  => utf8_valido_dsft(trim((string)$nombre)),
+            "SUFIJO"  => utf8_valido_dsft(trim((string)$sufijo)),
+            "NARANJA" => (int)$naranja,
+            "GRIS"    => 0,
+            "TITULO"  => ""
+            );
+        }
+    return $clave;
+    }
+
+// El valor de una factura para el mapa: su TOTAL de cabecera o, si no lo
+// tiene, la suma de sus lineas y cajas (la cuenta de evaluar_factura_finca_balance_dsft).
+function valor_factura_mapa_dsft($cuenta)
+    {
+    if((int)$cuenta["SINTOTAL"] == 1)
+        return round((float)$cuenta["SUMA"], 2);
+    return round((float)$cuenta["TOTALCABECERA"], 2);
+    }
+
+// Todo lo que conectan las facturas de finca de la lista $codigos (vivas), en
+// consultas agrupadas (ninguna por factura):
+//   1 cuenta, cajas, tallos y balance (facturas_balance_dsft, la de Balances);
+//   2 cabeceras con su consolidado; 3 catalogo de marcaciones; 4 clientes;
+//   5 trucks; 6 paises; 7 cajas por guia y entregadas; 8 guias; 9 productos;
+//   10 invoices de sus consolidados; mas, por cada consolidado, sus pendientes
+//   (pendientes_por_factura_dsft, 1 consulta) y, por cada invoice, que
+//   facturas incluye (diferencias_invoice_fincas_dsft, 3 consultas).
+// Devuelve array("ERROR", "FACTURAS" => lista, "ELEMENTOS" => clave => tarjeta,
+// "CONSOLIDADOS" => codigo => datos, "INVOICES" => codigo => datos).
+// Cada factura: CODIGO, NUMERO, FECHA, CONSOLIDADO, NOVOLO, CAJAS, FULLES,
+// TALLOS, VALOR, ENTREGADAS, CONGUIA, MARCA, REL (columna => claves de sus
+// elementos), CAJASGUIA (clave de guia => cajas) y FALTA (lo que le falta:
+// INVOICE, BALANCE, CAMBIOS, GUIA, FINCA, PRODUCTO, MARCACION, ENTREGA,
+// CAJASGUIA). Una factura NO VOLO no tiene FALTA.
+function conjunto_facturas_mapa_dsft($codigos)
+    {
+    $conjunto = array("ERROR" => "", "FACTURAS" => array(), "ELEMENTOS" => array(), "CONSOLIDADOS" => array(), "INVOICES" => array());
+    $lista    = lista_enteros_mapa_dsft($codigos);
+    if($lista == "0")
+        return $conjunto;
+    $fallo = "No se pudieron leer las facturas del mapa";
+
+    // 1. Cuenta, cajas, tallos y balance de cada factura.
+    $cuentas = facturas_balance_dsft("ff.CODIGO IN (".$lista.") AND ff.ESTADO >= 0", "CODIGOFACTURAFINCA IN (".$lista.")", true);
+    if($cuentas === false)
+        {
+        $conjunto["ERROR"] = $fallo;
+        return $conjunto;
+        }
+    if(count($cuentas) == 0)
+        return $conjunto;
+
+    // 2. Lo que la cabecera trae leido y su consolidado.
+    $sql = "SELECT
+        ff.CODIGO AS CODIGO,
+        ff.CLIENTEMARCACION AS MARCA,
+        ff.GUIA AS GUIA,
+        ff.DAE AS DAE,
+        ff.PAISDESTINO AS PAISDESTINO,
+        COALESCE(c.CODIGO, 0) AS CODIGOCONSOLIDADO,
+        c.FECHACONSOLIDADO AS FECHACONSOLIDADO,
+        c.ESTADO AS ESTADOCONSOLIDADO,
+        COALESCE(c.CODIGOMARCACION, 0) AS MARCACIONCONSOLIDADO,
+        COALESCE(c.CODIGOCLIENTE, 0) AS CLIENTECONSOLIDADO,
+        COALESCE(c.CODIGOTRUCK, 0) AS TRUCKCONSOLIDADO,
+        COALESCE(c.CODIGOPAIS, 0) AS PAISCONSOLIDADO,
+        c.DESTINO AS DESTINO
+        FROM factura_finca ff
+        LEFT JOIN consolidado c ON c.CODIGO = ff.CODIGOCONSOLIDADO AND c.ESTADO >= 0
+        WHERE ff.CODIGO IN (".$lista.")
+          AND ff.ESTADO >= 0";
+    $filas = consulta_mapa_dsft($sql, "", array(), "conjunto_facturas_mapa_dsft (cabeceras)");
+    if($filas === false)
+        {
+        $conjunto["ERROR"] = $fallo;
+        return $conjunto;
+        }
+    $cabeceras    = array();
+    $consolidados = array();
+    $total        = count($filas);
+    for($i=1; $i<=$total; $i++)
+        {
+        $fila = $filas[$i-1];
+        $cabeceras[(int)$fila["CODIGO"]] = $fila;
+        if((int)$fila["CODIGOCONSOLIDADO"] > 0)
+            $consolidados[(int)$fila["CODIGOCONSOLIDADO"]] = $fila;
+        }
+
+    // 3. El catalogo de marcaciones: la marca leida de la factura se cruza por
+    //    nombre (si dos se llaman igual, gana la activa de menor codigo).
+    $sql = "SELECT
+        m.CODIGO AS CODIGO,
+        m.NOMBREMARCACION AS NOMBRE,
+        COALESCE(m.CODIGOCLIENTE, 0) AS CODIGOCLIENTE,
+        COALESCE(m.CODIGOTRUCK, 0) AS CODIGOTRUCK,
+        m.ESTADO AS ESTADO
+        FROM marcacion m
+        WHERE m.ESTADO >= 0
+        ORDER BY m.ESTADO DESC, m.CODIGO";
+    $filas = consulta_mapa_dsft($sql, "", array(), "conjunto_facturas_mapa_dsft (marcaciones)");
+    if($filas === false)
+        {
+        $conjunto["ERROR"] = $fallo;
+        return $conjunto;
+        }
+    $marcaciones       = array();
+    $marcacion_por_nombre = array();
+    $total             = count($filas);
+    for($i=1; $i<=$total; $i++)
+        {
+        $fila = $filas[$i-1];
+        $marcaciones[(int)$fila["CODIGO"]] = $fila;
+        $nombre = clave_texto_mapa_dsft($fila["NOMBRE"]);
+        if($nombre != "" && !isset($marcacion_por_nombre[$nombre]))
+            $marcacion_por_nombre[$nombre] = (int)$fila["CODIGO"];
+        }
+
+    // Que clientes, trucks y paises hacen falta.
+    $codigos_clientes = array();
+    $codigos_trucks   = array();
+    $codigos_paises   = array();
+    $marca_factura    = array();
+    $codigos_facturas = array_keys($cabeceras);
+    $total_facturas   = count($codigos_facturas);
+    for($i=1; $i<=$total_facturas; $i++)
+        {
+        $cabecera = $cabeceras[$codigos_facturas[$i-1]];
+        $nombre   = clave_texto_mapa_dsft($cabecera["MARCA"]);
+        $codigo_marcacion = isset($marcacion_por_nombre[$nombre]) ? $marcacion_por_nombre[$nombre] : 0;
+        $marca_factura[$codigos_facturas[$i-1]] = $codigo_marcacion;
+        $codigos_clientes[] = (int)$cabecera["CLIENTECONSOLIDADO"];
+        $codigos_trucks[]   = (int)$cabecera["TRUCKCONSOLIDADO"];
+        $codigos_paises[]   = (int)$cabecera["PAISCONSOLIDADO"];
+        if($codigo_marcacion > 0)
+            {
+            $codigos_clientes[] = (int)$marcaciones[$codigo_marcacion]["CODIGOCLIENTE"];
+            $codigos_trucks[]   = (int)$marcaciones[$codigo_marcacion]["CODIGOTRUCK"];
+            }
+        }
+
+    // 4, 5 y 6. Clientes, trucks y paises (solo los que aparecen).
+    $clientes = array();
+    $trucks   = array();
+    $paises   = array();
+    $filas = consulta_mapa_dsft("SELECT cl.CODIGO AS CODIGO, cl.NOMBRECLIENTE AS NOMBRE, cl.CIUDAD AS CIUDAD, cl.ESTADO AS ESTADO
+        FROM cliente cl WHERE cl.CODIGO IN (".lista_enteros_mapa_dsft($codigos_clientes).") AND cl.ESTADO >= 0", "", array(), "conjunto_facturas_mapa_dsft (clientes)");
+    if($filas === false)
+        {
+        $conjunto["ERROR"] = $fallo;
+        return $conjunto;
+        }
+    for($i=1; $i<=count($filas); $i++)
+        $clientes[(int)$filas[$i-1]["CODIGO"]] = $filas[$i-1];
+    $filas = consulta_mapa_dsft("SELECT t.CODIGO AS CODIGO, t.NOMBRETRUCK AS NOMBRE, t.ESTADO AS ESTADO
+        FROM truck t WHERE t.CODIGO IN (".lista_enteros_mapa_dsft($codigos_trucks).") AND t.ESTADO >= 0", "", array(), "conjunto_facturas_mapa_dsft (trucks)");
+    if($filas === false)
+        {
+        $conjunto["ERROR"] = $fallo;
+        return $conjunto;
+        }
+    for($i=1; $i<=count($filas); $i++)
+        $trucks[(int)$filas[$i-1]["CODIGO"]] = $filas[$i-1];
+    $filas = consulta_mapa_dsft("SELECT pa.codigo_pais AS CODIGO, pa.nombre_pais AS NOMBRE
+        FROM pais pa WHERE pa.codigo_pais IN (".lista_enteros_mapa_dsft($codigos_paises).")", "", array(), "conjunto_facturas_mapa_dsft (paises)");
+    if($filas === false)
+        {
+        $conjunto["ERROR"] = $fallo;
+        return $conjunto;
+        }
+    for($i=1; $i<=count($filas); $i++)
+        $paises[(int)$filas[$i-1]["CODIGO"]] = $filas[$i-1];
+
+    // 7. Las cajas de cada factura por guia confirmada, y las entregadas. Se
+    //    cuentan como en Consolidados: cajas fisicas de las lineas vivas con
+    //    numero de caja; una caja sin fila en caja_factura_finca no tiene guia.
+    $sql = "SELECT
+        d.CODIGOFACTURAFINCA AS CODIGOFACTURAFINCA,
+        COALESCE(c.CODIGOGUIA, 0) AS CODIGOGUIA,
+        COUNT(DISTINCT d.NUMEROCAJA, COALESCE(kcf.K, 1)) AS CAJAS,
+        COUNT(DISTINCT IF(c.ENTREGADA = 1, d.NUMEROCAJA, NULL), COALESCE(kcf.K, 1)) AS ENTREGADAS
+        FROM detalle_factura_finca d
+        LEFT JOIN caja_factura_finca c
+               ON c.CODIGOFACTURAFINCA = d.CODIGOFACTURAFINCA
+              AND c.NUMEROCAJA = d.NUMEROCAJA
+        ".sql_union_cajas_fisicas_dsft("d", true, "factura", $lista)."
+        WHERE d.ESTADO >= 0
+          AND d.NUMEROCAJA > 0
+          AND d.CODIGOFACTURAFINCA IN (".$lista.")
+        GROUP BY d.CODIGOFACTURAFINCA, COALESCE(c.CODIGOGUIA, 0)";
+    $filas = consulta_mapa_dsft($sql, "", array(), "conjunto_facturas_mapa_dsft (cajas)");
+    if($filas === false)
+        {
+        $conjunto["ERROR"] = $fallo;
+        return $conjunto;
+        }
+    $cajas_guia    = array();
+    $entregadas    = array();
+    $codigos_guias = array();
+    $total         = count($filas);
+    for($i=1; $i<=$total; $i++)
+        {
+        $fila    = $filas[$i-1];
+        $factura = (int)$fila["CODIGOFACTURAFINCA"];
+        if(!isset($entregadas[$factura]))
+            $entregadas[$factura] = 0;
+        $entregadas[$factura] += (int)$fila["ENTREGADAS"];
+        if((int)$fila["CODIGOGUIA"] > 0)
+            {
+            $cajas_guia[$factura][(int)$fila["CODIGOGUIA"]] = (int)$fila["CAJAS"];
+            $codigos_guias[] = (int)$fila["CODIGOGUIA"];
+            }
+        }
+
+    // 8. Las guias: las confirmadas en las cajas y las que coinciden con el
+    //    numero de guia leido de la factura (sin guiones ni espacios).
+    $numeros_leidos = array();
+    for($i=1; $i<=$total_facturas; $i++)
+        {
+        $numero = sin_separadores_mapa_dsft($cabeceras[$codigos_facturas[$i-1]]["GUIA"]);
+        if($numero != "")
+            $numeros_leidos[$numero] = 1;
+        }
+    $numeros_leidos = array_keys($numeros_leidos);
+    $marcas         = array();
+    $tipos_enlace   = "";
+    $valores_enlace = array();
+    for($i=1; $i<=count($numeros_leidos); $i++)
+        {
+        $marcas[]         = "?";
+        $tipos_enlace    .= "s";
+        $valores_enlace[] = (string)$numeros_leidos[$i-1];
+        }
+    $sql = "SELECT
+        g.CODIGO AS CODIGO,
+        g.NUMEROGUIA AS NUMEROGUIA,
+        g.FECHAVUELO AS FECHAVUELO
+        FROM guia g
+        WHERE g.ESTADO >= 0
+          AND (g.CODIGO IN (".lista_enteros_mapa_dsft($codigos_guias).")"
+        .((count($marcas) > 0) ? " OR ".sql_sin_separadores_mapa_dsft("UPPER(g.NUMEROGUIA)")." IN (".implode(",", $marcas).")" : "").")
+        ORDER BY g.CODIGO";
+    $filas = consulta_mapa_dsft($sql, $tipos_enlace, $valores_enlace, "conjunto_facturas_mapa_dsft (guias)");
+    if($filas === false)
+        {
+        $conjunto["ERROR"] = $fallo;
+        return $conjunto;
+        }
+    $guias           = array();
+    $guia_por_numero = array();
+    for($i=1; $i<=count($filas); $i++)
+        {
+        $guias[(int)$filas[$i-1]["CODIGO"]] = $filas[$i-1];
+        $numero = sin_separadores_mapa_dsft($filas[$i-1]["NUMEROGUIA"]);
+        if($numero != "" && !isset($guia_por_numero[$numero]))
+            $guia_por_numero[$numero] = (int)$filas[$i-1]["CODIGO"];
+        }
+
+    // 9. Los productos de cada factura (tipo_producto de sus lineas vivas).
+    $sql = "SELECT
+        d.CODIGOFACTURAFINCA AS CODIGOFACTURAFINCA,
+        COALESCE(d.CODIGOTIPOPRODUCTO, 0) AS CODIGOTIPOPRODUCTO,
+        MAX(tp.NOMBRE) AS NOMBRE,
+        MAX(d.PRODUCTO) AS PRODUCTO
+        FROM detalle_factura_finca d
+        LEFT JOIN tipo_producto tp ON tp.CODIGO = d.CODIGOTIPOPRODUCTO
+        WHERE d.ESTADO >= 0
+          AND d.CODIGOFACTURAFINCA IN (".$lista.")
+        GROUP BY d.CODIGOFACTURAFINCA, COALESCE(d.CODIGOTIPOPRODUCTO, 0)
+        ORDER BY d.CODIGOFACTURAFINCA, NOMBRE";
+    $filas = consulta_mapa_dsft($sql, "", array(), "conjunto_facturas_mapa_dsft (productos)");
+    if($filas === false)
+        {
+        $conjunto["ERROR"] = $fallo;
+        return $conjunto;
+        }
+    $productos = array();
+    for($i=1; $i<=count($filas); $i++)
+        $productos[(int)$filas[$i-1]["CODIGOFACTURAFINCA"]][] = $filas[$i-1];
+
+    // 10. Los invoices vivos de sus consolidados y, de cada uno, que facturas
+    //     de finca incluye: la misma comparacion de Consolidados ("esta en el
+    //     consolidado y no en el invoice").
+    $invoices         = array();
+    $invoices_factura = array();
+    $invoices_consolidado = array();
+    $lista_consolidados = lista_enteros_mapa_dsft(array_keys($consolidados));
+    if($lista_consolidados != "0")
+        {
+        $sql = "SELECT
+            fc.CODIGO AS CODIGO,
+            fc.CODIGOCONSOLIDADO AS CODIGOCONSOLIDADO,
+            fc.NUMEROINVOICE AS NUMEROINVOICE,
+            fc.FECHAINVOICE AS FECHAINVOICE,
+            fc.TOTALINVOICE AS TOTALINVOICE,
+            fc.NOMBREMARCACION AS NOMBREMARCACION
+            FROM factura_cliente fc
+            WHERE fc.ESTADO >= 0
+              AND fc.CODIGOCONSOLIDADO IN (".$lista_consolidados.")
+            ORDER BY fc.CODIGO";
+        $filas = consulta_mapa_dsft($sql, "", array(), "conjunto_facturas_mapa_dsft (invoices)");
+        if($filas === false)
+            {
+            $conjunto["ERROR"] = $fallo;
+            return $conjunto;
+            }
+        for($i=1; $i<=count($filas); $i++)
+            {
+            $codigo_invoice = (int)$filas[$i-1]["CODIGO"];
+            $invoices[$codigo_invoice] = $filas[$i-1];
+            $invoices_consolidado[(int)$filas[$i-1]["CODIGOCONSOLIDADO"]][] = $codigo_invoice;
+            $diferencias = diferencias_invoice_fincas_dsft($codigo_invoice);
+            if($diferencias["ERROR"] != "")
+                continue;
+            for($g=1; $g<=count($diferencias["GRUPOS"]); $g++)
+                {
+                $grupo = $diferencias["GRUPOS"][$g-1];
+                if($grupo["INVOICE"] === null || !isset($grupo["CODIGOS"]))
+                    continue;
+                for($k=1; $k<=count($grupo["CODIGOS"]); $k++)
+                    $invoices_factura[(int)$grupo["CODIGOS"][$k-1]][$codigo_invoice] = 1;
+                }
+            }
+        }
+
+    // Los pendientes de cada consolidado (los mismos de sus tarjetas).
+    $pendientes = array();
+    $codigos_consolidados = array_keys($consolidados);
+    for($i=1; $i<=count($codigos_consolidados); $i++)
+        {
+        $del_consolidado = pendientes_por_factura_dsft($codigos_consolidados[$i-1]);
+        if($del_consolidado === false)
+            continue;
+        $codigos_pendientes = array_keys($del_consolidado);
+        for($k=1; $k<=count($codigos_pendientes); $k++)
+            $pendientes[(int)$codigos_pendientes[$k-1]] = $del_consolidado[$codigos_pendientes[$k-1]];
+        }
+
+    // Armado: una pasada por las facturas.
+    $elementos = array();
+    $textos    = array();
+    $facturas  = array();
+    $total     = count($cuentas);
+    for($i=1; $i<=$total; $i++)
+        {
+        $cuenta = $cuentas[$i-1];
+        $codigo = (int)$cuenta["CODIGO"];
+        if(!isset($cabeceras[$codigo]))
+            continue;
+        $cabecera = $cabeceras[$codigo];
+        $no_volo  = ((int)$cuenta["CUENTA"]["NOVOLO"] == 1);
+        $falta    = array();
+        $relacion = array();
+        $codigo_consolidado = (int)$cabecera["CODIGOCONSOLIDADO"];
+        $codigo_marcacion   = $marca_factura[$codigo];
+
+        // Finca.
+        if((int)$cuenta["CODIGOFINCA"] > 0)
+            $relacion["FINCAS"][] = elemento_mapa_dsft($elementos, $textos, "FINCAS", "FINCA", $cuenta["CODIGOFINCA"],
+                (trim((string)$cuenta["FINCA"]) != "") ? $cuenta["FINCA"] : "(finca ".(int)$cuenta["CODIGOFINCA"].")");
+        else
+            {
+            $leida = clave_texto_mapa_dsft($cuenta["FINCA"]);
+            $relacion["FINCAS"][] = elemento_mapa_dsft($elementos, $textos, "FINCAS", "", 0, ($leida != "") ? trim((string)$cuenta["FINCA"]) : "(sin finca)",
+                "sin confirmar", 1, ($leida != "") ? $leida : "(SIN FINCA)");
+            }
+
+        // Marcacion, cliente y truck.
+        $marca = trim(utf8_valido_dsft((string)$cabecera["MARCA"]));
+        if($marca == "")
+            $relacion["MARCACIONES"][] = elemento_mapa_dsft($elementos, $textos, "MARCACIONES", "", 0, "SIN MARCACIÓN", "", 1);
+        else if($codigo_marcacion > 0)
+            $relacion["MARCACIONES"][] = elemento_mapa_dsft($elementos, $textos, "MARCACIONES", "MARCACION", $codigo_marcacion, $marcaciones[$codigo_marcacion]["NOMBRE"],
+                ((int)$marcaciones[$codigo_marcacion]["ESTADO"] == 0) ? "inactiva" : "");
+        else
+            $relacion["MARCACIONES"][] = elemento_mapa_dsft($elementos, $textos, "MARCACIONES", "", 0, $marca, "no está en el catálogo", 0, clave_texto_mapa_dsft($marca));
+        $codigo_cliente = ($codigo_marcacion > 0 && (int)$marcaciones[$codigo_marcacion]["CODIGOCLIENTE"] > 0) ? (int)$marcaciones[$codigo_marcacion]["CODIGOCLIENTE"] : (int)$cabecera["CLIENTECONSOLIDADO"];
+        $codigo_truck   = ($codigo_marcacion > 0 && (int)$marcaciones[$codigo_marcacion]["CODIGOTRUCK"] > 0) ? (int)$marcaciones[$codigo_marcacion]["CODIGOTRUCK"] : (int)$cabecera["TRUCKCONSOLIDADO"];
+        if(isset($clientes[$codigo_cliente]))
+            $relacion["CLIENTES"][] = elemento_mapa_dsft($elementos, $textos, "CLIENTES", "CLIENTE", $codigo_cliente, $clientes[$codigo_cliente]["NOMBRE"], ((int)$clientes[$codigo_cliente]["ESTADO"] == 0) ? "inactivo" : "");
+        if(isset($trucks[$codigo_truck]))
+            $relacion["TRUCKS"][] = elemento_mapa_dsft($elementos, $textos, "TRUCKS", "TRUCK", $codigo_truck, $trucks[$codigo_truck]["NOMBRE"], ((int)$trucks[$codigo_truck]["ESTADO"] == 0) ? "inactivo" : "");
+
+        // Guias: las confirmadas en sus cajas y la leida de la factura.
+        $cajas_por_guia = array();
+        $con_guia       = 0;
+        $de_la_factura  = isset($cajas_guia[$codigo]) ? $cajas_guia[$codigo] : array();
+        $codigos_de_la_factura = array_keys($de_la_factura);
+        for($k=1; $k<=count($codigos_de_la_factura); $k++)
+            {
+            $codigo_guia = (int)$codigos_de_la_factura[$k-1];
+            $con_guia   += (int)$de_la_factura[$codigo_guia];
+            if(!isset($guias[$codigo_guia]))
+                continue;
+            $clave = elemento_mapa_dsft($elementos, $textos, "GUIAS", "GUIA", $codigo_guia, $guias[$codigo_guia]["NUMEROGUIA"],
+                (fecha_puntos_dsft($guias[$codigo_guia]["FECHAVUELO"]) != "") ? "vuelo ".substr(fecha_puntos_dsft($guias[$codigo_guia]["FECHAVUELO"]), 0, 5) : "");
+            $elementos[$clave]["FECHA"] = fecha_puntos_dsft($guias[$codigo_guia]["FECHAVUELO"]);
+            $relacion["GUIAS"][]    = $clave;
+            $cajas_por_guia[$clave] = (int)$de_la_factura[$codigo_guia];
+            }
+        $numero_leido = sin_separadores_mapa_dsft($cabecera["GUIA"]);
+        if($numero_leido != "")
+            {
+            if(isset($guia_por_numero[$numero_leido]))
+                {
+                $codigo_guia = $guia_por_numero[$numero_leido];
+                $clave = elemento_mapa_dsft($elementos, $textos, "GUIAS", "GUIA", $codigo_guia, $guias[$codigo_guia]["NUMEROGUIA"],
+                    (fecha_puntos_dsft($guias[$codigo_guia]["FECHAVUELO"]) != "") ? "vuelo ".substr(fecha_puntos_dsft($guias[$codigo_guia]["FECHAVUELO"]), 0, 5) : "");
+                $elementos[$clave]["FECHA"] = fecha_puntos_dsft($guias[$codigo_guia]["FECHAVUELO"]);
+                if(!isset($cajas_por_guia[$clave]))
+                    {
+                    $relacion["GUIAS"][]    = $clave;
+                    $cajas_por_guia[$clave] = 0;
+                    }
+                }
+            else
+                {
+                $clave = elemento_mapa_dsft($elementos, $textos, "GUIAS", "", 0, trim((string)$cabecera["GUIA"]), "leída de la factura, sin registrar", 0, $numero_leido);
+                $relacion["GUIAS"][]    = $clave;
+                $cajas_por_guia[$clave] = 0;
+                }
+            }
+        if(!isset($relacion["GUIAS"]))
+            {
+            $relacion["GUIAS"][] = elemento_mapa_dsft($elementos, $textos, "GUIAS", "", 0, "SIN GUÍA", "", 1);
+            $falta[] = "GUIA";
+            }
+
+        // DAE (texto de la factura): su codigo en el mapa es el de la primera
+        // factura de este mapa que lo lleva.
+        $dae = sin_separadores_mapa_dsft($cabecera["DAE"]);
+        if($dae != "")
+            $relacion["DAE"][] = elemento_mapa_dsft($elementos, $textos, "DAE", "DAE", $codigo, trim((string)$cabecera["DAE"]), "", 0, $dae);
+
+        // Destino: el pais del consolidado (y su ciudad); sin el, el pais leido.
+        if(isset($paises[(int)$cabecera["PAISCONSOLIDADO"]]))
+            {
+            $ciudad = trim((string)$cabecera["DESTINO"]);
+            if($ciudad == "" && isset($clientes[(int)$cabecera["CLIENTECONSOLIDADO"]]))
+                $ciudad = trim((string)$clientes[(int)$cabecera["CLIENTECONSOLIDADO"]]["CIUDAD"]);
+            $relacion["DESTINOS"][] = elemento_mapa_dsft($elementos, $textos, "DESTINOS", "DESTINO", $cabecera["PAISCONSOLIDADO"], $paises[(int)$cabecera["PAISCONSOLIDADO"]]["NOMBRE"], $ciudad);
+            }
+        else if(clave_texto_mapa_dsft($cabecera["PAISDESTINO"]) != "")
+            $relacion["DESTINOS"][] = elemento_mapa_dsft($elementos, $textos, "DESTINOS", "", 0, trim((string)$cabecera["PAISDESTINO"]), "leído de la factura", 0, clave_texto_mapa_dsft($cabecera["PAISDESTINO"]));
+
+        // Productos.
+        $de_la_factura = isset($productos[$codigo]) ? $productos[$codigo] : array();
+        for($k=1; $k<=count($de_la_factura); $k++)
+            {
+            $producto = $de_la_factura[$k-1];
+            if((int)$producto["CODIGOTIPOPRODUCTO"] > 0)
+                $relacion["PRODUCTOS"][] = elemento_mapa_dsft($elementos, $textos, "PRODUCTOS", "PRODUCTO", $producto["CODIGOTIPOPRODUCTO"],
+                    (trim((string)$producto["NOMBRE"]) != "") ? $producto["NOMBRE"] : $producto["PRODUCTO"]);
+            else
+                $relacion["PRODUCTOS"][] = elemento_mapa_dsft($elementos, $textos, "PRODUCTOS", "", 0, "SIN PRODUCTO CONFIRMADO", "", 1);
+            }
+        if((int)$cuenta["CUENTA"]["LINEASSINTIPO"] > 0)
+            $falta[] = "PRODUCTO";
+
+        // Invoices que la incluyen (una factura NO VOLO no va en el invoice).
+        if(!$no_volo)
+            {
+            $suyos = isset($invoices_factura[$codigo]) ? array_keys($invoices_factura[$codigo]) : array();
+            for($k=1; $k<=count($suyos); $k++)
+                {
+                $invoice = $invoices[(int)$suyos[$k-1]];
+                $relacion["INVOICES"][] = elemento_mapa_dsft($elementos, $textos, "INVOICES", "INVOICE", $invoice["CODIGO"],
+                    (trim((string)$invoice["NUMEROINVOICE"]) != "") ? $invoice["NUMEROINVOICE"] : "(invoice sin número)",
+                    une_mapa_dsft(array(fecha_puntos_dsft($invoice["FECHAINVOICE"]), ($invoice["TOTALINVOICE"] === null) ? "" : monto_mapa_dsft($invoice["TOTALINVOICE"]))));
+                }
+            if(count($suyos) == 0)
+                {
+                $relacion["INVOICES"][] = elemento_mapa_dsft($elementos, $textos, "INVOICES", "", 0, "SIN INVOICE", "", 1);
+                $falta[] = "INVOICE";
+                }
+            }
+
+        // Balance: la etiqueta de Consolidados (EN BALANCE / con cambios).
+        if($cuenta["ENBALANCE"] === null)
+            {
+            $relacion["BALANCE"][] = elemento_mapa_dsft($elementos, $textos, "BALANCE", "", 0, "SIN TRANSMITIR", "", 1);
+            $falta[] = "BALANCE";
+            }
+        else if($cuenta["CAMBIOS"]["ALGUNO"])
+            {
+            $relacion["BALANCE"][] = elemento_mapa_dsft($elementos, $textos, "BALANCE", "", 2, "EN EL BALANCE, CON CAMBIOS", "", 1);
+            $falta[] = "CAMBIOS";
+            }
+        else
+            $relacion["BALANCE"][] = elemento_mapa_dsft($elementos, $textos, "BALANCE", "", 1, "EN EL BALANCE");
+
+        // Finca sin confirmar, marcacion y cajas sin entregar o sin guia: las
+        // letras de pendientes_por_factura_dsft (F, E y G). Una factura sin
+        // consolidado no tiene tarjeta: se mira lo mismo con sus cajas.
+        $cajas = (int)$cuenta["CUENTA"]["PIEZAS"];
+        $entregadas_factura = isset($entregadas[$codigo]) ? (int)$entregadas[$codigo] : 0;
+        if(isset($pendientes[$codigo]))
+            {
+            $letras = (string)$pendientes[$codigo]["PENDIENTES"];
+            if(strpos($letras, "F") !== false)
+                $falta[] = "FINCA";
+            if(strpos($letras, "E") !== false)
+                $falta[] = "ENTREGA";
+            if(strpos($letras, "G") !== false)
+                $falta[] = "CAJASGUIA";
+            }
+        else
+            {
+            if((int)$cuenta["SINFINCA"] == 1)
+                $falta[] = "FINCA";
+            if($cajas > $entregadas_factura)
+                $falta[] = "ENTREGA";
+            if($cajas > $con_guia)
+                $falta[] = "CAJASGUIA";
+            }
+        if($marca == "")
+            $falta[] = "MARCACION";
+        // Pedido #111: las facturas NO VOLO no generan avisos.
+        if($no_volo)
+            $falta = array();
+
+        $numero = trim((string)$cuenta["NUMERO"]);
+        $clave  = elemento_mapa_dsft($elementos, $textos, "FACTURAS", "FACTURA", $codigo, ($numero == "") ? "(sin número)" : $numero, $marca, (count($falta) > 0) ? 1 : 0);
+        $elementos[$clave]["GRIS"] = $no_volo ? 1 : 0;
+        $relacion["FACTURAS"][]    = $clave;
+        $facturas[] = array(
+            "CODIGO"      => $codigo,
+            "CLAVE"       => $clave,
+            "NUMERO"      => ($numero == "") ? "(sin número)" : $numero,
+            "FECHA"       => fecha_puntos_dsft($cuenta["FECHA"]),
+            "FINCA"       => utf8_valido_dsft(trim((string)$cuenta["FINCA"])),
+            "CODIGOFINCA" => (int)$cuenta["CODIGOFINCA"],
+            "MARCA"       => $marca,
+            "CONSOLIDADO" => $codigo_consolidado,
+            "NOVOLO"      => $no_volo ? 1 : 0,
+            "CAJAS"       => $cajas,
+            "FULLES"      => round((float)$cuenta["CUENTA"]["FULLES"], 3),
+            "TALLOS"      => (int)$cuenta["CUENTA"]["TALLOS"],
+            "VALOR"       => valor_factura_mapa_dsft($cuenta["CUENTA"]),
+            "ENTREGADAS"  => $entregadas_factura,
+            "CONGUIA"     => $con_guia,
+            "REL"         => $relacion,
+            "CAJASGUIA"   => $cajas_por_guia,
+            "FALTA"       => $falta,
+            "PENDIENTES"  => isset($pendientes[$codigo]) ? $pendientes[$codigo]["TITULO"] : "",
+            "CUENTA"      => $cuenta
+            );
+        }
+
+    // Los consolidados y los invoices, para los titulos y el mapa mental.
+    for($i=1; $i<=count($codigos_consolidados); $i++)
+        {
+        $fila   = $consolidados[$codigos_consolidados[$i-1]];
+        $nombre = isset($marcaciones[(int)$fila["MARCACIONCONSOLIDADO"]]) ? $marcaciones[(int)$fila["MARCACIONCONSOLIDADO"]]["NOMBRE"] : "";
+        $conjunto["CONSOLIDADOS"][(int)$fila["CODIGOCONSOLIDADO"]] = array(
+            "CODIGO"    => (int)$fila["CODIGOCONSOLIDADO"],
+            "FECHA"     => fecha_puntos_dsft($fila["FECHACONSOLIDADO"]),
+            "MARCACION" => utf8_valido_dsft(trim((string)$nombre)),
+            "INACTIVO"  => ((int)$fila["ESTADOCONSOLIDADO"] == 0) ? 1 : 0,
+            "INVOICES"  => isset($invoices_consolidado[(int)$fila["CODIGOCONSOLIDADO"]]) ? $invoices_consolidado[(int)$fila["CODIGOCONSOLIDADO"]] : array()
+            );
+        }
+    $codigos_invoices = array_keys($invoices);
+    for($i=1; $i<=count($codigos_invoices); $i++)
+        {
+        $invoice = $invoices[$codigos_invoices[$i-1]];
+        $conjunto["INVOICES"][(int)$invoice["CODIGO"]] = array(
+            "CODIGO" => (int)$invoice["CODIGO"],
+            "NUMERO" => utf8_valido_dsft(trim((string)$invoice["NUMEROINVOICE"])),
+            "FECHA"  => fecha_puntos_dsft($invoice["FECHAINVOICE"]),
+            "TOTAL"  => ($invoice["TOTALINVOICE"] === null) ? null : round((float)$invoice["TOTALINVOICE"], 2)
+            );
+        }
+    $conjunto["FACTURAS"]  = $facturas;
+    $conjunto["ELEMENTOS"] = $elementos;
+    return $conjunto;
+    }
+
+// Las facturas del conjunto como van al navegador (sin la cuenta completa).
+function facturas_navegador_mapa_dsft($facturas)
+    {
+    $salida = array();
+    $total  = count($facturas);
+    for($i=1; $i<=$total; $i++)
+        {
+        $factura = $facturas[$i-1];
+        unset($factura["CUENTA"]);
+        // Arreglos vacios como objetos: en JSON un array() vacio sale "[]".
+        if(count($factura["CAJASGUIA"]) == 0)
+            $factura["CAJASGUIA"] = new stdClass();
+        $salida[] = $factura;
+        }
+    return $salida;
+    }
+
+// Los codigos de las facturas vivas de un consolidado o de una guia (las que
+// tienen cajas confirmadas en ella o la traen leida en su cabecera). Devuelve
+// la lista (hasta $tope) o false.
+function codigos_facturas_mapa_dsft($tipo, $codigo, $numero_guia = "", $tope = 2000)
+    {
+    $codigo = (int)$codigo;
+    if($tipo == "CONSOLIDADO")
+        $filas = consulta_mapa_dsft("SELECT ff.CODIGO AS CODIGO FROM factura_finca ff
+            WHERE ff.CODIGOCONSOLIDADO = ? AND ff.ESTADO >= 0 ORDER BY ff.CODIGO LIMIT ".(int)$tope, "i", array($codigo), "codigos_facturas_mapa_dsft (consolidado)");
+    else
+        {
+        $numero = sin_separadores_mapa_dsft($numero_guia);
+        if($numero == "")
+            $numero = "(SIN NUMERO)";
+        $filas = consulta_mapa_dsft("SELECT ff.CODIGO AS CODIGO FROM factura_finca ff
+            WHERE ff.ESTADO >= 0
+              AND (ff.CODIGO IN (SELECT c.CODIGOFACTURAFINCA FROM caja_factura_finca c WHERE c.CODIGOGUIA = ?)
+                   OR ".sql_sin_separadores_mapa_dsft("UPPER(ff.GUIA)")." = ?)
+            ORDER BY ff.CODIGO LIMIT ".(int)$tope, "is", array($codigo, $numero), "codigos_facturas_mapa_dsft (guia)");
+        }
+    if($filas === false)
+        return false;
+    $codigos = array();
+    for($i=1; $i<=count($filas); $i++)
+        $codigos[] = (int)$filas[$i-1]["CODIGO"];
+    return $codigos;
+    }
+
+// La cabecera de un consolidado para el mapa (null si no existe o fue
+// eliminado; false si falla la consulta).
+function consolidado_mapa_dsft($codigo)
+    {
+    $filas = consulta_mapa_dsft("SELECT
+        c.CODIGO AS CODIGO,
+        c.FECHACONSOLIDADO AS FECHACONSOLIDADO,
+        c.ESTADO AS ESTADO,
+        COALESCE(c.CODIGOMARCACION, 0) AS CODIGOMARCACION,
+        COALESCE(c.CODIGOCLIENTE, 0) AS CODIGOCLIENTE,
+        COALESCE(c.CODIGOTRUCK, 0) AS CODIGOTRUCK,
+        COALESCE(c.CODIGOPAIS, 0) AS CODIGOPAIS,
+        c.DESTINO AS DESTINO,
+        m.NOMBREMARCACION AS NOMBREMARCACION,
+        cl.NOMBRECLIENTE AS NOMBRECLIENTE,
+        t.NOMBRETRUCK AS NOMBRETRUCK,
+        pa.nombre_pais AS NOMBREPAIS
+        FROM consolidado c
+        LEFT JOIN marcacion m ON m.CODIGO = c.CODIGOMARCACION
+        LEFT JOIN cliente cl ON cl.CODIGO = c.CODIGOCLIENTE
+        LEFT JOIN truck t ON t.CODIGO = c.CODIGOTRUCK
+        LEFT JOIN pais pa ON pa.codigo_pais = c.CODIGOPAIS
+        WHERE c.CODIGO = ?
+          AND c.ESTADO >= 0", "i", array((int)$codigo), "consolidado_mapa_dsft");
+    if($filas === false)
+        return false;
+    return (count($filas) == 0) ? null : $filas[0];
+    }
+
+// La cabecera de una guia (null si no existe; false si falla).
+function guia_mapa_dsft($codigo)
+    {
+    $filas = consulta_mapa_dsft("SELECT
+        g.CODIGO AS CODIGO,
+        g.NUMEROGUIA AS NUMEROGUIA,
+        g.FECHAVUELO AS FECHAVUELO,
+        g.ESTADO AS ESTADO
+        FROM guia g
+        WHERE g.CODIGO = ?
+          AND g.ESTADO >= 0", "i", array((int)$codigo), "guia_mapa_dsft");
+    if($filas === false)
+        return false;
+    return (count($filas) == 0) ? null : $filas[0];
+    }
+
+// La respuesta de "no existe": un mensaje claro, sin error.
+function no_existe_mapa_dsft($tipo, $codigo, $mensaje)
+    {
+    return array("EXISTE" => 0, "TIPO" => $tipo, "CODIGO" => (int)$codigo, "MENSAJE" => $mensaje);
+    }
+
+// El mapa en columnas de un consolidado o de una guia: sus facturas con todo
+// lo que conectan. El navegador arma las columnas, las lineas y los totales.
+function columnas_mapa_dsft($tipo, $codigo, $permisos)
+    {
+    $codigo = (int)$codigo;
+    $numero_guia = "";
+    if($tipo == "CONSOLIDADO")
+        {
+        $cabecera = consolidado_mapa_dsft($codigo);
+        if($cabecera === false)
+            return array("ERROR" => "No se pudo cargar el mapa");
+        if($cabecera === null)
+            return no_existe_mapa_dsft($tipo, $codigo, "El consolidado ".$codigo." no existe o fue eliminado.");
+        $titulo    = "MAPA DEL CONSOLIDADO";
+        $subtitulo = une_mapa_dsft(array($codigo, fecha_puntos_dsft($cabecera["FECHACONSOLIDADO"]), $cabecera["NOMBREMARCACION"]));
+        $abrir     = array("TEXTO" => "ABRIR EL CONSOLIDADO", "URL" => "consola_consolidado.php?codigo=".$codigo);
+        $etiqueta  = ((int)$cabecera["ESTADO"] == 0) ? "INACTIVO" : "";
+        }
+    else
+        {
+        $cabecera = guia_mapa_dsft($codigo);
+        if($cabecera === false)
+            return array("ERROR" => "No se pudo cargar el mapa");
+        if($cabecera === null)
+            return no_existe_mapa_dsft($tipo, $codigo, "La guía ".$codigo." no existe o fue eliminada.");
+        $numero_guia = (string)$cabecera["NUMEROGUIA"];
+        $vuelo       = fecha_puntos_dsft($cabecera["FECHAVUELO"]);
+        $titulo      = "MAPA DE LA GUÍA";
+        $subtitulo   = une_mapa_dsft(array($numero_guia, ($vuelo != "") ? "vuelo ".$vuelo : ""));
+        $abrir       = array("TEXTO" => "", "URL" => "");
+        $etiqueta    = "";
+        }
+    $codigos = codigos_facturas_mapa_dsft($tipo, $codigo, $numero_guia);
+    if($codigos === false)
+        return array("ERROR" => "No se pudo cargar el mapa");
+    $conjunto = conjunto_facturas_mapa_dsft($codigos);
+    if($conjunto["ERROR"] != "")
+        return array("ERROR" => $conjunto["ERROR"]);
+    if($tipo == "GUIA" && count($conjunto["CONSOLIDADOS"]) == 1)
+        {
+        $del_mapa = array_keys($conjunto["CONSOLIDADOS"]);
+        $abrir    = array("TEXTO" => "ABRIR EL CONSOLIDADO ".(int)$del_mapa[0], "URL" => "consola_consolidado.php?codigo=".(int)$del_mapa[0]);
+        }
+    if(!$permisos["CONSOLIDADO"])
+        $abrir = array("TEXTO" => "", "URL" => "");
+    return array(
+        "EXISTE"    => 1,
+        "VISTA"     => "COLUMNAS",
+        "TIPO"      => $tipo,
+        "CODIGO"    => $codigo,
+        "TITULO"    => $titulo,
+        "SUBTITULO" => utf8_valido_dsft($subtitulo),
+        "ETIQUETA"  => $etiqueta,
+        "ABRIR"     => $abrir,
+        "FACTURAS"  => facturas_navegador_mapa_dsft($conjunto["FACTURAS"]),
+        "ELEMENTOS" => (count($conjunto["ELEMENTOS"]) == 0) ? new stdClass() : $conjunto["ELEMENTOS"],
+        "TIPOS"     => tipos_visibles_mapa_dsft($permisos)
+        );
+    }
+
+// Los tipos que la persona puede abrir como mapa mental (tipo => 1).
+function tipos_visibles_mapa_dsft($permisos)
+    {
+    $visibles = array();
+    $claves   = array_keys(tipos_mapa_dsft());
+    for($i=1; $i<=count($claves); $i++)
+        {
+        if($permisos[$claves[$i-1]])
+            $visibles[$claves[$i-1]] = 1;
+        }
+    return (count($visibles) == 0) ? new stdClass() : $visibles;
+    }
+
+// ----- Mapa mental: ramas y puntas -----
+
+// Una punta de una rama. $tipo: el tipo de mapa que abre su nombre ("" si no
+// es un elemento con mapa). Textos planos: los escapa quien los pinta.
+function punta_mapa_dsft($tipo, $codigo, $nombre, $detalle, $naranja = 0, $linea = 0, $url = "")
+    {
+    return array(
+        "TIPO"        => (string)$tipo,
+        "CODIGO"      => (int)$codigo,
+        "LINEA"       => (int)$linea,
+        "NOMBRE"      => utf8_valido_dsft(trim((string)$nombre)),
+        "DETALLE"     => utf8_valido_dsft(trim((string)$detalle)),
+        "NARANJA"     => (int)$naranja,
+        "GRIS"        => 0,
+        "URL"         => (string)$url,
+        "TITULO"      => "",
+        "CONSOLIDADO" => 0,
+        "ESTADO"      => 0
+        );
+    }
+
+// Una rama: $lado I (de donde viene) o D (a donde va); $color R o T. PUNTAS
+// lleva todas; recorta_ramas_mapa_dsft deja las que se muestran.
+function rama_mental_mapa_dsft($clave, $singular, $plural, $lado, $color, $puntas, $cantidad = -1)
+    {
+    $total = count($puntas);
+    if((int)$cantidad < 0)
+        $cantidad = $total;
+    return array(
+        "CLAVE"   => $clave,
+        "TITULO"  => ((int)$cantidad > 1) ? $plural." · ".(int)$cantidad : $singular,
+        "LADO"    => $lado,
+        "COLOR"   => $color,
+        "NARANJA" => 0,
+        "TOTAL"   => $total,
+        "TOPE"    => 0,
+        "PUNTAS"  => $puntas
+        );
+    }
+
+// El texto de lo que le falta a una factura (los codigos de FALTA).
+function textos_falta_mapa_dsft()
+    {
+    return array(
+        "INVOICE"   => "Todavía no está en ningún invoice",
+        "BALANCE"   => "Sin transmitir al balance",
+        "CAMBIOS"   => "En el balance, con cambios",
+        "GUIA"      => "Sin guía",
+        "FINCA"     => "Sin finca confirmada",
+        "PRODUCTO"  => "Sin producto confirmado",
+        "MARCACION" => "Sin marcación",
+        "ENTREGA"   => "Cajas sin entregar",
+        "CAJASGUIA" => "Cajas sin guía confirmada"
+        );
+    }
+
+function titulo_falta_mapa_dsft($falta)
+    {
+    $textos = textos_falta_mapa_dsft();
+    $partes = array();
+    for($i=1; $i<=count($falta); $i++)
+        {
+        if(isset($textos[$falta[$i-1]]))
+            $partes[] = $textos[$falta[$i-1]];
+        }
+    return implode(" · ", $partes);
+    }
+
+// La pantalla de un elemento ("" si no tiene pantalla propia o la persona no
+// tiene su permiso).
+function url_pantalla_mapa_dsft($tipo, $codigo, $permisos, $codigo_consolidado = 0)
+    {
+    $codigo = (int)$codigo;
+    if($codigo <= 0 || !isset($permisos[$tipo]) || !$permisos[$tipo])
+        return "";
+    if($tipo == "CONSOLIDADO")
+        return "consola_consolidado.php?codigo=".$codigo;
+    if($tipo == "FACTURA")
+        return ((int)$codigo_consolidado > 0) ? "consola_consolidado.php?codigo=".(int)$codigo_consolidado."&factura=".$codigo : "";
+    if($tipo == "INVOICE")
+        return "consola_factura_cliente.php?codigo=".$codigo;
+    if($tipo == "CLIENTE")
+        return "consola_clientes_dsft.php?codigo=".$codigo;
+    if($tipo == "MARCACION")
+        return "consola_marcaciones.php?codigo=".$codigo;
+    if($tipo == "TRUCK")
+        return "consola_trucks.php?codigo=".$codigo;
+    if($tipo == "FINCA")
+        return "consola_proveedores_dsft.php?codigo=".$codigo;
+    return "";
+    }
+
+// El saldo de una cuenta del balance (la misma suma de Balances: cargos menos
+// abonos de los movimientos vigentes). null si falla.
+function saldo_cuenta_mapa_dsft($tipo_cuenta, $codigo_cuenta)
+    {
+    $filas = consulta_mapa_dsft("SELECT
+        COALESCE(SUM(mb.CARGO), 0) - COALESCE(SUM(mb.ABONO), 0) AS SALDO
+        FROM movimiento_balance mb
+        WHERE mb.ESTADO = 1
+          AND mb.TIPOCUENTA = ?
+          AND mb.CODIGOCUENTA = ?", "si", array((string)$tipo_cuenta, (int)$codigo_cuenta), "saldo_cuenta_mapa_dsft");
+    if($filas === false || count($filas) == 0)
+        return null;
+    return round((float)$filas[0]["SALDO"], 2);
+    }
+
+// La punta BALANCE de una cuenta (finca o cliente): su saldo dicho en claro,
+// con el enlace a Balances. null si la persona no entra a Balances.
+function punta_saldo_mapa_dsft($tipo_cuenta, $codigo_cuenta, $permisos)
+    {
+    if(!$permisos["BALANCE"])
+        return null;
+    $saldo = saldo_cuenta_mapa_dsft($tipo_cuenta, $codigo_cuenta);
+    if($saldo === null)
+        return null;
+    return punta_mapa_dsft("", 0, ucfirst(texto_saldo_mapa_dsft($tipo_cuenta, $saldo)), ($tipo_cuenta == "FINCA") ? "Saldo en el balance de fincas" : "Saldo en el balance de clientes",
+        0, 0, url_balance_cuenta_dsft(($tipo_cuenta == "FINCA") ? "FINCAS" : "CLIENTES", $codigo_cuenta));
+    }
+
+// Totales de una lista de facturas del conjunto (sin las NO VOLO).
+function totales_facturas_mapa_dsft($facturas)
+    {
+    $totales = array("FACTURAS" => 0, "CAJAS" => 0, "FULLES" => 0, "TALLOS" => 0, "VALOR" => 0, "FALTA" => 0, "NOVOLO" => 0);
+    for($i=1; $i<=count($facturas); $i++)
+        {
+        $factura = $facturas[$i-1];
+        $totales["FALTA"] += count($factura["FALTA"]);
+        if((int)$factura["NOVOLO"] == 1)
+            {
+            $totales["NOVOLO"]++;
+            continue;
+            }
+        $totales["FACTURAS"]++;
+        $totales["CAJAS"]  += (int)$factura["CAJAS"];
+        $totales["FULLES"] += (float)$factura["FULLES"];
+        $totales["TALLOS"] += (int)$factura["TALLOS"];
+        $totales["VALOR"]  += (float)$factura["VALOR"];
+        }
+    $totales["VALOR"] = round($totales["VALOR"], 2);
+    return $totales;
+    }
+
+// "7 facturas, 52 cajas, 26700 tallos, $9057.50" (unidos con punto medio).
+function texto_totales_mapa_dsft($totales, $con_fulles = false)
+    {
+    return une_mapa_dsft(array(
+        plural_mapa_dsft($totales["FACTURAS"], "factura", "facturas"),
+        plural_mapa_dsft($totales["CAJAS"], "caja", "cajas"),
+        $con_fulles ? numero_dsft($totales["FULLES"], 2)." fulles" : "",
+        plural_mapa_dsft($totales["TALLOS"], "tallo", "tallos"),
+        monto_mapa_dsft($totales["VALOR"])
+        ));
+    }
+
+// Las puntas de una columna de un conjunto de facturas: un elemento por punta,
+// con cuantas facturas, cajas y valor junta (sin las NO VOLO), de mayor a menor.
+function puntas_columna_mapa_dsft($conjunto, $columna)
+    {
+    $suma  = array();
+    $orden = array();
+    for($i=1; $i<=count($conjunto["FACTURAS"]); $i++)
+        {
+        $factura = $conjunto["FACTURAS"][$i-1];
+        $claves  = isset($factura["REL"][$columna]) ? $factura["REL"][$columna] : array();
+        for($k=1; $k<=count($claves); $k++)
+            {
+            $clave = $claves[$k-1];
+            if(!isset($suma[$clave]))
+                {
+                $suma[$clave] = array("FACTURAS" => 0, "CAJAS" => 0, "VALOR" => 0);
+                $orden[]      = $clave;
+                }
+            if((int)$factura["NOVOLO"] == 1)
+                continue;
+            $suma[$clave]["FACTURAS"]++;
+            $suma[$clave]["CAJAS"] += (int)$factura["CAJAS"];
+            $suma[$clave]["VALOR"] += (float)$factura["VALOR"];
+            }
+        }
+    $puntas  = array();
+    $valores = array();
+    for($i=1; $i<=count($orden); $i++)
+        {
+        $elemento = $conjunto["ELEMENTOS"][$orden[$i-1]];
+        $detalle  = une_mapa_dsft(array(
+            plural_mapa_dsft($suma[$orden[$i-1]]["FACTURAS"], "factura", "facturas"),
+            plural_mapa_dsft($suma[$orden[$i-1]]["CAJAS"], "caja", "cajas"),
+            monto_mapa_dsft($suma[$orden[$i-1]]["VALOR"]),
+            $elemento["SUFIJO"]
+            ));
+        $punta = punta_mapa_dsft($elemento["TIPO"], $elemento["CODIGO"], $elemento["NOMBRE"], $detalle, $elemento["NARANJA"]);
+        $punta["ESTADO"] = 1;
+        $puntas[]  = $punta;
+        $valores[] = -1 * $suma[$orden[$i-1]]["VALOR"];
+        }
+    array_multisort($valores, SORT_ASC, SORT_NUMERIC, $puntas);
+    return $puntas;
+    }
+
+// Las facturas de un conjunto como puntas (la mas grande primero), en naranja
+// las que tienen algo pendiente y en gris las NO VOLO.
+function puntas_facturas_conjunto_mapa_dsft($conjunto)
+    {
+    $puntas  = array();
+    $valores = array();
+    for($i=1; $i<=count($conjunto["FACTURAS"]); $i++)
+        {
+        $factura = $conjunto["FACTURAS"][$i-1];
+        $detalle = une_mapa_dsft(array($factura["FINCA"], plural_mapa_dsft($factura["CAJAS"], "caja", "cajas"), monto_mapa_dsft($factura["VALOR"]), ((int)$factura["NOVOLO"] == 1) ? "NO VOLÓ" : ""));
+        $punta   = punta_mapa_dsft("FACTURA", $factura["CODIGO"], $factura["NUMERO"], $detalle, (count($factura["FALTA"]) > 0) ? 1 : 0);
+        $punta["GRIS"]        = (int)$factura["NOVOLO"];
+        $punta["TITULO"]      = titulo_falta_mapa_dsft($factura["FALTA"]);
+        $punta["CONSOLIDADO"] = (int)$factura["CONSOLIDADO"];
+        $punta["ESTADO"]      = 1;
+        $puntas[]  = $punta;
+        $valores[] = -1 * (float)$factura["VALOR"];
+        }
+    array_multisort($valores, SORT_ASC, SORT_NUMERIC, $puntas);
+    return $puntas;
+    }
+
+// La punta del balance de un conjunto de facturas: cuantas estan transmitidas.
+function punta_balance_conjunto_mapa_dsft($conjunto)
+    {
+    $total        = 0;
+    $transmitidas = 0;
+    $con_cambios  = 0;
+    for($i=1; $i<=count($conjunto["FACTURAS"]); $i++)
+        {
+        $factura = $conjunto["FACTURAS"][$i-1];
+        if((int)$factura["NOVOLO"] == 1)
+            continue;
+        $total++;
+        if($factura["CUENTA"]["ENBALANCE"] !== null)
+            $transmitidas++;
+        if(in_array("CAMBIOS", $factura["FALTA"]))
+            $con_cambios++;
+        }
+    if($total == 0)
+        return punta_mapa_dsft("", 0, "Sin facturas que transmitir", "");
+    $falta   = ($transmitidas < $total || $con_cambios > 0);
+    $nombre  = ($transmitidas == $total) ? (($con_cambios > 0) ? "En el balance, con cambios" : "En el balance") : (($transmitidas == 0) ? "Sin transmitir al balance" : "Transmitido en parte");
+    $detalle = une_mapa_dsft(array($transmitidas." de ".plural_mapa_dsft($total, "factura transmitida", "facturas transmitidas"), ($con_cambios > 0) ? $con_cambios." con cambios" : ""));
+    return punta_mapa_dsft("", 0, $nombre, $detalle, $falta ? 1 : 0);
+    }
+
+// El titulo de un consolidado: codigo, fecha y marcacion.
+function titulo_consolidado_mapa_dsft($codigo, $fecha, $marcacion)
+    {
+    return une_mapa_dsft(array((int)$codigo, fecha_puntos_dsft($fecha), $marcacion));
+    }
+
+// Desde que fecha cuenta la historia de un centro (hoy calculado en PHP, que
+// esta en la hora de Ecuador). $dias 0 = todo.
+function desde_historia_mapa_dsft($dias)
+    {
+    $dias = (int)$dias;
+    if($dias <= 0)
+        return "1000-01-01";
+    return date("Y-m-d", strtotime("-".$dias." days"));
+    }
+
+function texto_rango_mapa_dsft($dias)
+    {
+    return ((int)$dias <= 0) ? "en todo el historial" : "en los últimos ".(int)$dias." días";
+    }
+
+// Dias validos del selector de rango (por defecto 90).
+function dias_validos_mapa_dsft($dias)
+    {
+    $dias = (int)$dias;
+    if($dias == 0 || $dias == 30 || $dias == 90 || $dias == 180 || $dias == 365)
+        return $dias;
+    return 90;
+    }
+
+// Las facturas de finca de un centro con historia: una fila por factura viva
+// desde $desde (la fecha es la de su consolidado o, si no tiene, la de su
+// registro), de la mas reciente a la mas antigua. $union y $condicion dicen
+// de quien son; sus valores van en ese orden. Devuelve filas o false.
+function facturas_historia_mapa_dsft($union, $tipos_union, $valores_union, $condicion, $tipos_condicion, $valores_condicion, $desde, $columnas = "", $tope = 3000)
+    {
+    $fecha = "COALESCE(c.FECHACONSOLIDADO, DATE(ff.FECHAREGISTRO), '1000-01-02')";
+    $sql = "SELECT
+        ff.CODIGO AS CODIGO,
+        ff.NUMEROFACTURA AS NUMERO,
+        ff.FINCA AS FINCA,
+        COALESCE(ff.CODIGOFINCA, 0) AS CODIGOFINCA,
+        p.nombre_proveedor AS NOMBREFINCA,
+        ff.CLIENTEMARCACION AS MARCA,
+        ff.TOTAL AS TOTAL,
+        ".sql_columna_no_volo_dsft("ff")." AS NOVOLO,
+        COALESCE(c.CODIGO, 0) AS CODIGOCONSOLIDADO,
+        c.FECHACONSOLIDADO AS FECHACONSOLIDADO,
+        mc.NOMBREMARCACION AS MARCACIONCONSOLIDADO,
+        ".$columnas."
+        ".$fecha." AS FECHA
+        FROM factura_finca ff
+        LEFT JOIN consolidado c ON c.CODIGO = ff.CODIGOCONSOLIDADO AND c.ESTADO >= 0
+        LEFT JOIN marcacion mc ON mc.CODIGO = c.CODIGOMARCACION
+        LEFT JOIN proveedor p ON p.codigo_proveedor = ff.CODIGOFINCA
+        ".$union."
+        WHERE ff.ESTADO >= 0
+          AND ".$fecha." >= ?
+          AND (".$condicion.")
+        ORDER BY FECHA DESC, ff.CODIGO DESC
+        LIMIT ".((int)$tope + 1);
+    $valores = array_merge($valores_union, array((string)$desde), $valores_condicion);
+    return consulta_mapa_dsft($sql, $tipos_union."s".$tipos_condicion, $valores, "facturas_historia_mapa_dsft");
+    }
+
+// Puntas de las facturas de una historia. $con_finca: pone la finca en el
+// detalle (no hace falta si el centro es la finca).
+function puntas_facturas_historia_mapa_dsft($filas, $con_finca, $con_tallos = false)
+    {
+    $puntas = array();
+    for($i=1; $i<=count($filas); $i++)
+        {
+        $fila   = $filas[$i-1];
+        $numero = trim((string)$fila["NUMERO"]);
+        $finca  = (trim((string)$fila["NOMBREFINCA"]) != "") ? $fila["NOMBREFINCA"] : $fila["FINCA"];
+        $monto  = ($fila["TOTAL"] === null) ? "" : monto_mapa_dsft($fila["TOTAL"]);
+        if($con_tallos)
+            $monto = une_mapa_dsft(array(plural_mapa_dsft($fila["TALLOS"], "tallo", "tallos"), monto_mapa_dsft($fila["VALOR"])));
+        $detalle = une_mapa_dsft(array(
+            fecha_puntos_dsft($fila["FECHA"]),
+            $con_finca ? $finca : "",
+            $monto,
+            ((int)$fila["CODIGOCONSOLIDADO"] > 0) ? "consolidado ".(int)$fila["CODIGOCONSOLIDADO"] : "sin consolidado",
+            ((int)$fila["NOVOLO"] == 1) ? "NO VOLÓ" : ""
+            ));
+        $punta = punta_mapa_dsft("FACTURA", $fila["CODIGO"], ($numero == "") ? "(sin número)" : $numero, $detalle);
+        $punta["GRIS"]        = (int)$fila["NOVOLO"];
+        $punta["CONSOLIDADO"] = (int)$fila["CODIGOCONSOLIDADO"];
+        $puntas[] = $punta;
+        }
+    return $puntas;
+    }
+
+// Agrupa las filas de una historia por una clave y devuelve, por grupo, la
+// primera fila, cuantas facturas y cuanto suman (sin las NO VOLO en la suma).
+function grupos_historia_mapa_dsft($filas, $campo, $como_texto = false)
+    {
+    $grupos = array();
+    $orden  = array();
+    for($i=1; $i<=count($filas); $i++)
+        {
+        $fila  = $filas[$i-1];
+        $clave = $como_texto ? clave_texto_mapa_dsft($fila[$campo]) : (string)(int)$fila[$campo];
+        if(!isset($grupos[$clave]))
+            {
+            $grupos[$clave] = array("CLAVE" => $clave, "FILA" => $fila, "FACTURAS" => 0, "VALOR" => 0);
+            $orden[]        = $clave;
+            }
+        $grupos[$clave]["FACTURAS"]++;
+        if((int)$fila["NOVOLO"] == 0)
+            $grupos[$clave]["VALOR"] += isset($fila["VALOR"]) ? (float)$fila["VALOR"] : (float)$fila["TOTAL"];
+        }
+    $lista = array();
+    for($i=1; $i<=count($orden); $i++)
+        $lista[] = $grupos[$orden[$i-1]];
+    return $lista;
+    }
+
+// Los consolidados de una historia de facturas (del mas reciente al mas antiguo).
+function puntas_consolidados_historia_mapa_dsft($filas)
+    {
+    $grupos = grupos_historia_mapa_dsft($filas, "CODIGOCONSOLIDADO");
+    $puntas = array();
+    for($i=1; $i<=count($grupos); $i++)
+        {
+        $fila = $grupos[$i-1]["FILA"];
+        if((int)$fila["CODIGOCONSOLIDADO"] <= 0)
+            continue;
+        $puntas[] = punta_mapa_dsft("CONSOLIDADO", $fila["CODIGOCONSOLIDADO"], titulo_consolidado_mapa_dsft($fila["CODIGOCONSOLIDADO"], $fila["FECHACONSOLIDADO"], $fila["MARCACIONCONSOLIDADO"]),
+            une_mapa_dsft(array(plural_mapa_dsft($grupos[$i-1]["FACTURAS"], "factura", "facturas"), monto_mapa_dsft($grupos[$i-1]["VALOR"]))));
+        }
+    return $puntas;
+    }
+
+// Las fincas de una historia de facturas (la de mas facturas primero).
+function puntas_fincas_historia_mapa_dsft($filas)
+    {
+    $grupos   = grupos_historia_mapa_dsft($filas, "CODIGOFINCA");
+    $puntas   = array();
+    $cuantas  = array();
+    for($i=1; $i<=count($grupos); $i++)
+        {
+        $fila    = $grupos[$i-1]["FILA"];
+        $detalle = une_mapa_dsft(array(plural_mapa_dsft($grupos[$i-1]["FACTURAS"], "factura", "facturas"), monto_mapa_dsft($grupos[$i-1]["VALOR"])));
+        if((int)$fila["CODIGOFINCA"] > 0)
+            $puntas[] = punta_mapa_dsft("FINCA", $fila["CODIGOFINCA"], (trim((string)$fila["NOMBREFINCA"]) != "") ? $fila["NOMBREFINCA"] : $fila["FINCA"], $detalle);
+        else
+            $puntas[] = punta_mapa_dsft("", 0, "Sin finca confirmada", $detalle, 1);
+        $cuantas[] = -1 * $grupos[$i-1]["FACTURAS"];
+        }
+    array_multisort($cuantas, SORT_ASC, SORT_NUMERIC, $puntas);
+    return $puntas;
+    }
+
+// Las marcas (texto leido) de una historia de facturas, cruzadas por nombre
+// con el catalogo de marcaciones (una consulta).
+function puntas_marcas_historia_mapa_dsft($filas)
+    {
+    $grupos = grupos_historia_mapa_dsft($filas, "MARCA", true);
+    if(count($grupos) == 0)
+        return array();
+    $catalogo = consulta_mapa_dsft("SELECT m.CODIGO AS CODIGO, m.NOMBREMARCACION AS NOMBRE FROM marcacion m WHERE m.ESTADO >= 0 ORDER BY m.ESTADO DESC, m.CODIGO", "", array(), "puntas_marcas_historia_mapa_dsft");
+    $por_nombre = array();
+    if($catalogo !== false)
+        {
+        for($i=1; $i<=count($catalogo); $i++)
+            {
+            $nombre = clave_texto_mapa_dsft($catalogo[$i-1]["NOMBRE"]);
+            if($nombre != "" && !isset($por_nombre[$nombre]))
+                $por_nombre[$nombre] = $catalogo[$i-1];
+            }
+        }
+    $puntas  = array();
+    $cuantas = array();
+    for($i=1; $i<=count($grupos); $i++)
+        {
+        $clave   = $grupos[$i-1]["CLAVE"];
+        $detalle = une_mapa_dsft(array(plural_mapa_dsft($grupos[$i-1]["FACTURAS"], "factura", "facturas"), monto_mapa_dsft($grupos[$i-1]["VALOR"])));
+        if($clave == "")
+            $puntas[] = punta_mapa_dsft("", 0, "Sin marcación", $detalle, 1);
+        else if(isset($por_nombre[$clave]))
+            $puntas[] = punta_mapa_dsft("MARCACION", $por_nombre[$clave]["CODIGO"], $por_nombre[$clave]["NOMBRE"], $detalle);
+        else
+            $puntas[] = punta_mapa_dsft("", 0, trim((string)$grupos[$i-1]["FILA"]["MARCA"]), une_mapa_dsft(array($detalle, "no está en el catálogo")));
+        $cuantas[] = -1 * $grupos[$i-1]["FACTURAS"];
+        }
+    array_multisort($cuantas, SORT_ASC, SORT_NUMERIC, $puntas);
+    return $puntas;
+    }
+
+// Los consolidados de un cliente, una marcacion, un truck o un destino desde
+// $desde, con cuantas facturas vivas tienen y cuanto suman. Filas o false.
+function consolidados_historia_mapa_dsft($condicion, $tipos, $valores, $desde, $tope = 3000)
+    {
+    $sql = "SELECT
+        c.CODIGO AS CODIGO,
+        c.FECHACONSOLIDADO AS FECHACONSOLIDADO,
+        c.ESTADO AS ESTADO,
+        COALESCE(c.CODIGOCLIENTE, 0) AS CODIGOCLIENTE,
+        COALESCE(c.CODIGOTRUCK, 0) AS CODIGOTRUCK,
+        m.NOMBREMARCACION AS NOMBREMARCACION,
+        cl.NOMBRECLIENTE AS NOMBRECLIENTE,
+        t.NOMBRETRUCK AS NOMBRETRUCK,
+        COALESCE(f.FACTURAS, 0) AS FACTURAS,
+        COALESCE(f.TOTAL, 0) AS TOTAL
+        FROM consolidado c
+        LEFT JOIN marcacion m ON m.CODIGO = c.CODIGOMARCACION
+        LEFT JOIN cliente cl ON cl.CODIGO = c.CODIGOCLIENTE
+        LEFT JOIN truck t ON t.CODIGO = c.CODIGOTRUCK
+        LEFT JOIN (SELECT
+                       ff.CODIGOCONSOLIDADO AS CODIGOCONSOLIDADO,
+                       COUNT(*) AS FACTURAS,
+                       SUM(CASE WHEN ".sql_columna_no_volo_dsft("ff")." = 1 THEN 0 ELSE COALESCE(ff.TOTAL, 0) END) AS TOTAL
+                   FROM factura_finca ff
+                   WHERE ff.ESTADO >= 0
+                     AND ff.CODIGOCONSOLIDADO > 0
+                   GROUP BY ff.CODIGOCONSOLIDADO) f ON f.CODIGOCONSOLIDADO = c.CODIGO
+        WHERE c.ESTADO >= 0
+          AND c.FECHACONSOLIDADO >= ?
+          AND (".$condicion.")
+        ORDER BY c.FECHACONSOLIDADO DESC, c.CODIGO DESC
+        LIMIT ".((int)$tope + 1);
+    return consulta_mapa_dsft($sql, "s".$tipos, array_merge(array((string)$desde), $valores), "consolidados_historia_mapa_dsft");
+    }
+
+function puntas_consolidados_mapa_dsft($filas)
+    {
+    $puntas = array();
+    for($i=1; $i<=count($filas); $i++)
+        {
+        $fila  = $filas[$i-1];
+        $punta = punta_mapa_dsft("CONSOLIDADO", $fila["CODIGO"], titulo_consolidado_mapa_dsft($fila["CODIGO"], $fila["FECHACONSOLIDADO"], $fila["NOMBREMARCACION"]),
+            une_mapa_dsft(array(plural_mapa_dsft($fila["FACTURAS"], "factura", "facturas"), monto_mapa_dsft($fila["TOTAL"]), ((int)$fila["ESTADO"] == 0) ? "INACTIVO" : "")));
+        $punta["GRIS"] = ((int)$fila["ESTADO"] == 0) ? 1 : 0;
+        $puntas[] = $punta;
+        }
+    return $puntas;
+    }
+
+// Los invoices del cliente de una condicion sobre factura_cliente (fc) y su
+// consolidado (c), desde $desde.
+function puntas_invoices_historia_mapa_dsft($condicion, $tipos, $valores, $desde, $tope = 3000)
+    {
+    $sql = "SELECT
+        fc.CODIGO AS CODIGO,
+        fc.NUMEROINVOICE AS NUMEROINVOICE,
+        fc.FECHAINVOICE AS FECHAINVOICE,
+        fc.TOTALINVOICE AS TOTALINVOICE,
+        fc.NOMBREMARCACION AS NOMBREMARCACION,
+        COALESCE(fc.CODIGOCONSOLIDADO, 0) AS CODIGOCONSOLIDADO
+        FROM factura_cliente fc
+        LEFT JOIN consolidado c ON c.CODIGO = fc.CODIGOCONSOLIDADO
+        WHERE fc.ESTADO >= 0
+          AND COALESCE(fc.FECHAINVOICE, c.FECHACONSOLIDADO, '1000-01-02') >= ?
+          AND (".$condicion.")
+        ORDER BY fc.FECHAINVOICE DESC, fc.CODIGO DESC
+        LIMIT ".((int)$tope + 1);
+    $filas = consulta_mapa_dsft($sql, "s".$tipos, array_merge(array((string)$desde), $valores), "puntas_invoices_historia_mapa_dsft");
+    if($filas === false)
+        return false;
+    $puntas = array();
+    for($i=1; $i<=count($filas); $i++)
+        {
+        $fila = $filas[$i-1];
+        $puntas[] = punta_mapa_dsft("INVOICE", $fila["CODIGO"], (trim((string)$fila["NUMEROINVOICE"]) != "") ? $fila["NUMEROINVOICE"] : "(invoice sin número)",
+            une_mapa_dsft(array(fecha_puntos_dsft($fila["FECHAINVOICE"]), $fila["NOMBREMARCACION"], ($fila["TOTALINVOICE"] === null) ? "" : monto_mapa_dsft($fila["TOTALINVOICE"]),
+                ((int)$fila["CODIGOCONSOLIDADO"] > 0) ? "consolidado ".(int)$fila["CODIGOCONSOLIDADO"] : "")));
+        }
+    return $puntas;
+    }
+
+// Las marcaciones del catalogo de un cliente o de un truck, como puntas.
+function puntas_marcaciones_mapa_dsft($campo, $codigo)
+    {
+    if($campo != "CODIGOCLIENTE" && $campo != "CODIGOTRUCK")
+        return false;
+    $filas = consulta_mapa_dsft("SELECT
+        m.CODIGO AS CODIGO,
+        m.NOMBREMARCACION AS NOMBRE,
+        m.ESTADO AS ESTADO,
+        COALESCE(m.CODIGOCLIENTE, 0) AS CODIGOCLIENTE,
+        COALESCE(m.CODIGOTRUCK, 0) AS CODIGOTRUCK,
+        cl.NOMBRECLIENTE AS NOMBRECLIENTE,
+        t.NOMBRETRUCK AS NOMBRETRUCK
+        FROM marcacion m
+        LEFT JOIN cliente cl ON cl.CODIGO = m.CODIGOCLIENTE AND cl.ESTADO >= 0
+        LEFT JOIN truck t ON t.CODIGO = m.CODIGOTRUCK AND t.ESTADO >= 0
+        WHERE m.ESTADO >= 0
+          AND m.".$campo." = ?
+        ORDER BY m.ESTADO DESC, m.NOMBREMARCACION, m.CODIGO", "i", array((int)$codigo), "puntas_marcaciones_mapa_dsft");
+    return $filas;
+    }
+
+// ----- Mapa mental: un armador por tipo de centro -----
+// Cada uno devuelve array("EXISTE" => 1, "TITULOTIPO", "TITULO", "CENTRO" =>
+// array("NOMBRE", "LINEA1", "LINEA2", "ETIQUETA"), "ABRIR" => array("TEXTO",
+// "URL"), "AVISOS", "HISTORIA", "RAMAS"), la respuesta de no_existe_mapa_dsft
+// o array("ERROR").
+
+function mapa_base_mapa_dsft($tipo, $codigo, $titulo, $centro, $abrir, $ramas)
+    {
+    $tipos = tipos_mapa_dsft();
+    return array(
+        "EXISTE"     => 1,
+        "VISTA"      => "MENTAL",
+        "TIPO"       => $tipo,
+        "CODIGO"     => (int)$codigo,
+        "LINEA"      => 0,
+        "TITULOTIPO" => $tipos[$tipo]["TITULO"],
+        "TITULO"     => utf8_valido_dsft($titulo),
+        "CENTRO"     => $centro,
+        "ABRIR"      => $abrir,
+        "AVISOS"     => 0,
+        "HISTORIA"   => 0,
+        "DIAS"       => 0,
+        "COLUMNAS"   => 0,
+        "CONSOLIDADO" => 0,
+        "RAMAS"      => $ramas
+        );
+    }
+
+function centro_mapa_dsft($nombre, $linea1, $linea2, $etiqueta = "")
+    {
+    return array(
+        "NOMBRE"   => utf8_valido_dsft(trim((string)$nombre)),
+        "LINEA1"   => utf8_valido_dsft(trim((string)$linea1)),
+        "LINEA2"   => utf8_valido_dsft(trim((string)$linea2)),
+        "ETIQUETA" => (string)$etiqueta
+        );
+    }
+
+// FACTURA DE FINCA: de donde viene (finca, correo y archivo, variedades,
+// cajas) y a donde va (consolidado, guia, marcacion, truck, destino, DAE,
+// invoice, balance).
+function mental_factura_mapa_dsft($codigo, $permisos)
+    {
+    $codigo   = (int)$codigo;
+    $conjunto = conjunto_facturas_mapa_dsft(array($codigo));
+    if($conjunto["ERROR"] != "")
+        return array("ERROR" => $conjunto["ERROR"]);
+    if(count($conjunto["FACTURAS"]) == 0)
+        return no_existe_mapa_dsft("FACTURA", $codigo, "La factura ".$codigo." no existe o fue eliminada.");
+    $factura   = $conjunto["FACTURAS"][0];
+    $elementos = $conjunto["ELEMENTOS"];
+    $cuenta    = $factura["CUENTA"];
+    $falta     = $factura["FALTA"];
+    $no_volo   = ((int)$factura["NOVOLO"] == 1);
+    $ramas     = array();
+
+    // FINCA.
+    $elemento = $elementos[$factura["REL"]["FINCAS"][0]];
+    if($elemento["TIPO"] == "FINCA")
+        {
+        $filas = consulta_mapa_dsft("SELECT COUNT(*) AS FACTURAS FROM factura_finca ff WHERE ff.CODIGOFINCA = ? AND ff.ESTADO >= 0", "i", array((int)$elemento["CODIGO"]), "mental_factura_mapa_dsft (finca)");
+        $saldo = $permisos["BALANCE"] ? saldo_cuenta_mapa_dsft("FINCA", $elemento["CODIGO"]) : null;
+        $punta = punta_mapa_dsft("FINCA", $elemento["CODIGO"], $elemento["NOMBRE"], une_mapa_dsft(array(
+            ($filas !== false && count($filas) > 0) ? plural_mapa_dsft($filas[0]["FACTURAS"], "factura", "facturas") : "",
+            ($saldo === null) ? "" : texto_saldo_mapa_dsft("FINCA", $saldo))));
+        }
+    else
+        $punta = punta_mapa_dsft("", 0, $elemento["NOMBRE"], "Sin finca confirmada", 1);
+    $ramas[] = rama_mental_mapa_dsft("FINCA", "FINCA", "FINCA", "I", "R", array($punta));
+
+    // CORREO Y ARCHIVO: el correo y el adjunto, o si se subio o se creo a mano
+    // (el mismo texto de origenes_facturas_dsft). Solo lee el adjunto de esta
+    // factura por su codigo: nunca recorre archivo_correo.
+    $puntas   = array();
+    $origenes = origenes_facturas_dsft(array($codigo));
+    $origen   = isset($origenes[$codigo]) ? $origenes[$codigo] : array("TIPO" => "SINARCHIVO", "TEXTO" => "No se encontró el archivo de origen");
+    $filas = consulta_mapa_dsft("SELECT
+        ac.NOMBREARCHIVO AS NOMBREARCHIVO,
+        ac.TAMANOBYTES AS TAMANOBYTES,
+        cf.ASUNTO AS ASUNTO,
+        cf.FECHAHORA AS FECHAHORA,
+        ff.MODELOCLAUDE AS MODELO
+        FROM factura_finca ff
+        LEFT JOIN archivo_correo ac ON ac.CODIGO = ff.CODIGOADJUNTO
+        LEFT JOIN correo_facturas_fincas cf ON cf.IDCORREO = ac.IDCORREO
+        WHERE ff.CODIGO = ?
+        LIMIT 1", "i", array($codigo), "mental_factura_mapa_dsft (origen)");
+    $archivo = ($filas !== false && count($filas) > 0) ? $filas[0] : array("NOMBREARCHIVO" => "", "TAMANOBYTES" => 0, "ASUNTO" => "", "FECHAHORA" => "", "MODELO" => "");
+    if($origen["TIPO"] == "CORREO" && trim((string)$archivo["FECHAHORA"]) != "")
+        $puntas[] = punta_mapa_dsft("", 0, (trim((string)$archivo["ASUNTO"]) != "") ? $archivo["ASUNTO"] : "(correo sin asunto)",
+            "Recibido el ".fecha_puntos_dsft($archivo["FECHAHORA"])." a las ".substr((string)$archivo["FECHAHORA"], 11, 5));
+    if($origen["TIPO"] == "MANUAL")
+        $puntas[] = punta_mapa_dsft("", 0, "Creada a mano", $origen["TEXTO"]);
+    else if(trim((string)$archivo["NOMBREARCHIVO"]) != "")
+        {
+        $partes = array(numero_dsft((float)$archivo["TAMANOBYTES"] / 1024, 1)." KB");
+        if($origen["TIPO"] == "SUBIDA")
+            $partes[] = $origen["TEXTO"];
+        else if(trim((string)$archivo["MODELO"]) != "")
+            $partes[] = "leído por la IA";
+        $puntas[] = punta_mapa_dsft("", 0, $archivo["NOMBREARCHIVO"], une_mapa_dsft($partes));
+        }
+    else
+        $puntas[] = punta_mapa_dsft("", 0, "Sin archivo de origen", $origen["TEXTO"]);
+    $ramas[] = rama_mental_mapa_dsft("ORIGEN", "CORREO Y ARCHIVO", "CORREO Y ARCHIVO", "I", "R", $puntas, 1);
+
+    // VARIEDADES (la de mayor valor primero).
+    $puntas = array();
+    $filas = consulta_mapa_dsft("SELECT
+        MIN(d.CODIGO) AS LINEA,
+        COALESCE(d.CODIGOTIPOPRODUCTO, 0) AS CODIGOTIPOPRODUCTO,
+        MIN(d.VARIEDAD) AS VARIEDAD,
+        COUNT(*) AS LINEAS,
+        SUM(COALESCE(d.TALLOSTOTAL, 0)) AS TALLOS,
+        SUM(COALESCE(d.PRECIOTOTAL, 0)) AS VALOR
+        FROM detalle_factura_finca d
+        WHERE d.CODIGOFACTURAFINCA = ?
+          AND d.ESTADO >= 0
+        GROUP BY COALESCE(d.CODIGOTIPOPRODUCTO, 0), ".sql_texto_mapa_dsft("d.VARIEDAD")."
+        ORDER BY VALOR DESC, VARIEDAD", "i", array($codigo), "mental_factura_mapa_dsft (variedades)");
+    if($filas === false)
+        return array("ERROR" => "No se pudo cargar el mapa");
+    for($i=1; $i<=count($filas); $i++)
+        {
+        $fila     = $filas[$i-1];
+        $variedad = trim((string)$fila["VARIEDAD"]);
+        $puntas[] = punta_mapa_dsft(($variedad == "") ? "" : "PRODUCTO", $fila["CODIGOTIPOPRODUCTO"], ($variedad == "") ? "(sin variedad)" : $variedad,
+            une_mapa_dsft(array(plural_mapa_dsft($fila["LINEAS"], "línea", "líneas"), plural_mapa_dsft($fila["TALLOS"], "tallo", "tallos"), monto_mapa_dsft($fila["VALOR"]))),
+            (!$no_volo && (int)$fila["CODIGOTIPOPRODUCTO"] == 0) ? 1 : 0, $fila["LINEA"]);
+        }
+    if(count($puntas) == 0)
+        $puntas[] = punta_mapa_dsft("", 0, "Sin líneas", "");
+    $ramas[] = rama_mental_mapa_dsft("VARIEDADES", (count($filas) == 1) ? "VARIEDADES · 1" : "VARIEDADES", "VARIEDADES", "I", "T", $puntas, count($filas));
+
+    // CAJAS: cuantas, entregadas y con guia confirmada (naranja si falta).
+    $tipos_caja = consulta_mapa_dsft("SELECT DISTINCT UPPER(TRIM(COALESCE(d.TIPOCAJA, ''))) AS TIPOCAJA
+        FROM detalle_factura_finca d WHERE d.CODIGOFACTURAFINCA = ? AND d.ESTADO >= 0 AND d.NUMEROCAJA > 0", "i", array($codigo), "mental_factura_mapa_dsft (cajas)");
+    $tipo_caja  = ($tipos_caja !== false && count($tipos_caja) == 1) ? " ".$tipos_caja[0]["TIPOCAJA"] : "";
+    $sin_cajas  = (in_array("ENTREGA", $falta) || in_array("CAJASGUIA", $falta));
+    $punta = punta_mapa_dsft("", 0, plural_mapa_dsft($factura["CAJAS"], "caja", "cajas").rtrim($tipo_caja)." · ".numero_dsft($factura["FULLES"], 2)." fulles",
+        $no_volo ? "Carga no volada" : (int)$factura["ENTREGADAS"]." de ".(int)$factura["CAJAS"]." entregadas · ".(int)$factura["CONGUIA"]." con guía confirmada", $sin_cajas ? 1 : 0);
+    $punta["TITULO"] = (string)$factura["PENDIENTES"];
+    $ramas[] = rama_mental_mapa_dsft("CAJAS", ((int)$factura["CAJAS"] == 1) ? "CAJAS · 1" : "CAJAS", "CAJAS", "I", "T", array($punta), (int)$factura["CAJAS"]);
+
+    // CONSOLIDADO.
+    $codigo_consolidado = (int)$factura["CONSOLIDADO"];
+    if($codigo_consolidado > 0)
+        {
+        $consolidado = $conjunto["CONSOLIDADOS"][$codigo_consolidado];
+        $filas = consulta_mapa_dsft("SELECT COUNT(*) AS FACTURAS FROM factura_finca ff WHERE ff.CODIGOCONSOLIDADO = ? AND ff.ESTADO >= 0", "i", array($codigo_consolidado), "mental_factura_mapa_dsft (consolidado)");
+        $punta = punta_mapa_dsft("CONSOLIDADO", $codigo_consolidado, une_mapa_dsft(array($codigo_consolidado, $consolidado["FECHA"], $consolidado["MARCACION"])),
+            une_mapa_dsft(array(($filas !== false && count($filas) > 0) ? plural_mapa_dsft($filas[0]["FACTURAS"], "factura", "facturas") : "", ((int)$consolidado["INACTIVO"] == 1) ? "INACTIVO" : "ACTIVO")));
+        }
+    else
+        $punta = punta_mapa_dsft("", 0, "Sin consolidado", "Todavía no está asignada a un consolidado");
+    $ramas[] = rama_mental_mapa_dsft("CONSOLIDADO", "CONSOLIDADO", "CONSOLIDADO", "D", "R", array($punta));
+
+    // GUIA (AWB).
+    $puntas = array();
+    $claves = $factura["REL"]["GUIAS"];
+    for($i=1; $i<=count($claves); $i++)
+        {
+        $elemento = $elementos[$claves[$i-1]];
+        if((int)$elemento["NARANJA"] == 1)
+            {
+            $puntas[] = punta_mapa_dsft("", 0, "Sin guía", "Ni leída de la factura ni confirmada en sus cajas", $no_volo ? 0 : 1);
+            continue;
+            }
+        $cajas_guia = isset($factura["CAJASGUIA"][$claves[$i-1]]) ? (int)$factura["CAJASGUIA"][$claves[$i-1]] : 0;
+        $puntas[]   = punta_mapa_dsft($elemento["TIPO"], $elemento["CODIGO"], $elemento["NOMBRE"], une_mapa_dsft(array(
+            (isset($elemento["FECHA"]) && $elemento["FECHA"] != "") ? "Vuelo ".$elemento["FECHA"] : (($elemento["TIPO"] == "") ? "Leída de la factura, sin registrar" : ""),
+            plural_mapa_dsft(($cajas_guia > 0) ? $cajas_guia : $factura["CAJAS"], "caja", "cajas"))));
+        }
+    $ramas[] = rama_mental_mapa_dsft("GUIAS", "GUÍA (AWB)", "GUÍAS (AWB)", "D", "T", $puntas);
+
+    // MARCACION.
+    $elemento = $elementos[$factura["REL"]["MARCACIONES"][0]];
+    if((int)$elemento["NARANJA"] == 1)
+        $punta = punta_mapa_dsft("", 0, "Sin marcación", "La factura no trae la marca del cliente", $no_volo ? 0 : 1);
+    else if($elemento["TIPO"] == "MARCACION")
+        {
+        $cliente = isset($factura["REL"]["CLIENTES"]) ? $elementos[$factura["REL"]["CLIENTES"][0]]["NOMBRE"] : "";
+        $punta   = punta_mapa_dsft("MARCACION", $elemento["CODIGO"], $elemento["NOMBRE"], ($cliente != "") ? "de ".$cliente : "sin cliente");
+        }
+    else
+        $punta = punta_mapa_dsft("", 0, $elemento["NOMBRE"], "No está en el catálogo de marcaciones");
+    $ramas[] = rama_mental_mapa_dsft("MARCACION", "MARCACIÓN", "MARCACIÓN", "D", "R", array($punta));
+
+    // TRUCK.
+    if(isset($factura["REL"]["TRUCKS"]))
+        {
+        $elemento = $elementos[$factura["REL"]["TRUCKS"][0]];
+        $filas = consulta_mapa_dsft("SELECT COUNT(*) AS MARCACIONES, COUNT(DISTINCT m.CODIGOCLIENTE) AS CLIENTES FROM marcacion m WHERE m.CODIGOTRUCK = ? AND m.ESTADO >= 0",
+            "i", array((int)$elemento["CODIGO"]), "mental_factura_mapa_dsft (truck)");
+        $ramas[] = rama_mental_mapa_dsft("TRUCK", "TRUCK", "TRUCK", "D", "T", array(punta_mapa_dsft("TRUCK", $elemento["CODIGO"], $elemento["NOMBRE"],
+            ($filas !== false && count($filas) > 0) ? une_mapa_dsft(array(plural_mapa_dsft($filas[0]["MARCACIONES"], "marcación", "marcaciones"), plural_mapa_dsft($filas[0]["CLIENTES"], "cliente", "clientes"))) : "")));
+        }
+
+    // DESTINO.
+    if(isset($factura["REL"]["DESTINOS"]))
+        {
+        $elemento = $elementos[$factura["REL"]["DESTINOS"][0]];
+        $ramas[]  = rama_mental_mapa_dsft("DESTINO", "DESTINO", "DESTINO", "D", "R", array(punta_mapa_dsft($elemento["TIPO"], $elemento["CODIGO"], $elemento["NOMBRE"], $elemento["SUFIJO"])));
+        }
+
+    // DAE.
+    if(isset($factura["REL"]["DAE"]))
+        {
+        $elemento = $elementos[$factura["REL"]["DAE"][0]];
+        $limpio   = sql_sin_separadores_mapa_dsft("UPPER(ff.DAE)");
+        $filas = consulta_mapa_dsft("SELECT COUNT(*) AS FACTURAS FROM factura_finca ff WHERE ff.ESTADO >= 0 AND ff.DAE IS NOT NULL AND ".$limpio." = ?",
+            "s", array(sin_separadores_mapa_dsft($elemento["NOMBRE"])), "mental_factura_mapa_dsft (dae)");
+        $ramas[] = rama_mental_mapa_dsft("DAE", "DAE", "DAE", "D", "T", array(punta_mapa_dsft("DAE", $codigo, $elemento["NOMBRE"],
+            ($filas !== false && count($filas) > 0) ? "en ".plural_mapa_dsft($filas[0]["FACTURAS"], "factura", "facturas") : "")));
+        }
+
+    // INVOICE.
+    $puntas = array();
+    if($no_volo)
+        $puntas[] = punta_mapa_dsft("", 0, "No va en el invoice", "Carga no volada");
+    else if(in_array("INVOICE", $falta))
+        {
+        $del_consolidado = ($codigo_consolidado > 0) ? $conjunto["CONSOLIDADOS"][$codigo_consolidado]["INVOICES"] : array();
+        $detalle = "No está en ningún consolidado";
+        if($codigo_consolidado > 0)
+            $detalle = "El consolidado todavía no tiene invoice";
+        if(count($del_consolidado) == 1)
+            $detalle = "El invoice ".$conjunto["INVOICES"][(int)$del_consolidado[0]]["NUMERO"]." no la incluye";
+        if(count($del_consolidado) > 1)
+            $detalle = "Ninguno de los ".count($del_consolidado)." invoices del consolidado la incluye";
+        $puntas[] = punta_mapa_dsft("", 0, "Todavía no está en ningún invoice", $detalle, 1);
+        }
+    else
+        {
+        $claves = $factura["REL"]["INVOICES"];
+        for($i=1; $i<=count($claves); $i++)
+            $puntas[] = punta_mapa_dsft("INVOICE", $elementos[$claves[$i-1]]["CODIGO"], $elementos[$claves[$i-1]]["NOMBRE"], $elementos[$claves[$i-1]]["SUFIJO"]);
+        }
+    $ramas[] = rama_mental_mapa_dsft("INVOICE", "INVOICE", "INVOICES", "D", "R", $puntas);
+
+    // BALANCE: la etiqueta de Consolidados, dicha en claro.
+    $url_balance = ($permisos["BALANCE"] && $cuenta["ENBALANCE"] !== null) ? url_balance_cuenta_dsft("FINCAS", $cuenta["ENBALANCE"]["CUENTA"]) : "";
+    if($cuenta["ENBALANCE"] === null)
+        $punta = punta_mapa_dsft("", 0, "Sin transmitir al balance", $no_volo ? "Carga no volada: irá con valor $0.00" : monto_mapa_dsft($cuenta["CUENTA"]["MONTO"])." por pagar a la finca", $no_volo ? 0 : 1);
+    else if($cuenta["CAMBIOS"]["ALGUNO"])
+        $punta = punta_mapa_dsft("", 0, "En el balance, con cambios", $cuenta["CAMBIOS"]["TEXTO"], $no_volo ? 0 : 1, 0, $url_balance);
+    else
+        $punta = punta_mapa_dsft("", 0, "En el balance", une_mapa_dsft(array(monto_mapa_dsft($cuenta["ENBALANCE"]["CARGO"]), "transmitida el ".$cuenta["ENBALANCE"]["CUANDO"])), 0, 0, $url_balance);
+    $ramas[] = rama_mental_mapa_dsft("BALANCE", "BALANCE", "BALANCE", "D", "T", array($punta));
+
+    $centro = centro_mapa_dsft($factura["NUMERO"], une_mapa_dsft(array($factura["FINCA"], $factura["FECHA"])),
+        une_mapa_dsft(array(plural_mapa_dsft($factura["CAJAS"], "caja", "cajas"), numero_dsft($factura["FULLES"], 2)." fulles", plural_mapa_dsft($factura["TALLOS"], "tallo", "tallos"), monto_mapa_dsft($factura["VALOR"]))),
+        $no_volo ? "NO VOLÓ" : "");
+    $mapa = mapa_base_mapa_dsft("FACTURA", $codigo, une_mapa_dsft(array($factura["NUMERO"], $factura["FINCA"])), $centro,
+        array("TEXTO" => "ABRIR LA FACTURA", "URL" => url_pantalla_mapa_dsft("FACTURA", $codigo, $permisos, $codigo_consolidado)), $ramas);
+    // "N cosas por resolver": una por paso que falta (las cajas sin entregar
+    // y sin guia confirmada son un solo paso, la rama CAJAS).
+    $mapa["AVISOS"]      = count($falta) - ((in_array("ENTREGA", $falta) && in_array("CAJASGUIA", $falta)) ? 1 : 0);
+    $mapa["CONSOLIDADO"] = $codigo_consolidado;
+    return $mapa;
+    }
+
+// Las ramas comunes de un conjunto de facturas (consolidado, guia, DAE o
+// invoice): una por columna, con sus elementos.
+function rama_conjunto_mapa_dsft($conjunto, $columna, $clave, $singular, $plural, $lado, $color)
+    {
+    $puntas = ($columna == "FACTURAS") ? puntas_facturas_conjunto_mapa_dsft($conjunto) : puntas_columna_mapa_dsft($conjunto, $columna);
+    if(count($puntas) == 0)
+        return null;
+    return rama_mental_mapa_dsft($clave, $singular, $plural, $lado, $color, $puntas);
+    }
+
+function agrega_ramas_mapa_dsft(&$ramas, $nuevas)
+    {
+    for($i=1; $i<=count($nuevas); $i++)
+        {
+        if($nuevas[$i-1] !== null)
+            $ramas[] = $nuevas[$i-1];
+        }
+    }
+
+// CONSOLIDADO (vista mental): cliente, marcacion, fincas y facturas a la
+// izquierda; guias, DAE, truck, destino, invoices y balance a la derecha.
+function mental_consolidado_mapa_dsft($codigo, $permisos)
+    {
+    $codigo   = (int)$codigo;
+    $cabecera = consolidado_mapa_dsft($codigo);
+    if($cabecera === false)
+        return array("ERROR" => "No se pudo cargar el mapa");
+    if($cabecera === null)
+        return no_existe_mapa_dsft("CONSOLIDADO", $codigo, "El consolidado ".$codigo." no existe o fue eliminado.");
+    $codigos = codigos_facturas_mapa_dsft("CONSOLIDADO", $codigo);
+    if($codigos === false)
+        return array("ERROR" => "No se pudo cargar el mapa");
+    $conjunto = conjunto_facturas_mapa_dsft($codigos);
+    if($conjunto["ERROR"] != "")
+        return array("ERROR" => $conjunto["ERROR"]);
+    $ramas = array();
+    if((int)$cabecera["CODIGOCLIENTE"] > 0 && trim((string)$cabecera["NOMBRECLIENTE"]) != "")
+        $ramas[] = rama_mental_mapa_dsft("CLIENTE", "CLIENTE", "CLIENTE", "I", "R", array(punta_mapa_dsft("CLIENTE", $cabecera["CODIGOCLIENTE"], $cabecera["NOMBRECLIENTE"], "cliente del consolidado")));
+    if((int)$cabecera["CODIGOMARCACION"] > 0 && trim((string)$cabecera["NOMBREMARCACION"]) != "")
+        $ramas[] = rama_mental_mapa_dsft("MARCACION", "MARCACIÓN", "MARCACIÓN", "I", "R", array(punta_mapa_dsft("MARCACION", $cabecera["CODIGOMARCACION"], $cabecera["NOMBREMARCACION"], "marcación del consolidado")));
+    agrega_ramas_mapa_dsft($ramas, array(
+        rama_conjunto_mapa_dsft($conjunto, "FINCAS", "FINCAS", "FINCA", "FINCAS", "I", "R"),
+        rama_conjunto_mapa_dsft($conjunto, "FACTURAS", "FACTURAS", "FACTURA", "FACTURAS", "I", "R"),
+        rama_conjunto_mapa_dsft($conjunto, "GUIAS", "GUIAS", "GUÍA (AWB)", "GUÍAS (AWB)", "D", "T"),
+        rama_conjunto_mapa_dsft($conjunto, "DAE", "DAE", "DAE", "DAE", "D", "T")
+        ));
+    if((int)$cabecera["CODIGOTRUCK"] > 0 && trim((string)$cabecera["NOMBRETRUCK"]) != "")
+        $ramas[] = rama_mental_mapa_dsft("TRUCK", "TRUCK", "TRUCK", "D", "T", array(punta_mapa_dsft("TRUCK", $cabecera["CODIGOTRUCK"], $cabecera["NOMBRETRUCK"], "truck del consolidado")));
+    if((int)$cabecera["CODIGOPAIS"] > 0 && trim((string)$cabecera["NOMBREPAIS"]) != "")
+        $ramas[] = rama_mental_mapa_dsft("DESTINO", "DESTINO", "DESTINO", "D", "R", array(punta_mapa_dsft("DESTINO", $cabecera["CODIGOPAIS"], $cabecera["NOMBREPAIS"], $cabecera["DESTINO"])));
+    // INVOICES del consolidado (naranja si no tiene ninguno y hay facturas).
+    $puntas  = array();
+    $totales = totales_facturas_mapa_dsft($conjunto["FACTURAS"]);
+    $codigos_invoices = array_keys($conjunto["INVOICES"]);
+    for($i=1; $i<=count($codigos_invoices); $i++)
+        {
+        $invoice  = $conjunto["INVOICES"][$codigos_invoices[$i-1]];
+        $puntas[] = punta_mapa_dsft("INVOICE", $invoice["CODIGO"], ($invoice["NUMERO"] != "") ? $invoice["NUMERO"] : "(invoice sin número)",
+            une_mapa_dsft(array($invoice["FECHA"], ($invoice["TOTAL"] === null) ? "" : monto_mapa_dsft($invoice["TOTAL"]))));
+        }
+    if(count($puntas) == 0 && $totales["FACTURAS"] > 0)
+        $puntas[] = punta_mapa_dsft("", 0, "Todavía no tiene invoice", plural_mapa_dsft($totales["FACTURAS"], "factura", "facturas")." sin invoice", 1);
+    if(count($puntas) > 0)
+        $ramas[] = rama_mental_mapa_dsft("INVOICE", "INVOICE", "INVOICES", "D", "R", $puntas);
+    $ramas[] = rama_mental_mapa_dsft("BALANCE", "BALANCE", "BALANCE", "D", "T", array(punta_balance_conjunto_mapa_dsft($conjunto)));
+
+    $centro = centro_mapa_dsft($codigo, une_mapa_dsft(array(fecha_puntos_dsft($cabecera["FECHACONSOLIDADO"]), $cabecera["NOMBREMARCACION"])), texto_totales_mapa_dsft($totales), ((int)$cabecera["ESTADO"] == 0) ? "INACTIVO" : "");
+    $mapa   = mapa_base_mapa_dsft("CONSOLIDADO", $codigo, titulo_consolidado_mapa_dsft($codigo, $cabecera["FECHACONSOLIDADO"], $cabecera["NOMBREMARCACION"]), $centro,
+        array("TEXTO" => "ABRIR EL CONSOLIDADO", "URL" => url_pantalla_mapa_dsft("CONSOLIDADO", $codigo, $permisos)), $ramas);
+    $mapa["AVISOS"]   = $totales["FALTA"];
+    $mapa["COLUMNAS"] = 1;
+    return $mapa;
+    }
+
+// GUIA (vista mental): fincas y facturas; consolidados, DAE, destino y packing.
+function mental_guia_mapa_dsft($codigo, $permisos)
+    {
+    $codigo   = (int)$codigo;
+    $cabecera = guia_mapa_dsft($codigo);
+    if($cabecera === false)
+        return array("ERROR" => "No se pudo cargar el mapa");
+    if($cabecera === null)
+        return no_existe_mapa_dsft("GUIA", $codigo, "La guía ".$codigo." no existe o fue eliminada.");
+    $codigos = codigos_facturas_mapa_dsft("GUIA", $codigo, $cabecera["NUMEROGUIA"]);
+    if($codigos === false)
+        return array("ERROR" => "No se pudo cargar el mapa");
+    $conjunto = conjunto_facturas_mapa_dsft($codigos);
+    if($conjunto["ERROR"] != "")
+        return array("ERROR" => $conjunto["ERROR"]);
+    $ramas = array();
+    agrega_ramas_mapa_dsft($ramas, array(
+        rama_conjunto_mapa_dsft($conjunto, "FINCAS", "FINCAS", "FINCA", "FINCAS", "I", "R"),
+        rama_conjunto_mapa_dsft($conjunto, "FACTURAS", "FACTURAS", "FACTURA", "FACTURAS", "I", "R")
+        ));
+    // Consolidados: los de sus facturas y los que la tienen asignada.
+    $filas = consulta_mapa_dsft("SELECT
+        c.CODIGO AS CODIGO,
+        c.FECHACONSOLIDADO AS FECHACONSOLIDADO,
+        c.ESTADO AS ESTADO,
+        m.NOMBREMARCACION AS NOMBREMARCACION
+        FROM consolidado c
+        LEFT JOIN marcacion m ON m.CODIGO = c.CODIGOMARCACION
+        WHERE c.ESTADO >= 0
+          AND (c.CODIGO IN (SELECT gc.CODIGOCONSOLIDADO FROM guia_consolidado gc WHERE gc.CODIGOGUIA = ?)
+               OR c.CODIGO IN (".lista_enteros_mapa_dsft(array_keys($conjunto["CONSOLIDADOS"]))."))
+        ORDER BY c.FECHACONSOLIDADO DESC, c.CODIGO DESC", "i", array($codigo), "mental_guia_mapa_dsft (consolidados)");
+    if($filas === false)
+        return array("ERROR" => "No se pudo cargar el mapa");
+    $puntas = array();
+    for($i=1; $i<=count($filas); $i++)
+        $puntas[] = punta_mapa_dsft("CONSOLIDADO", $filas[$i-1]["CODIGO"], titulo_consolidado_mapa_dsft($filas[$i-1]["CODIGO"], $filas[$i-1]["FECHACONSOLIDADO"], $filas[$i-1]["NOMBREMARCACION"]),
+            ((int)$filas[$i-1]["ESTADO"] == 0) ? "INACTIVO" : "ACTIVO");
+    if(count($puntas) > 0)
+        $ramas[] = rama_mental_mapa_dsft("CONSOLIDADOS", "CONSOLIDADO", "CONSOLIDADOS", "D", "R", $puntas);
+    agrega_ramas_mapa_dsft($ramas, array(
+        rama_conjunto_mapa_dsft($conjunto, "DAE", "DAE", "DAE", "DAE", "D", "T"),
+        rama_conjunto_mapa_dsft($conjunto, "DESTINOS", "DESTINOS", "DESTINO", "DESTINOS", "D", "R")
+        ));
+    // Packing de la guia (solo sus datos: no se leen los archivos).
+    $filas = consulta_mapa_dsft("SELECT
+        pg.CODIGO AS CODIGO,
+        pg.CODIGOCONSOLIDADO AS CODIGOCONSOLIDADO,
+        pg.NOMBREARCHIVO AS NOMBREARCHIVO,
+        pg.TOTALCAJAS AS TOTALCAJAS,
+        pg.TOTALFULL AS TOTALFULL,
+        pg.FECHAREGISTRO AS FECHAREGISTRO
+        FROM packing_guia pg
+        WHERE pg.CODIGOGUIA = ?
+          AND pg.ESTADO >= 0
+        ORDER BY pg.CODIGO DESC", "i", array($codigo), "mental_guia_mapa_dsft (packing)");
+    $puntas = array();
+    if($filas !== false)
+        {
+        for($i=1; $i<=count($filas); $i++)
+            $puntas[] = punta_mapa_dsft("", 0, (trim((string)$filas[$i-1]["NOMBREARCHIVO"]) != "") ? $filas[$i-1]["NOMBREARCHIVO"] : "Packing ".(int)$filas[$i-1]["CODIGO"],
+                une_mapa_dsft(array(plural_mapa_dsft($filas[$i-1]["TOTALCAJAS"], "caja", "cajas"), numero_dsft((float)$filas[$i-1]["TOTALFULL"], 2)." fulles",
+                    "consolidado ".(int)$filas[$i-1]["CODIGOCONSOLIDADO"], fecha_puntos_dsft($filas[$i-1]["FECHAREGISTRO"]))));
+        }
+    if(count($puntas) == 0)
+        $puntas[] = punta_mapa_dsft("", 0, "Sin packing generado", "");
+    $ramas[] = rama_mental_mapa_dsft("PACKING", "PACKING", "PACKING", "D", "T", $puntas);
+
+    $totales = totales_facturas_mapa_dsft($conjunto["FACTURAS"]);
+    $vuelo   = fecha_puntos_dsft($cabecera["FECHAVUELO"]);
+    $centro  = centro_mapa_dsft($cabecera["NUMEROGUIA"], ($vuelo != "") ? "Vuelo ".$vuelo : "Sin fecha de vuelo", texto_totales_mapa_dsft($totales));
+    $mapa    = mapa_base_mapa_dsft("GUIA", $codigo, $cabecera["NUMEROGUIA"], $centro, array("TEXTO" => "", "URL" => ""), $ramas);
+    $mapa["AVISOS"]   = $totales["FALTA"];
+    $mapa["COLUMNAS"] = 1;
+    return $mapa;
+    }
+
+// DAE: su codigo es el de una factura que lo lleva. Sus facturas (hasta 500),
+// fincas, consolidados, guias y destinos.
+function mental_dae_mapa_dsft($codigo, $permisos)
+    {
+    $codigo = (int)$codigo;
+    $filas  = consulta_mapa_dsft("SELECT ff.DAE AS DAE FROM factura_finca ff WHERE ff.CODIGO = ? AND ff.ESTADO >= 0", "i", array($codigo), "mental_dae_mapa_dsft");
+    if($filas === false)
+        return array("ERROR" => "No se pudo cargar el mapa");
+    $limpio = (count($filas) > 0) ? sin_separadores_mapa_dsft($filas[0]["DAE"]) : "";
+    if($limpio == "")
+        return no_existe_mapa_dsft("DAE", $codigo, "No hay un DAE para ese código (la factura ".$codigo." no existe o no tiene DAE).");
+    $dae    = trim((string)$filas[0]["DAE"]);
+    $filas  = consulta_mapa_dsft("SELECT ff.CODIGO AS CODIGO FROM factura_finca ff
+        WHERE ff.ESTADO >= 0 AND ff.DAE IS NOT NULL AND ".sql_sin_separadores_mapa_dsft("UPPER(ff.DAE)")." = ? ORDER BY ff.CODIGO DESC LIMIT 500", "s", array($limpio), "mental_dae_mapa_dsft (facturas)");
+    if($filas === false)
+        return array("ERROR" => "No se pudo cargar el mapa");
+    $codigos = array();
+    for($i=1; $i<=count($filas); $i++)
+        $codigos[] = (int)$filas[$i-1]["CODIGO"];
+    $conjunto = conjunto_facturas_mapa_dsft($codigos);
+    if($conjunto["ERROR"] != "")
+        return array("ERROR" => $conjunto["ERROR"]);
+    $ramas = array();
+    agrega_ramas_mapa_dsft($ramas, array(
+        rama_conjunto_mapa_dsft($conjunto, "FINCAS", "FINCAS", "FINCA", "FINCAS", "I", "R"),
+        rama_conjunto_mapa_dsft($conjunto, "FACTURAS", "FACTURAS", "FACTURA", "FACTURAS", "I", "R")
+        ));
+    $puntas = array();
+    $codigos_consolidados = array_keys($conjunto["CONSOLIDADOS"]);
+    rsort($codigos_consolidados);
+    for($i=1; $i<=count($codigos_consolidados); $i++)
+        {
+        $consolidado = $conjunto["CONSOLIDADOS"][$codigos_consolidados[$i-1]];
+        $puntas[]    = punta_mapa_dsft("CONSOLIDADO", $consolidado["CODIGO"], une_mapa_dsft(array($consolidado["CODIGO"], $consolidado["FECHA"], $consolidado["MARCACION"])), ((int)$consolidado["INACTIVO"] == 1) ? "INACTIVO" : "ACTIVO");
+        }
+    if(count($puntas) > 0)
+        $ramas[] = rama_mental_mapa_dsft("CONSOLIDADOS", "CONSOLIDADO", "CONSOLIDADOS", "D", "R", $puntas);
+    agrega_ramas_mapa_dsft($ramas, array(
+        rama_conjunto_mapa_dsft($conjunto, "GUIAS", "GUIAS", "GUÍA (AWB)", "GUÍAS (AWB)", "D", "T"),
+        rama_conjunto_mapa_dsft($conjunto, "DESTINOS", "DESTINOS", "DESTINO", "DESTINOS", "D", "R")
+        ));
+    $totales = totales_facturas_mapa_dsft($conjunto["FACTURAS"]);
+    $centro  = centro_mapa_dsft($dae, "en ".plural_mapa_dsft(count($conjunto["FACTURAS"]), "factura", "facturas").((count($codigos) >= 500) ? " (las 500 más recientes)" : ""), texto_totales_mapa_dsft($totales));
+    $mapa    = mapa_base_mapa_dsft("DAE", $codigo, $dae, $centro, array("TEXTO" => "", "URL" => ""), $ramas);
+    $mapa["AVISOS"] = $totales["FALTA"];
+    return $mapa;
+    }
+
+// INVOICE DEL CLIENTE: consolidado, fincas y facturas de finca que incluye;
+// marcacion, cliente, guia y balance.
+function mental_invoice_mapa_dsft($codigo, $permisos)
+    {
+    $codigo = (int)$codigo;
+    $filas  = consulta_mapa_dsft("SELECT
+        fc.CODIGO AS CODIGO,
+        fc.NUMEROINVOICE AS NUMEROINVOICE,
+        fc.FECHAINVOICE AS FECHAINVOICE,
+        fc.TOTALINVOICE AS TOTALINVOICE,
+        fc.NOMBREMARCACION AS NOMBREMARCACION,
+        fc.AWB AS AWB,
+        COALESCE(fc.CODIGOCONSOLIDADO, 0) AS CODIGOCONSOLIDADO,
+        COALESCE(fc.CODIGOMARCACION, 0) AS CODIGOMARCACION,
+        m.NOMBREMARCACION AS MARCACION,
+        COALESCE(m.CODIGOCLIENTE, 0) AS CODIGOCLIENTE,
+        cl.NOMBRECLIENTE AS NOMBRECLIENTE
+        FROM factura_cliente fc
+        LEFT JOIN marcacion m ON m.CODIGO = fc.CODIGOMARCACION AND m.ESTADO >= 0
+        LEFT JOIN cliente cl ON cl.CODIGO = m.CODIGOCLIENTE AND cl.ESTADO >= 0
+        WHERE fc.CODIGO = ?
+          AND fc.ESTADO >= 0", "i", array($codigo), "mental_invoice_mapa_dsft");
+    if($filas === false)
+        return array("ERROR" => "No se pudo cargar el mapa");
+    if(count($filas) == 0)
+        return no_existe_mapa_dsft("INVOICE", $codigo, "El invoice ".$codigo." no existe o fue eliminado.");
+    $invoice = $filas[0];
+    $codigo_consolidado = (int)$invoice["CODIGOCONSOLIDADO"];
+    // Sus facturas de finca: las del consolidado que la comparacion de
+    // Consolidados encuentra dentro de este invoice.
+    $conjunto = array("ERROR" => "", "FACTURAS" => array(), "ELEMENTOS" => array(), "CONSOLIDADOS" => array(), "INVOICES" => array());
+    $fuera    = 0;
+    if($codigo_consolidado > 0)
+        {
+        $codigos = codigos_facturas_mapa_dsft("CONSOLIDADO", $codigo_consolidado);
+        if($codigos === false)
+            return array("ERROR" => "No se pudo cargar el mapa");
+        $conjunto = conjunto_facturas_mapa_dsft($codigos);
+        if($conjunto["ERROR"] != "")
+            return array("ERROR" => $conjunto["ERROR"]);
+        $suyas = array();
+        for($i=1; $i<=count($conjunto["FACTURAS"]); $i++)
+            {
+            $factura = $conjunto["FACTURAS"][$i-1];
+            if(isset($factura["REL"]["INVOICES"]) && in_array("INVOICES-".$codigo, $factura["REL"]["INVOICES"]))
+                $suyas[] = $factura;
+            else if(in_array("INVOICE", $factura["FALTA"]))
+                $fuera++;
+            }
+        $conjunto["FACTURAS"] = $suyas;
+        }
+    $ramas = array();
+    if($codigo_consolidado > 0 && isset($conjunto["CONSOLIDADOS"][$codigo_consolidado]))
+        {
+        $consolidado = $conjunto["CONSOLIDADOS"][$codigo_consolidado];
+        $ramas[] = rama_mental_mapa_dsft("CONSOLIDADO", "CONSOLIDADO", "CONSOLIDADO", "I", "R", array(punta_mapa_dsft("CONSOLIDADO", $codigo_consolidado,
+            une_mapa_dsft(array($codigo_consolidado, $consolidado["FECHA"], $consolidado["MARCACION"])),
+            ($fuera > 0) ? plural_mapa_dsft($fuera, "factura está", "facturas están")." en el consolidado y no en el invoice" : (((int)$consolidado["INACTIVO"] == 1) ? "INACTIVO" : "ACTIVO"), ($fuera > 0) ? 1 : 0)));
+        }
+    else if($codigo_consolidado > 0)
+        $ramas[] = rama_mental_mapa_dsft("CONSOLIDADO", "CONSOLIDADO", "CONSOLIDADO", "I", "R", array(punta_mapa_dsft("CONSOLIDADO", $codigo_consolidado, "Consolidado ".$codigo_consolidado, "")));
+    agrega_ramas_mapa_dsft($ramas, array(
+        rama_conjunto_mapa_dsft($conjunto, "FINCAS", "FINCAS", "FINCA", "FINCAS", "I", "R"),
+        rama_conjunto_mapa_dsft($conjunto, "FACTURAS", "FACTURAS", "FACTURA DE FINCA", "FACTURAS DE FINCA", "I", "R")
+        ));
+    if((int)$invoice["CODIGOMARCACION"] > 0 && trim((string)$invoice["MARCACION"]) != "")
+        $ramas[] = rama_mental_mapa_dsft("MARCACION", "MARCACIÓN", "MARCACIÓN", "D", "R", array(punta_mapa_dsft("MARCACION", $invoice["CODIGOMARCACION"], $invoice["MARCACION"], "")));
+    else if(trim((string)$invoice["NOMBREMARCACION"]) != "")
+        $ramas[] = rama_mental_mapa_dsft("MARCACION", "MARCACIÓN", "MARCACIÓN", "D", "R", array(punta_mapa_dsft("", 0, $invoice["NOMBREMARCACION"], "")));
+    if((int)$invoice["CODIGOCLIENTE"] > 0 && trim((string)$invoice["NOMBRECLIENTE"]) != "")
+        $ramas[] = rama_mental_mapa_dsft("CLIENTE", "CLIENTE", "CLIENTE", "D", "R", array(punta_mapa_dsft("CLIENTE", $invoice["CODIGOCLIENTE"], $invoice["NOMBRECLIENTE"], "")));
+    agrega_ramas_mapa_dsft($ramas, array(rama_conjunto_mapa_dsft($conjunto, "GUIAS", "GUIAS", "GUÍA (AWB)", "GUÍAS (AWB)", "D", "T")));
+    // Balance: la etiqueta del invoice (la misma de su consola).
+    $estado = estado_balance_invoice_dsft($codigo);
+    if((int)$estado["TRANSMITIDO"] == 0)
+        $punta = punta_mapa_dsft("", 0, "Sin transmitir al balance", ($invoice["TOTALINVOICE"] === null) ? "" : monto_mapa_dsft($invoice["TOTALINVOICE"])." por cobrar al cliente", 1);
+    else if((int)$estado["CAMBIOS"] == 1)
+        $punta = punta_mapa_dsft("", 0, "En el balance, con cambios", "Se actualiza al transmitir el consolidado", 1, 0, $permisos["BALANCE"] ? $estado["URL"] : "");
+    else
+        $punta = punta_mapa_dsft("", 0, "En el balance", "", 0, 0, $permisos["BALANCE"] ? $estado["URL"] : "");
+    $ramas[] = rama_mental_mapa_dsft("BALANCE", "BALANCE", "BALANCE", "D", "T", array($punta));
+
+    $totales = totales_facturas_mapa_dsft($conjunto["FACTURAS"]);
+    $numero  = (trim((string)$invoice["NUMEROINVOICE"]) != "") ? trim((string)$invoice["NUMEROINVOICE"]) : "(invoice sin número)";
+    $centro  = centro_mapa_dsft($numero, une_mapa_dsft(array($invoice["NOMBREMARCACION"], fecha_puntos_dsft($invoice["FECHAINVOICE"]))),
+        une_mapa_dsft(array(($invoice["TOTALINVOICE"] === null) ? "" : monto_mapa_dsft($invoice["TOTALINVOICE"]), plural_mapa_dsft($totales["FACTURAS"], "factura de finca", "facturas de finca"))));
+    $mapa = mapa_base_mapa_dsft("INVOICE", $codigo, une_mapa_dsft(array($numero, $invoice["NOMBREMARCACION"])), $centro,
+        array("TEXTO" => "ABRIR EL INVOICE", "URL" => url_pantalla_mapa_dsft("INVOICE", $codigo, $permisos)), $ramas);
+    $mapa["AVISOS"]      = (((int)$estado["TRANSMITIDO"] == 0 || (int)$estado["CAMBIOS"] == 1) ? 1 : 0) + (($fuera > 0) ? 1 : 0);
+    $mapa["CONSOLIDADO"] = $codigo_consolidado;
+    return $mapa;
+    }
+
+// FINCA (con historia): facturas recientes y variedades; consolidados,
+// marcaciones y su saldo en el balance.
+function mental_finca_mapa_dsft($codigo, $dias, $permisos, $solo)
+    {
+    $codigo = (int)$codigo;
+    $filas  = consulta_mapa_dsft("SELECT p.codigo_proveedor AS CODIGO, p.nombre_proveedor AS NOMBRE, p.nombre_comercial_proveedor AS COMERCIAL
+        FROM proveedor p WHERE p.codigo_proveedor = ? AND p.codigo_tipo_proveedor = 1", "i", array($codigo), "mental_finca_mapa_dsft");
+    if($filas === false)
+        return array("ERROR" => "No se pudo cargar el mapa");
+    if(count($filas) == 0)
+        return no_existe_mapa_dsft("FINCA", $codigo, "La finca ".$codigo." no existe.");
+    $finca = $filas[0];
+    $desde = desde_historia_mapa_dsft($dias);
+    $historia = facturas_historia_mapa_dsft("", "", array(), "ff.CODIGOFINCA = ?", "i", array($codigo), $desde);
+    if($historia === false)
+        return array("ERROR" => "No se pudo cargar el mapa");
+    $ramas = array();
+    $ramas[] = rama_mental_mapa_dsft("FACTURAS", "FACTURA", "FACTURAS", "I", "R", puntas_facturas_historia_mapa_dsft($historia, false));
+    if($solo == "" || $solo == "VARIEDADES")
+        {
+        $filas = consulta_mapa_dsft("SELECT
+            MIN(d.CODIGO) AS LINEA,
+            COALESCE(d.CODIGOTIPOPRODUCTO, 0) AS CODIGOTIPOPRODUCTO,
+            MIN(d.VARIEDAD) AS VARIEDAD,
+            COUNT(DISTINCT d.CODIGOFACTURAFINCA) AS FACTURAS,
+            SUM(COALESCE(d.TALLOSTOTAL, 0)) AS TALLOS,
+            SUM(COALESCE(d.PRECIOTOTAL, 0)) AS VALOR
+            FROM detalle_factura_finca d
+            INNER JOIN factura_finca ff ON ff.CODIGO = d.CODIGOFACTURAFINCA AND ff.ESTADO >= 0
+            LEFT JOIN consolidado c ON c.CODIGO = ff.CODIGOCONSOLIDADO AND c.ESTADO >= 0
+            WHERE d.ESTADO >= 0
+              AND ff.CODIGOFINCA = ?
+              AND COALESCE(c.FECHACONSOLIDADO, DATE(ff.FECHAREGISTRO), '1000-01-02') >= ?
+              AND d.VARIEDAD IS NOT NULL
+              AND d.VARIEDAD <> ''
+            GROUP BY COALESCE(d.CODIGOTIPOPRODUCTO, 0), ".sql_texto_mapa_dsft("d.VARIEDAD")."
+            ORDER BY TALLOS DESC, VARIEDAD
+            LIMIT 3001", "is", array($codigo, $desde), "mental_finca_mapa_dsft (variedades)");
+        if($filas === false)
+            return array("ERROR" => "No se pudo cargar el mapa");
+        $puntas = array();
+        for($i=1; $i<=count($filas); $i++)
+            $puntas[] = punta_mapa_dsft("PRODUCTO", $filas[$i-1]["CODIGOTIPOPRODUCTO"], $filas[$i-1]["VARIEDAD"],
+                une_mapa_dsft(array(plural_mapa_dsft($filas[$i-1]["FACTURAS"], "factura", "facturas"), plural_mapa_dsft($filas[$i-1]["TALLOS"], "tallo", "tallos"), monto_mapa_dsft($filas[$i-1]["VALOR"]))), 0, $filas[$i-1]["LINEA"]);
+        if(count($puntas) > 0)
+            $ramas[] = rama_mental_mapa_dsft("VARIEDADES", "VARIEDADES · 1", "VARIEDADES", "I", "T", $puntas);
+        }
+    $puntas = puntas_consolidados_historia_mapa_dsft($historia);
+    if(count($puntas) > 0)
+        $ramas[] = rama_mental_mapa_dsft("CONSOLIDADOS", "CONSOLIDADO", "CONSOLIDADOS", "D", "R", $puntas);
+    if($solo == "" || $solo == "MARCACIONES")
+        {
+        $puntas = puntas_marcas_historia_mapa_dsft($historia);
+        if(count($puntas) > 0)
+            $ramas[] = rama_mental_mapa_dsft("MARCACIONES", "MARCACIÓN", "MARCACIONES", "D", "R", $puntas);
+        }
+    $punta = ($solo == "") ? punta_saldo_mapa_dsft("FINCA", $codigo, $permisos) : null;
+    if($punta !== null)
+        $ramas[] = rama_mental_mapa_dsft("BALANCE", "BALANCE", "BALANCE", "D", "T", array($punta));
+
+    $grupo     = grupos_historia_mapa_dsft($historia, "CODIGOFINCA");
+    $comercial = trim((string)$finca["COMERCIAL"]);
+    $centro    = centro_mapa_dsft($finca["NOMBRE"], une_mapa_dsft(array("Finca ".$codigo, ($comercial != "" && mayusculas_dsft($comercial) != mayusculas_dsft($finca["NOMBRE"])) ? $comercial : "")),
+        une_mapa_dsft(array(plural_mapa_dsft(count($historia), "factura", "facturas")." ".texto_rango_mapa_dsft($dias), (count($grupo) > 0) ? monto_mapa_dsft($grupo[0]["VALOR"]) : "")));
+    $mapa = mapa_base_mapa_dsft("FINCA", $codigo, $finca["NOMBRE"], $centro, array("TEXTO" => "ABRIR LA FINCA", "URL" => url_pantalla_mapa_dsft("FINCA", $codigo, $permisos)), $ramas);
+    $mapa["HISTORIA"] = 1;
+    return $mapa;
+    }
+
+// CLIENTE (con historia): marcaciones y trucks; consolidados, invoices,
+// destino y saldo.
+function mental_cliente_mapa_dsft($codigo, $dias, $permisos, $solo)
+    {
+    $codigo = (int)$codigo;
+    $filas  = consulta_mapa_dsft("SELECT
+        cl.CODIGO AS CODIGO,
+        cl.NOMBRECLIENTE AS NOMBRE,
+        cl.CIUDAD AS CIUDAD,
+        cl.ESTADO AS ESTADO,
+        COALESCE(cl.CODIGOPAIS, 0) AS CODIGOPAIS,
+        pa.nombre_pais AS PAIS
+        FROM cliente cl
+        LEFT JOIN pais pa ON pa.codigo_pais = cl.CODIGOPAIS
+        WHERE cl.CODIGO = ?
+          AND cl.ESTADO >= 0", "i", array($codigo), "mental_cliente_mapa_dsft");
+    if($filas === false)
+        return array("ERROR" => "No se pudo cargar el mapa");
+    if(count($filas) == 0)
+        return no_existe_mapa_dsft("CLIENTE", $codigo, "El cliente ".$codigo." no existe o fue eliminado.");
+    $cliente = $filas[0];
+    $desde   = desde_historia_mapa_dsft($dias);
+    $ramas   = array();
+    $marcaciones = puntas_marcaciones_mapa_dsft("CODIGOCLIENTE", $codigo);
+    if($marcaciones === false)
+        return array("ERROR" => "No se pudo cargar el mapa");
+    $puntas   = array();
+    $trucks   = array();
+    $orden    = array();
+    for($i=1; $i<=count($marcaciones); $i++)
+        {
+        $fila  = $marcaciones[$i-1];
+        $punta = punta_mapa_dsft("MARCACION", $fila["CODIGO"], $fila["NOMBRE"], une_mapa_dsft(array((trim((string)$fila["NOMBRETRUCK"]) != "") ? "truck ".trim((string)$fila["NOMBRETRUCK"]) : "sin truck", ((int)$fila["ESTADO"] == 0) ? "INACTIVA" : "")));
+        $punta["GRIS"] = ((int)$fila["ESTADO"] == 0) ? 1 : 0;
+        $puntas[] = $punta;
+        if((int)$fila["CODIGOTRUCK"] > 0 && trim((string)$fila["NOMBRETRUCK"]) != "")
+            {
+            if(!isset($trucks[(int)$fila["CODIGOTRUCK"]]))
+                {
+                $trucks[(int)$fila["CODIGOTRUCK"]] = array("NOMBRE" => $fila["NOMBRETRUCK"], "MARCACIONES" => 0);
+                $orden[] = (int)$fila["CODIGOTRUCK"];
+                }
+            $trucks[(int)$fila["CODIGOTRUCK"]]["MARCACIONES"]++;
+            }
+        }
+    if(count($puntas) > 0)
+        $ramas[] = rama_mental_mapa_dsft("MARCACIONES", "MARCACIÓN", "MARCACIONES", "I", "R", $puntas);
+    $puntas = array();
+    for($i=1; $i<=count($orden); $i++)
+        $puntas[] = punta_mapa_dsft("TRUCK", $orden[$i-1], $trucks[$orden[$i-1]]["NOMBRE"], plural_mapa_dsft($trucks[$orden[$i-1]]["MARCACIONES"], "marcación", "marcaciones")." de este cliente");
+    if(count($puntas) > 0)
+        $ramas[] = rama_mental_mapa_dsft("TRUCKS", "TRUCK", "TRUCKS", "I", "T", $puntas);
+
+    $consolidados = consolidados_historia_mapa_dsft("c.CODIGOCLIENTE = ?", "i", array($codigo), $desde);
+    if($consolidados === false)
+        return array("ERROR" => "No se pudo cargar el mapa");
+    if(count($consolidados) > 0)
+        $ramas[] = rama_mental_mapa_dsft("CONSOLIDADOS", "CONSOLIDADO", "CONSOLIDADOS", "D", "R", puntas_consolidados_mapa_dsft($consolidados));
+    if($solo == "" || $solo == "INVOICES")
+        {
+        $puntas = puntas_invoices_historia_mapa_dsft("c.CODIGOCLIENTE = ?", "i", array($codigo), $desde);
+        if($puntas === false)
+            return array("ERROR" => "No se pudo cargar el mapa");
+        if(count($puntas) > 0)
+            $ramas[] = rama_mental_mapa_dsft("INVOICES", "INVOICE", "INVOICES", "D", "R", $puntas);
+        }
+    if((int)$cliente["CODIGOPAIS"] > 0 && trim((string)$cliente["PAIS"]) != "")
+        $ramas[] = rama_mental_mapa_dsft("DESTINO", "DESTINO", "DESTINO", "D", "R", array(punta_mapa_dsft("DESTINO", $cliente["CODIGOPAIS"], $cliente["PAIS"], $cliente["CIUDAD"])));
+    $punta = ($solo == "") ? punta_saldo_mapa_dsft("CLIENTE", $codigo, $permisos) : null;
+    if($punta !== null)
+        $ramas[] = rama_mental_mapa_dsft("BALANCE", "BALANCE", "BALANCE", "D", "T", array($punta));
+
+    $centro = centro_mapa_dsft($cliente["NOMBRE"], une_mapa_dsft(array("Cliente ".$codigo, $cliente["PAIS"], $cliente["CIUDAD"])),
+        plural_mapa_dsft(count($consolidados), "consolidado", "consolidados")." ".texto_rango_mapa_dsft($dias), ((int)$cliente["ESTADO"] == 0) ? "INACTIVO" : "");
+    $mapa = mapa_base_mapa_dsft("CLIENTE", $codigo, $cliente["NOMBRE"], $centro, array("TEXTO" => "ABRIR EL CLIENTE", "URL" => url_pantalla_mapa_dsft("CLIENTE", $codigo, $permisos)), $ramas);
+    $mapa["HISTORIA"] = 1;
+    return $mapa;
+    }
+
+// MARCACION (con historia): cliente y truck; consolidados, facturas de finca
+// que traen esa marca e invoices.
+function mental_marcacion_mapa_dsft($codigo, $dias, $permisos, $solo)
+    {
+    $codigo = (int)$codigo;
+    $filas  = consulta_mapa_dsft("SELECT
+        m.CODIGO AS CODIGO,
+        m.NOMBREMARCACION AS NOMBRE,
+        m.ESTADO AS ESTADO,
+        COALESCE(m.CODIGOCLIENTE, 0) AS CODIGOCLIENTE,
+        COALESCE(m.CODIGOTRUCK, 0) AS CODIGOTRUCK,
+        cl.NOMBRECLIENTE AS NOMBRECLIENTE,
+        t.NOMBRETRUCK AS NOMBRETRUCK
+        FROM marcacion m
+        LEFT JOIN cliente cl ON cl.CODIGO = m.CODIGOCLIENTE AND cl.ESTADO >= 0
+        LEFT JOIN truck t ON t.CODIGO = m.CODIGOTRUCK AND t.ESTADO >= 0
+        WHERE m.CODIGO = ?
+          AND m.ESTADO >= 0", "i", array($codigo), "mental_marcacion_mapa_dsft");
+    if($filas === false)
+        return array("ERROR" => "No se pudo cargar el mapa");
+    if(count($filas) == 0)
+        return no_existe_mapa_dsft("MARCACION", $codigo, "La marcación ".$codigo." no existe o fue eliminada.");
+    $marcacion = $filas[0];
+    $desde     = desde_historia_mapa_dsft($dias);
+    $ramas     = array();
+    if(trim((string)$marcacion["NOMBRECLIENTE"]) != "")
+        $ramas[] = rama_mental_mapa_dsft("CLIENTE", "CLIENTE", "CLIENTE", "I", "R", array(punta_mapa_dsft("CLIENTE", $marcacion["CODIGOCLIENTE"], $marcacion["NOMBRECLIENTE"], "")));
+    else
+        $ramas[] = rama_mental_mapa_dsft("CLIENTE", "CLIENTE", "CLIENTE", "I", "R", array(punta_mapa_dsft("", 0, "Sin cliente", "La marcación no tiene cliente", 1)));
+    if(trim((string)$marcacion["NOMBRETRUCK"]) != "")
+        $ramas[] = rama_mental_mapa_dsft("TRUCK", "TRUCK", "TRUCK", "I", "T", array(punta_mapa_dsft("TRUCK", $marcacion["CODIGOTRUCK"], $marcacion["NOMBRETRUCK"], "")));
+    else
+        $ramas[] = rama_mental_mapa_dsft("TRUCK", "TRUCK", "TRUCK", "I", "T", array(punta_mapa_dsft("", 0, "Sin truck", "La marcación no tiene truck", 1)));
+
+    $consolidados = consolidados_historia_mapa_dsft("c.CODIGOMARCACION = ?", "i", array($codigo), $desde);
+    if($consolidados === false)
+        return array("ERROR" => "No se pudo cargar el mapa");
+    if(count($consolidados) > 0)
+        $ramas[] = rama_mental_mapa_dsft("CONSOLIDADOS", "CONSOLIDADO", "CONSOLIDADOS", "D", "R", puntas_consolidados_mapa_dsft($consolidados));
+    $historia = array();
+    if($solo == "" || $solo == "FACTURAS")
+        {
+        $historia = facturas_historia_mapa_dsft("", "", array(), sql_texto_mapa_dsft("ff.CLIENTEMARCACION")." = ?", "s", array(trim((string)$marcacion["NOMBRE"])), $desde);
+        if($historia === false)
+            return array("ERROR" => "No se pudo cargar el mapa");
+        if(count($historia) > 0)
+            $ramas[] = rama_mental_mapa_dsft("FACTURAS", "FACTURA", "FACTURAS", "D", "R", puntas_facturas_historia_mapa_dsft($historia, true));
+        }
+    if($solo == "" || $solo == "INVOICES")
+        {
+        $puntas = puntas_invoices_historia_mapa_dsft("fc.CODIGOMARCACION = ?", "i", array($codigo), $desde);
+        if($puntas === false)
+            return array("ERROR" => "No se pudo cargar el mapa");
+        if(count($puntas) > 0)
+            $ramas[] = rama_mental_mapa_dsft("INVOICES", "INVOICE", "INVOICES", "D", "R", $puntas);
+        }
+    $centro = centro_mapa_dsft($marcacion["NOMBRE"], une_mapa_dsft(array("Marcación ".$codigo, (trim((string)$marcacion["NOMBRECLIENTE"]) != "") ? "de ".trim((string)$marcacion["NOMBRECLIENTE"]) : "")),
+        une_mapa_dsft(array(plural_mapa_dsft(count($consolidados), "consolidado", "consolidados"), plural_mapa_dsft(count($historia), "factura", "facturas")))." ".texto_rango_mapa_dsft($dias),
+        ((int)$marcacion["ESTADO"] == 0) ? "INACTIVA" : "");
+    $mapa = mapa_base_mapa_dsft("MARCACION", $codigo, $marcacion["NOMBRE"], $centro, array("TEXTO" => "ABRIR LA MARCACIÓN", "URL" => url_pantalla_mapa_dsft("MARCACION", $codigo, $permisos)), $ramas);
+    $mapa["HISTORIA"] = 1;
+    return $mapa;
+    }
+
+// TRUCK (con historia): marcaciones y clientes; consolidados.
+function mental_truck_mapa_dsft($codigo, $dias, $permisos, $solo)
+    {
+    $codigo = (int)$codigo;
+    $filas  = consulta_mapa_dsft("SELECT t.CODIGO AS CODIGO, t.NOMBRETRUCK AS NOMBRE, t.ESTADO AS ESTADO FROM truck t WHERE t.CODIGO = ? AND t.ESTADO >= 0", "i", array($codigo), "mental_truck_mapa_dsft");
+    if($filas === false)
+        return array("ERROR" => "No se pudo cargar el mapa");
+    if(count($filas) == 0)
+        return no_existe_mapa_dsft("TRUCK", $codigo, "El truck ".$codigo." no existe o fue eliminado.");
+    $truck = $filas[0];
+    $desde = desde_historia_mapa_dsft($dias);
+    $ramas = array();
+    $marcaciones = puntas_marcaciones_mapa_dsft("CODIGOTRUCK", $codigo);
+    if($marcaciones === false)
+        return array("ERROR" => "No se pudo cargar el mapa");
+    $puntas   = array();
+    $clientes = array();
+    $orden    = array();
+    for($i=1; $i<=count($marcaciones); $i++)
+        {
+        $fila  = $marcaciones[$i-1];
+        $punta = punta_mapa_dsft("MARCACION", $fila["CODIGO"], $fila["NOMBRE"], une_mapa_dsft(array((trim((string)$fila["NOMBRECLIENTE"]) != "") ? "de ".trim((string)$fila["NOMBRECLIENTE"]) : "sin cliente", ((int)$fila["ESTADO"] == 0) ? "INACTIVA" : "")));
+        $punta["GRIS"] = ((int)$fila["ESTADO"] == 0) ? 1 : 0;
+        $puntas[] = $punta;
+        if((int)$fila["CODIGOCLIENTE"] > 0 && trim((string)$fila["NOMBRECLIENTE"]) != "")
+            {
+            if(!isset($clientes[(int)$fila["CODIGOCLIENTE"]]))
+                {
+                $clientes[(int)$fila["CODIGOCLIENTE"]] = array("NOMBRE" => $fila["NOMBRECLIENTE"], "MARCACIONES" => 0);
+                $orden[] = (int)$fila["CODIGOCLIENTE"];
+                }
+            $clientes[(int)$fila["CODIGOCLIENTE"]]["MARCACIONES"]++;
+            }
+        }
+    $total_marcaciones = count($puntas);
+    if(count($puntas) > 0)
+        $ramas[] = rama_mental_mapa_dsft("MARCACIONES", "MARCACIÓN", "MARCACIONES", "I", "R", $puntas);
+    $puntas = array();
+    for($i=1; $i<=count($orden); $i++)
+        $puntas[] = punta_mapa_dsft("CLIENTE", $orden[$i-1], $clientes[$orden[$i-1]]["NOMBRE"], plural_mapa_dsft($clientes[$orden[$i-1]]["MARCACIONES"], "marcación", "marcaciones")." con este truck");
+    $total_clientes = count($puntas);
+    if(count($puntas) > 0)
+        $ramas[] = rama_mental_mapa_dsft("CLIENTES", "CLIENTE", "CLIENTES", "I", "R", $puntas);
+    $consolidados = consolidados_historia_mapa_dsft("c.CODIGOTRUCK = ?", "i", array($codigo), $desde);
+    if($consolidados === false)
+        return array("ERROR" => "No se pudo cargar el mapa");
+    if(count($consolidados) > 0)
+        $ramas[] = rama_mental_mapa_dsft("CONSOLIDADOS", "CONSOLIDADO", "CONSOLIDADOS", "D", "R", puntas_consolidados_mapa_dsft($consolidados));
+    $centro = centro_mapa_dsft($truck["NOMBRE"], une_mapa_dsft(array("Truck ".$codigo, plural_mapa_dsft($total_marcaciones, "marcación", "marcaciones"), plural_mapa_dsft($total_clientes, "cliente", "clientes"))),
+        plural_mapa_dsft(count($consolidados), "consolidado", "consolidados")." ".texto_rango_mapa_dsft($dias), ((int)$truck["ESTADO"] == 0) ? "INACTIVO" : "");
+    $mapa = mapa_base_mapa_dsft("TRUCK", $codigo, $truck["NOMBRE"], $centro, array("TEXTO" => "ABRIR EL TRUCK", "URL" => url_pantalla_mapa_dsft("TRUCK", $codigo, $permisos)), $ramas);
+    $mapa["HISTORIA"] = 1;
+    return $mapa;
+    }
+
+// DESTINO (un pais, con historia): clientes de ese pais; consolidados y trucks
+// que van a el.
+function mental_destino_mapa_dsft($codigo, $dias, $permisos, $solo)
+    {
+    $codigo = (int)$codigo;
+    $filas  = consulta_mapa_dsft("SELECT pa.codigo_pais AS CODIGO, pa.nombre_pais AS NOMBRE FROM pais pa WHERE pa.codigo_pais = ?", "i", array($codigo), "mental_destino_mapa_dsft");
+    if($filas === false)
+        return array("ERROR" => "No se pudo cargar el mapa");
+    if(count($filas) == 0)
+        return no_existe_mapa_dsft("DESTINO", $codigo, "El destino ".$codigo." no existe.");
+    $pais  = $filas[0];
+    $desde = desde_historia_mapa_dsft($dias);
+    $ramas = array();
+    $filas = consulta_mapa_dsft("SELECT cl.CODIGO AS CODIGO, cl.NOMBRECLIENTE AS NOMBRE, cl.CIUDAD AS CIUDAD, cl.ESTADO AS ESTADO
+        FROM cliente cl WHERE cl.CODIGOPAIS = ? AND cl.ESTADO >= 0 ORDER BY cl.ESTADO DESC, cl.NOMBRECLIENTE, cl.CODIGO LIMIT 3001", "i", array($codigo), "mental_destino_mapa_dsft (clientes)");
+    if($filas === false)
+        return array("ERROR" => "No se pudo cargar el mapa");
+    $puntas = array();
+    for($i=1; $i<=count($filas); $i++)
+        $puntas[] = punta_mapa_dsft("CLIENTE", $filas[$i-1]["CODIGO"], $filas[$i-1]["NOMBRE"], une_mapa_dsft(array($filas[$i-1]["CIUDAD"], ((int)$filas[$i-1]["ESTADO"] == 0) ? "INACTIVO" : "")));
+    $total_clientes = count($puntas);
+    if(count($puntas) > 0)
+        $ramas[] = rama_mental_mapa_dsft("CLIENTES", "CLIENTE", "CLIENTES", "I", "R", $puntas);
+    $consolidados = consolidados_historia_mapa_dsft("c.CODIGOPAIS = ?", "i", array($codigo), $desde);
+    if($consolidados === false)
+        return array("ERROR" => "No se pudo cargar el mapa");
+    if(count($consolidados) > 0)
+        $ramas[] = rama_mental_mapa_dsft("CONSOLIDADOS", "CONSOLIDADO", "CONSOLIDADOS", "D", "R", puntas_consolidados_mapa_dsft($consolidados));
+    $trucks = array();
+    $orden  = array();
+    for($i=1; $i<=count($consolidados); $i++)
+        {
+        $fila = $consolidados[$i-1];
+        if((int)$fila["CODIGOTRUCK"] <= 0 || trim((string)$fila["NOMBRETRUCK"]) == "")
+            continue;
+        if(!isset($trucks[(int)$fila["CODIGOTRUCK"]]))
+            {
+            $trucks[(int)$fila["CODIGOTRUCK"]] = array("NOMBRE" => $fila["NOMBRETRUCK"], "CONSOLIDADOS" => 0);
+            $orden[] = (int)$fila["CODIGOTRUCK"];
+            }
+        $trucks[(int)$fila["CODIGOTRUCK"]]["CONSOLIDADOS"]++;
+        }
+    $puntas = array();
+    for($i=1; $i<=count($orden); $i++)
+        $puntas[] = punta_mapa_dsft("TRUCK", $orden[$i-1], $trucks[$orden[$i-1]]["NOMBRE"], plural_mapa_dsft($trucks[$orden[$i-1]]["CONSOLIDADOS"], "consolidado", "consolidados"));
+    if(count($puntas) > 0)
+        $ramas[] = rama_mental_mapa_dsft("TRUCKS", "TRUCK", "TRUCKS", "D", "T", $puntas);
+    $centro = centro_mapa_dsft($pais["NOMBRE"], une_mapa_dsft(array("Destino", plural_mapa_dsft($total_clientes, "cliente", "clientes"))),
+        plural_mapa_dsft(count($consolidados), "consolidado", "consolidados")." ".texto_rango_mapa_dsft($dias));
+    $mapa = mapa_base_mapa_dsft("DESTINO", $codigo, $pais["NOMBRE"], $centro, array("TEXTO" => "", "URL" => ""), $ramas);
+    $mapa["HISTORIA"] = 1;
+    return $mapa;
+    }
+
+// PRODUCTO (con historia): un tipo de producto ($codigo) o una variedad (el
+// texto de la linea $linea, que no tiene tabla). Fincas y variedades;
+// facturas y consolidados donde aparece.
+function mental_producto_mapa_dsft($codigo, $linea, $dias, $permisos, $solo)
+    {
+    $codigo   = (int)$codigo;
+    $linea    = (int)$linea;
+    $variedad = "";
+    $nombre   = "";
+    if($linea > 0)
+        {
+        $filas = consulta_mapa_dsft("SELECT
+            d.VARIEDAD AS VARIEDAD,
+            d.PRODUCTO AS PRODUCTO,
+            COALESCE(d.CODIGOTIPOPRODUCTO, 0) AS CODIGOTIPOPRODUCTO,
+            tp.NOMBRE AS NOMBRE
+            FROM detalle_factura_finca d
+            LEFT JOIN tipo_producto tp ON tp.CODIGO = d.CODIGOTIPOPRODUCTO
+            WHERE d.CODIGO = ?
+              AND d.ESTADO >= 0", "i", array($linea), "mental_producto_mapa_dsft (linea)");
+        if($filas === false)
+            return array("ERROR" => "No se pudo cargar el mapa");
+        if(count($filas) == 0 || trim((string)$filas[0]["VARIEDAD"]) == "")
+            return no_existe_mapa_dsft("PRODUCTO", $codigo, "No hay una variedad para ese código (la línea ".$linea." no existe o no tiene variedad).");
+        $variedad = trim((string)$filas[0]["VARIEDAD"]);
+        $codigo   = (int)$filas[0]["CODIGOTIPOPRODUCTO"];
+        $nombre   = (trim((string)$filas[0]["NOMBRE"]) != "") ? trim((string)$filas[0]["NOMBRE"]) : trim((string)$filas[0]["PRODUCTO"]);
+        }
+    else
+        {
+        $filas = consulta_mapa_dsft("SELECT tp.CODIGO AS CODIGO, tp.NOMBRE AS NOMBRE FROM tipo_producto tp WHERE tp.CODIGO = ? AND tp.ESTADO >= 0", "i", array($codigo), "mental_producto_mapa_dsft");
+        if($filas === false)
+            return array("ERROR" => "No se pudo cargar el mapa");
+        if(count($filas) == 0)
+            return no_existe_mapa_dsft("PRODUCTO", $codigo, "El producto ".$codigo." no existe o fue eliminado.");
+        $nombre = trim((string)$filas[0]["NOMBRE"]);
+        }
+    $desde = desde_historia_mapa_dsft($dias);
+    // Sus lineas vivas, sumadas por factura.
+    $condicion_lineas = "COALESCE(d.CODIGOTIPOPRODUCTO, 0) = ?";
+    $tipos_lineas     = "i";
+    $valores_lineas   = array($codigo);
+    if($variedad != "")
+        {
+        $condicion_lineas .= " AND ".sql_texto_mapa_dsft("d.VARIEDAD")." = ?";
+        $tipos_lineas     .= "s";
+        $valores_lineas[]  = $variedad;
+        }
+    $union = "INNER JOIN (SELECT
+                       d.CODIGOFACTURAFINCA AS CODIGOFACTURAFINCA,
+                       SUM(COALESCE(d.TALLOSTOTAL, 0)) AS TALLOS,
+                       SUM(COALESCE(d.PRECIOTOTAL, 0)) AS VALOR
+                   FROM detalle_factura_finca d
+                   WHERE d.ESTADO >= 0
+                     AND ".$condicion_lineas."
+                   GROUP BY d.CODIGOFACTURAFINCA) dp ON dp.CODIGOFACTURAFINCA = ff.CODIGO";
+    $historia = facturas_historia_mapa_dsft($union, $tipos_lineas, $valores_lineas, "1 = 1", "", array(), $desde, "dp.TALLOS AS TALLOS, dp.VALOR AS VALOR,");
+    if($historia === false)
+        return array("ERROR" => "No se pudo cargar el mapa");
+    $ramas  = array();
+    $puntas = puntas_fincas_historia_mapa_dsft($historia);
+    if(count($puntas) > 0)
+        $ramas[] = rama_mental_mapa_dsft("FINCAS", "FINCA", "FINCAS", "I", "R", $puntas);
+    if($variedad == "" && ($solo == "" || $solo == "VARIEDADES"))
+        {
+        $filas = consulta_mapa_dsft("SELECT
+            MIN(d.CODIGO) AS LINEA,
+            MIN(d.VARIEDAD) AS VARIEDAD,
+            COUNT(DISTINCT d.CODIGOFACTURAFINCA) AS FACTURAS,
+            SUM(COALESCE(d.TALLOSTOTAL, 0)) AS TALLOS,
+            SUM(COALESCE(d.PRECIOTOTAL, 0)) AS VALOR
+            FROM detalle_factura_finca d
+            INNER JOIN factura_finca ff ON ff.CODIGO = d.CODIGOFACTURAFINCA AND ff.ESTADO >= 0
+            LEFT JOIN consolidado c ON c.CODIGO = ff.CODIGOCONSOLIDADO AND c.ESTADO >= 0
+            WHERE d.ESTADO >= 0
+              AND COALESCE(d.CODIGOTIPOPRODUCTO, 0) = ?
+              AND COALESCE(c.FECHACONSOLIDADO, DATE(ff.FECHAREGISTRO), '1000-01-02') >= ?
+              AND d.VARIEDAD IS NOT NULL
+              AND d.VARIEDAD <> ''
+            GROUP BY ".sql_texto_mapa_dsft("d.VARIEDAD")."
+            ORDER BY TALLOS DESC, VARIEDAD
+            LIMIT 3001", "is", array($codigo, $desde), "mental_producto_mapa_dsft (variedades)");
+        if($filas === false)
+            return array("ERROR" => "No se pudo cargar el mapa");
+        $puntas = array();
+        for($i=1; $i<=count($filas); $i++)
+            $puntas[] = punta_mapa_dsft("PRODUCTO", $codigo, $filas[$i-1]["VARIEDAD"],
+                une_mapa_dsft(array(plural_mapa_dsft($filas[$i-1]["FACTURAS"], "factura", "facturas"), plural_mapa_dsft($filas[$i-1]["TALLOS"], "tallo", "tallos"), monto_mapa_dsft($filas[$i-1]["VALOR"]))), 0, $filas[$i-1]["LINEA"]);
+        if(count($puntas) > 0)
+            $ramas[] = rama_mental_mapa_dsft("VARIEDADES", "VARIEDADES · 1", "VARIEDADES", "I", "T", $puntas);
+        }
+    if($variedad != "" && $codigo > 0)
+        $ramas[] = rama_mental_mapa_dsft("PRODUCTO", "PRODUCTO", "PRODUCTO", "I", "T", array(punta_mapa_dsft("PRODUCTO", $codigo, $nombre, "todas sus variedades")));
+    if(count($historia) > 0)
+        {
+        $ramas[] = rama_mental_mapa_dsft("FACTURAS", "FACTURA", "FACTURAS", "D", "R", puntas_facturas_historia_mapa_dsft($historia, true, true));
+        $puntas  = puntas_consolidados_historia_mapa_dsft($historia);
+        if(count($puntas) > 0)
+            $ramas[] = rama_mental_mapa_dsft("CONSOLIDADOS", "CONSOLIDADO", "CONSOLIDADOS", "D", "R", $puntas);
+        }
+    $tallos = 0;
+    $valor  = 0;
+    for($i=1; $i<=count($historia); $i++)
+        {
+        if((int)$historia[$i-1]["NOVOLO"] == 1)
+            continue;
+        $tallos += (int)$historia[$i-1]["TALLOS"];
+        $valor  += (float)$historia[$i-1]["VALOR"];
+        }
+    $titulo = ($variedad != "") ? une_mapa_dsft(array($nombre, $variedad)) : $nombre;
+    $centro = centro_mapa_dsft(($variedad != "") ? $variedad : $nombre, ($variedad != "") ? "Variedad de ".(($nombre != "") ? $nombre : "un producto sin confirmar") : "Producto ".$codigo,
+        une_mapa_dsft(array(plural_mapa_dsft(count($historia), "factura", "facturas")." ".texto_rango_mapa_dsft($dias), plural_mapa_dsft($tallos, "tallo", "tallos"), monto_mapa_dsft($valor))));
+    $mapa = mapa_base_mapa_dsft("PRODUCTO", $codigo, $titulo, $centro, array("TEXTO" => "", "URL" => ""), $ramas);
+    if($variedad != "")
+        {
+        $mapa["TITULOTIPO"] = "VARIEDAD";
+        $mapa["LINEA"]      = $linea;
+        }
+    $mapa["HISTORIA"] = 1;
+    return $mapa;
+    }
+
+// Deja en cada rama las puntas que se muestran: las 6 primeras (el resto se
+// pide con "+ N mas", de 20 en 20) o, con $solo_rama, esa pagina de esa rama.
+// A las puntas que son facturas y todavia no traen su estado se les pone el
+// naranja con las mismas reglas (una pasada por conjunto_facturas_mapa_dsft
+// para las que se ven). Llena las pantallas (URL) y quita el tipo de las que la
+// persona no puede abrir.
+function recorta_ramas_mapa_dsft($mapa, $permisos, $solo_rama, $salto, $tope_historia = 3000)
+    {
+    $ramas     = array();
+    $pendiente = array();
+    for($r=1; $r<=count($mapa["RAMAS"]); $r++)
+        {
+        $rama = $mapa["RAMAS"][$r-1];
+        if($solo_rama != "" && $rama["CLAVE"] != $solo_rama)
+            continue;
+        if($rama["TOTAL"] > $tope_historia)
+            {
+            $rama["TOTAL"] = $tope_historia;
+            $rama["TOPE"]  = 1;
+            }
+        $rama["PUNTAS"] = ($solo_rama == "") ? array_slice($rama["PUNTAS"], 0, 6) : array_slice($rama["PUNTAS"], max(0, (int)$salto), 20);
+        $naranjas = 0;
+        for($p=1; $p<=count($rama["PUNTAS"]); $p++)
+            {
+            if($rama["PUNTAS"][$p-1]["TIPO"] == "FACTURA" && (int)$rama["PUNTAS"][$p-1]["ESTADO"] == 0)
+                $pendiente[] = (int)$rama["PUNTAS"][$p-1]["CODIGO"];
+            if((int)$rama["PUNTAS"][$p-1]["NARANJA"] == 1)
+                $naranjas++;
+            }
+        $rama["NARANJA"] = (count($rama["PUNTAS"]) > 0 && $naranjas == count($rama["PUNTAS"]) && $rama["TOTAL"] == count($rama["PUNTAS"])) ? 1 : 0;
+        $ramas[] = $rama;
+        }
+    $falta = array();
+    if(count($pendiente) > 0)
+        {
+        $conjunto = conjunto_facturas_mapa_dsft($pendiente);
+        for($i=1; $i<=count($conjunto["FACTURAS"]); $i++)
+            $falta[(int)$conjunto["FACTURAS"][$i-1]["CODIGO"]] = $conjunto["FACTURAS"][$i-1]["FALTA"];
+        }
+    for($r=1; $r<=count($ramas); $r++)
+        {
+        for($p=1; $p<=count($ramas[$r-1]["PUNTAS"]); $p++)
+            {
+            $punta = $ramas[$r-1]["PUNTAS"][$p-1];
+            if($punta["TIPO"] == "FACTURA" && (int)$punta["ESTADO"] == 0 && isset($falta[(int)$punta["CODIGO"]]) && count($falta[(int)$punta["CODIGO"]]) > 0)
+                {
+                $punta["NARANJA"] = 1;
+                $punta["TITULO"]  = titulo_falta_mapa_dsft($falta[(int)$punta["CODIGO"]]);
+                }
+            if($punta["TIPO"] != "" && (!isset($permisos[$punta["TIPO"]]) || !$permisos[$punta["TIPO"]]))
+                $punta["TIPO"] = "";
+            if($punta["URL"] == "" && $punta["TIPO"] != "" && (int)$punta["LINEA"] == 0)
+                $punta["URL"] = url_pantalla_mapa_dsft($punta["TIPO"], $punta["CODIGO"], $permisos, $punta["CONSOLIDADO"]);
+            unset($punta["ESTADO"]);
+            unset($punta["CONSOLIDADO"]);
+            $ramas[$r-1]["PUNTAS"][$p-1] = $punta;
+            }
+        }
+    $mapa["RAMAS"] = $ramas;
+    return $mapa;
+    }
+
+// El mapa mental de un centro, ya recortado. $solo_rama y $salto: para el
+// "+ N mas" de una rama.
+function mental_mapa_dsft($tipo, $codigo, $linea, $dias, $permisos, $solo_rama = "", $salto = 0)
+    {
+    $dias = dias_validos_mapa_dsft($dias);
+    $mapa = array("ERROR" => "Tipo de mapa inválido");
+    if($tipo == "FACTURA")
+        $mapa = mental_factura_mapa_dsft($codigo, $permisos);
+    if($tipo == "CONSOLIDADO")
+        $mapa = mental_consolidado_mapa_dsft($codigo, $permisos);
+    if($tipo == "GUIA")
+        $mapa = mental_guia_mapa_dsft($codigo, $permisos);
+    if($tipo == "DAE")
+        $mapa = mental_dae_mapa_dsft($codigo, $permisos);
+    if($tipo == "INVOICE")
+        $mapa = mental_invoice_mapa_dsft($codigo, $permisos);
+    if($tipo == "FINCA")
+        $mapa = mental_finca_mapa_dsft($codigo, $dias, $permisos, $solo_rama);
+    if($tipo == "CLIENTE")
+        $mapa = mental_cliente_mapa_dsft($codigo, $dias, $permisos, $solo_rama);
+    if($tipo == "MARCACION")
+        $mapa = mental_marcacion_mapa_dsft($codigo, $dias, $permisos, $solo_rama);
+    if($tipo == "TRUCK")
+        $mapa = mental_truck_mapa_dsft($codigo, $dias, $permisos, $solo_rama);
+    if($tipo == "DESTINO")
+        $mapa = mental_destino_mapa_dsft($codigo, $dias, $permisos, $solo_rama);
+    if($tipo == "PRODUCTO")
+        $mapa = mental_producto_mapa_dsft($codigo, $linea, $dias, $permisos, $solo_rama);
+    if(isset($mapa["ERROR"]) || (int)$mapa["EXISTE"] == 0)
+        return $mapa;
+    if((int)$mapa["HISTORIA"] == 1)
+        $mapa["DIAS"] = $dias;
+    return recorta_ramas_mapa_dsft($mapa, $permisos, (string)$solo_rama, (int)$salto);
+    }
+
+// Lo comun de las dos llamadas del mapa: permiso 67, tipo valido y permiso de
+// la pantalla de ese tipo. Devuelve array("ERROR") o array("TIPO", "PERMISOS").
+function entrada_mapa_dsft($tipo, $codigo_usuario)
+    {
+    $permisos = permisos_mapa_dsft($codigo_usuario);
+    if(!$permisos["MAPA"])
+        return array("ERROR" => "No tiene permiso para ver el mapa de relaciones");
+    $tipo  = strtoupper(trim((string)$tipo));
+    $tipos = tipos_mapa_dsft();
+    if(!isset($tipos[$tipo]))
+        return array("ERROR" => "", "EXISTE" => 0, "TIPO" => "", "CODIGO" => 0, "MENSAJE" => "Ese tipo de mapa no existe. Busque un elemento con el buscador de arriba.");
+    if(!$permisos[$tipo])
+        return array("ERROR" => "", "EXISTE" => 0, "TIPO" => $tipo, "CODIGO" => 0, "MENSAJE" => "No tiene permiso para ver ese tipo de elemento.");
+    return array("TIPO" => $tipo, "PERMISOS" => $permisos);
+    }
+
+// AJAX: los datos de un mapa, en UNA llamada. $tipo: uno de los 11 tipos;
+// $codigo: entero; $vista: "MENTAL" para el mapa mental de un consolidado o de
+// una guia (sin eso van en columnas); $dias: rango de los centros con
+// historia (30, 90, 180, 365 o 0 = todo; por defecto 90); $linea: la linea de
+// una variedad (solo PRODUCTO). Devuelve JSON: el mapa en columnas (VISTA
+// COLUMNAS: FACTURAS y ELEMENTOS), el mapa mental (VISTA MENTAL: CENTRO y
+// RAMAS), {EXISTE: 0, MENSAJE} si el codigo no existe, o {ERROR}.
+function datos_mapa_dsft($tipo, $codigo, $vista, $dias, $linea, $codigo_usuario)
+    {
+    $inicio  = microtime(true);
+    $entrada = entrada_mapa_dsft($tipo, $codigo_usuario);
+    if(isset($entrada["EXISTE"]))
+        {
+        unset($entrada["ERROR"]);
+        return json_encode($entrada);
+        }
+    if(isset($entrada["ERROR"]))
+        return json_encode($entrada);
+    $tipo   = $entrada["TIPO"];
+    $codigo = (int)$codigo;
+    $vista  = strtoupper(trim((string)$vista));
+    if(($tipo == "CONSOLIDADO" || $tipo == "GUIA") && $vista != "MENTAL")
+        $mapa = columnas_mapa_dsft($tipo, $codigo, $entrada["PERMISOS"]);
+    else
+        $mapa = mental_mapa_dsft($tipo, $codigo, (int)$linea, $dias, $entrada["PERMISOS"]);
+    $mapa["MS"] = (int)round((microtime(true) - $inicio) * 1000);
+    return json_encode($mapa);
+    }
+
+// AJAX: las siguientes puntas de una rama del mapa mental ("+ N mas"): 20
+// desde $salto. Devuelve JSON {CLAVE, TOTAL, SALTO, PUNTAS} o {ERROR}.
+function rama_mapa_dsft($tipo, $codigo, $rama, $salto, $dias, $linea, $codigo_usuario)
+    {
+    $entrada = entrada_mapa_dsft($tipo, $codigo_usuario);
+    if(isset($entrada["EXISTE"]) || isset($entrada["ERROR"]))
+        return json_encode(array("ERROR" => isset($entrada["MENSAJE"]) ? $entrada["MENSAJE"] : $entrada["ERROR"]));
+    $rama = strtoupper(preg_replace('/[^A-Za-z]/', '', (string)$rama));
+    if($rama == "")
+        return json_encode(array("ERROR" => "Rama inválida"));
+    $salto = max(0, (int)$salto);
+    $mapa  = mental_mapa_dsft($entrada["TIPO"], (int)$codigo, (int)$linea, $dias, $entrada["PERMISOS"], $rama, $salto);
+    if(isset($mapa["ERROR"]))
+        return json_encode(array("ERROR" => $mapa["ERROR"]));
+    if((int)$mapa["EXISTE"] == 0 || count($mapa["RAMAS"]) == 0)
+        return json_encode(array("ERROR" => "Esa rama ya no existe"));
+    return json_encode(array("CLAVE" => $rama, "TOTAL" => (int)$mapa["RAMAS"][0]["TOTAL"], "SALTO" => $salto, "PUNTAS" => $mapa["RAMAS"][0]["PUNTAS"]));
     }

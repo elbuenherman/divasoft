@@ -859,6 +859,19 @@ if($funcion == 'mover_adjuntos_configuracion_dsft')
 if($funcion == 'compactar_adjuntos_configuracion_dsft')
     echo compactar_adjuntos_configuracion_dsft(isset($_POST['evento']) ? $_POST['evento'] : 0);
 
+// #111: BUSCADOR DE LA BARRA Y MAPA DE RELACIONES (consola_mapa_dsft.php). Las
+// tres son de solo lectura y exigen el permiso 67 dentro de la funcion. El
+// texto del buscador llega en "texto" (sin el urldecode de parametro1, que
+// romperia un "%" o un "+").
+if($funcion == 'buscar_mapa_dsft')
+    echo buscar_mapa_dsft(isset($_REQUEST['texto']) ? $_REQUEST['texto'] : "", isset($_REQUEST['tipo']) ? $_REQUEST['tipo'] : "", (int)$_SESSION['s_codigo']);
+if($funcion == 'datos_mapa_dsft')
+    echo datos_mapa_dsft(isset($parametro1) ? $parametro1 : "", isset($parametro2) ? $parametro2 : 0, isset($parametro3) ? $parametro3 : "",
+        isset($parametro4) ? $parametro4 : 90, isset($parametro5) ? $parametro5 : 0, (int)$_SESSION['s_codigo']);
+if($funcion == 'rama_mapa_dsft')
+    echo rama_mapa_dsft(isset($parametro1) ? $parametro1 : "", isset($parametro2) ? $parametro2 : 0, isset($parametro3) ? $parametro3 : "",
+        isset($parametro4) ? $parametro4 : 0, isset($parametro5) ? $parametro5 : 90, isset($parametro6) ? $parametro6 : 0, (int)$_SESSION['s_codigo']);
+
 mysqli_close($link);
 
 ?>

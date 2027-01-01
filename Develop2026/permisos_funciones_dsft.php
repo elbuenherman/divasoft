@@ -257,6 +257,12 @@ function tabla_permisos_funciones_dsft()
         "cambiar_interruptor_configuracion_dsft" => array("PERMISOS" => array(), "HOJAS" => array(1 => "consola_configuracion_dsft.php")),
         "grabar_parametro_configuracion_dsft" => array("PERMISOS" => array(), "HOJAS" => array(1 => "consola_configuracion_dsft.php")),
         "mover_adjuntos_configuracion_dsft" => array("PERMISOS" => array(), "HOJAS" => array(1 => "consola_configuracion_dsft.php")),
-        "compactar_adjuntos_configuracion_dsft" => array("PERMISOS" => array(), "HOJAS" => array(1 => "consola_configuracion_dsft.php"))
+        "compactar_adjuntos_configuracion_dsft" => array("PERMISOS" => array(), "HOJAS" => array(1 => "consola_configuracion_dsft.php")),
+        // #111: buscador de la barra y mapa de relaciones (permiso 67). El
+        // buscador se llama desde la barra de todas las pantallas, pero solo
+        // para quien tiene el 67.
+        "buscar_mapa_dsft" => array("PERMISOS" => array(1 => 67), "HOJAS" => array(1 => "consola_mapa_dsft.php"), "NOTA" => "la llama la barra de navegacion"),
+        "datos_mapa_dsft" => array("PERMISOS" => array(1 => 67), "HOJAS" => array(1 => "consola_mapa_dsft.php")),
+        "rama_mapa_dsft" => array("PERMISOS" => array(1 => 67), "HOJAS" => array(1 => "consola_mapa_dsft.php"))
         );
     }
